@@ -170,6 +170,8 @@ import android.content.res.Resources;
 import java.util.HashMap;
 import java.util.Map;
 public abstract class Context {
+    protected void attachBaseContext(Context base) {}
+    public Context createConfigurationContext(android.content.res.Configuration c) { return this; }
     public static final int MODE_PRIVATE = 0;
     public static final String VIBRATOR_SERVICE = "vibrator", CLIPBOARD_SERVICE = "clipboard", INPUT_METHOD_SERVICE = "input_method", ACTIVITY_SERVICE = "activity", POWER_SERVICE = "power", UI_MODE_SERVICE = "uimode";
     private final android.view.inputmethod.InputMethodManager imm = new android.view.inputmethod.InputMethodManager();
@@ -295,7 +297,8 @@ public class PackageManager {
     public static boolean simNoIcon;
     public android.graphics.drawable.Drawable getApplicationIcon(String name) throws NameNotFoundException { if (simNoIcon) throw new NameNotFoundException(name); return new android.graphics.drawable.GradientDrawable(); }
     public static java.util.Set<String> simFeatures = new java.util.HashSet<>(); public boolean hasSystemFeature(String name) { return simFeatures.contains(name); }
-    public PackageInfo getPackageInfo(String name, int flags) throws NameNotFoundException { PackageInfo info = new PackageInfo(); info.versionName = "1.5.4"; info.versionCode = 154; return info; }
+    public static String SIM_VERSION_NAME = "1.6.0"; public static int SIM_VERSION_CODE = 160;
+    public PackageInfo getPackageInfo(String name, int flags) throws NameNotFoundException { PackageInfo info = new PackageInfo(); info.versionName = SIM_VERSION_NAME; info.versionCode = SIM_VERSION_CODE; return info; }
     public static final int PERMISSION_GRANTED = 0, PERMISSION_DENIED = -1;
 }
 === FILE: android/content/res/AssetFileDescriptor.java
@@ -334,7 +337,9 @@ public class Configuration {
     public static final int ORIENTATION_PORTRAIT = 1, ORIENTATION_LANDSCAPE = 2, UI_MODE_NIGHT_MASK = 0x30, UI_MODE_NIGHT_YES = 0x20, UI_MODE_NIGHT_NO = 0x10, UI_MODE_TYPE_NORMAL = 1, UI_MODE_TYPE_DESK = 2, UI_MODE_TYPE_TELEVISION = 4;
     public static final int TOUCHSCREEN_NOTOUCH = 1, TOUCHSCREEN_FINGER = 3, KEYBOARD_NOKEYS = 1, KEYBOARD_QWERTY = 2, HARDKEYBOARDHIDDEN_NO = 1, HARDKEYBOARDHIDDEN_YES = 2;
     public int orientation = ORIENTATION_PORTRAIT, uiMode = UI_MODE_NIGHT_YES, touchscreen = TOUCHSCREEN_FINGER, keyboard = KEYBOARD_NOKEYS, hardKeyboardHidden = HARDKEYBOARDHIDDEN_YES;
-    public int screenWidthDp = 392, screenHeightDp = 850; public float fontScale = 1f;
+    public int screenWidthDp = 392, screenHeightDp = 850, densityDpi = 440; public float fontScale = 1f;
+    public Configuration() {}
+    public Configuration(Configuration other) { orientation = other.orientation; uiMode = other.uiMode; densityDpi = other.densityDpi; fontScale = other.fontScale; }
 }
 === FILE: android/content/res/Resources.java
 package android.content.res;
@@ -376,6 +381,7 @@ public final class Bitmap {
     public static Bitmap simDecoded(int w, int h) { Bitmap b = new Bitmap(w, h, false); b.density = SIM_RESOURCE_DENSITY; return b; }
     public static Bitmap createBitmap(int w, int h, Config c) { return new Bitmap(w, h, true); }
     public static int simFromPixels; public static Bitmap createBitmap(int[] colors, int w, int h, Config c) { if (colors == null) throw new NullPointerException(); if (w <= 0 || h <= 0 || colors.length < w * h) throw new IllegalArgumentException("colors too small"); simFromPixels++; return new Bitmap(w, h, false); }
+    public void setPixels(int[] in, int offset, int stride, int x, int y, int width, int height) { if (recycled || !mutable) throw new IllegalStateException("setPixels"); }
     public static int simErases; public void eraseColor(int c) { if (isRecycled()) throw new IllegalStateException("recycled"); simErases++; }
     public static Bitmap createBitmap(Bitmap src, int x, int y, int w, int h) { return createBitmap(src, x, y, w, h, null, false); }
     public static Bitmap createBitmap(Bitmap src, int x, int y, int w, int h, Matrix m, boolean filter) {
@@ -1193,6 +1199,8 @@ public final class MotionEvent {
     public float getX(int i) { return x; } public float getY(int i) { return y; }
     public int getPointerCount() { return 1; }
     public int getPointerId(int index) { return index; }
+    public int findPointerIndex(int id) { return id; }
+    public long getEventTime() { return 0L; }
     public void recycle() {}
 }
 === FILE: android/view/PointerIcon.java
@@ -1310,6 +1318,10 @@ public class View {
     public View(Context c) { if (c == null) throw new NullPointerException("context"); context = c; }
     public final Context getContext() { return context; }
     public Resources getResources() { return context.getResources(); }
+    public boolean isShown() { return false; }
+    public interface OnFocusChangeListener { void onFocusChange(View view, boolean focused); }
+    public void setOnFocusChangeListener(OnFocusChangeListener listener) {}
+    public void postInvalidateOnAnimation() {}
     public void invalidate() { simInvalidated = true; }
     public boolean post(Runnable r) { if (r == null) throw new NullPointerException(); simDelayed.add(r); return true; }
     public boolean postDelayed(Runnable r, long ms) { if (r == null) throw new NullPointerException(); simDelayed.add(r); return true; }
@@ -2282,6 +2294,7 @@ final class Replayer {
     static final double SLOW_SHARE = 1.10;
     static final double SLOW_SLACK_SEC = 6.0;
     static final long MAX_GAP_MS = 20000L;
+    static final int MIN_PLAY_HEIGHT = 160;
     static final int MAX_PAUSES = 200;
     static final double QUICK_PAUSE_SEC = 2.0;
     static final int MAX_QUICK_PAUSES = 5;
@@ -2564,6 +2577,7 @@ final class Replayer {
                 || r.insetTop + r.insetBottom >= r.height || r.insetLeft + r.insetRight >= r.width) {
             return result.fail(REJECTED, "the screen size was not possible");
         }
+        if (r.height - r.insetTop - r.insetBottom < MIN_PLAY_HEIGHT) return result.fail(REJECTED, "the screen size was not possible");
         try {
             return replay(r, claimedScore, result);
         } catch (ReflectiveOperationException e) {
@@ -2843,7 +2857,8 @@ public final class Verifier {
     static final long MAINTAIN_EVERY_MS = 6L * 3600000L;
     static final long INACTIVE_MS = 14L * DAY_MS;
     static final long VERDICT_KEEP_MS = 7L * DAY_MS;
-    static final long SEED_KEEP_MS = 30L * DAY_MS;
+    static final long SEED_KEEP_MS = 180L * DAY_MS;
+    static final long SPARE_NAME_MS = 2L * DAY_MS;
     static final int PROTECTED_TOP = 100;
     static final int BATCH = 400;
     static final long STRIKE_WINDOW_MS = 7L * DAY_MS;
@@ -2851,6 +2866,9 @@ public final class Verifier {
     static final long AUTO_BAN_MS = 14L * DAY_MS;
     static final long CLAIM_GRACE_MS = DAY_MS;
     static final String BANNED_WHY = "this player is banned";
+    static final String OUTDATED_WHY = "this version of the game is too old. Update from the GitHub Releases page to post scores";
+    static long minVersion = Long.MIN_VALUE;
+    static int outdated;
 
     static String database;
     static String accessToken;
@@ -2889,6 +2907,12 @@ public final class Verifier {
             System.exit(1);
         }
         accessToken = signIn(key);
+        try {
+            stockShop();
+            followRelease();
+        } catch (IOException | RuntimeException e) {
+            report.add("Shop prices and the update notice will be tried again next time: " + e.getMessage());
+        }
         long deadline = System.currentTimeMillis() + TIME_BUDGET_MS;
         int code = run(deadline);
         try {
@@ -2898,6 +2922,7 @@ public final class Verifier {
             report.add("Cleanup will try again next time: " + e.getMessage());
         }
         for (String line : report) System.out.println(line);
+        if (outdated > 0) System.out.println(outdated + " run(s) came from versions older than " + minVersion + " and were skipped with an update message.");
         System.out.println("Verified " + verified + ", rejected " + rejected + ", skipped " + skipped + ", still waiting " + waiting + ".");
         System.out.flush();
         System.exit(code);
@@ -2939,6 +2964,75 @@ public final class Verifier {
         return 0;
     }
 
+    static void stockShop() throws IOException {
+        Map<String, Object> listed = getMap("/shop.json");
+        Map<String, Object> update = new LinkedHashMap<>();
+        for (Shop.Item item : Shop.ITEMS) {
+            if (item.earned() || item.price <= 0) continue;
+            Object price = listed.remove(item.id);
+            if (!(price instanceof Double) || (Double) price != item.price) update.put(item.id, (double) item.price);
+        }
+        for (String gone : listed.keySet()) if (gone.matches("[a-z]_[a-z0-9]{1,24}")) update.put(gone, null);
+        if (update.isEmpty()) return;
+        call("PATCH", "/shop.json?print=silent", Json.write(update), false, null);
+        report.add("Put " + update.size() + " shop price(s) online.");
+    }
+
+    static void followRelease() throws IOException {
+        String repo = System.getenv("GITHUB_REPOSITORY");
+        if (repo == null || !repo.matches("[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")) return;
+        HttpURLConnection connection = (HttpURLConnection) new URL("https://api.github.com/repos/" + repo + "/releases/latest").openConnection();
+        String tag;
+        try {
+            connection.setConnectTimeout(TIMEOUT_MS);
+            connection.setReadTimeout(TIMEOUT_MS);
+            connection.setRequestProperty("Accept", "application/vnd.github+json");
+            String token = System.getenv("GITHUB_TOKEN");
+            if (token != null && !token.trim().isEmpty()) connection.setRequestProperty("Authorization", "Bearer " + token.trim());
+            if (connection.getResponseCode() != 200) return;
+            tag = Json.string(Json.object(Json.parse(read(connection.getInputStream()))), "tag_name");
+        } finally {
+            connection.disconnect();
+        }
+        announce(tag);
+    }
+
+    static void announce(String tag) throws IOException {
+        String name = tag == null ? "" : tag.trim().replaceFirst("^[vV]", "");
+        int code = SettingsActivity.Leaderboard.codeOf(name);
+        if (code <= 0) return;
+        Map<String, Object> config = getMap("/config.json");
+        Map<String, Object> update = new LinkedHashMap<>();
+        if (code > Json.number(config, "latest")) {
+            update.put("latest", (double) code);
+            update.put("name", name);
+        }
+        int floor = SettingsActivity.Leaderboard.FORCE_VERSION;
+        if (code >= floor && Json.number(config, "min") < floor) update.put("min", (double) floor);
+        if (update.isEmpty()) return;
+        call("PATCH", "/config.json?print=silent", Json.write(update), false, null);
+        report.add("Told the game that " + name + " is out" + (update.containsKey("min") ? " and that version " + floor + " or newer is needed." : "."));
+        minVersion = Long.MIN_VALUE;
+    }
+
+    static Map<String, Object> add(long amount) {
+        Map<String, Object> step = new LinkedHashMap<>();
+        step.put("increment", (double) amount);
+        Map<String, Object> value = new LinkedHashMap<>();
+        value.put(".sv", step);
+        return value;
+    }
+
+    static long minVersion() throws IOException {
+        if (minVersion == Long.MIN_VALUE) {
+            long floor = SettingsActivity.Leaderboard.MIN_VERSION;
+            Object set = Json.parse(orNull(call("GET", "/config/min.json", null, false, null).body));
+            long chosen = set instanceof Double && (Double) set == Math.rint((Double) set) ? ((Double) set).longValue() : floor;
+            minVersion = Math.max(floor, chosen);
+        }
+        return minVersion;
+    }
+
     static String shortId(String user) {
         return user.length() <= 6 ? user : user.substring(0, 6) + "...";
     }
@@ -2956,7 +3050,12 @@ public final class Verifier {
     }
 
     static boolean safeKey(String key) {
-        return key != null && key.matches("^-?[0-9]{1,20}$");
+        if (key == null || !key.matches("-?[0-9]{1,19}")) return false;
+        try {
+            return Long.toString(Long.parseLong(key)).equals(key);
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     static void check(String user, String slot) throws IOException {
@@ -2972,6 +3071,7 @@ public final class Verifier {
         if (entry == null) return;
         int score = (int) Json.number(entry, "s");
         boolean classic = Boolean.TRUE.equals(entry.get("c"));
+        tvRun = Boolean.TRUE.equals(entry.get("tv"));
         String seed = Json.string(entry, "r");
         long started = Json.number(entry, "st");
         long sent = Json.number(entry, "t");
@@ -2998,6 +3098,10 @@ public final class Verifier {
             }
             outcome = Replayer.REJECTED;
             why = "this run was already used by another player";
+        } else if (Json.number(entry, "v") < minVersion()) {
+            outcome = Replayer.SKIPPED;
+            why = OUTDATED_WHY;
+            outdated++;
         } else {
             byte[] bytes;
             try {
@@ -3123,6 +3227,7 @@ public final class Verifier {
         update.put("scores/" + user + "/vs", best > 0 ? (Object) (double) best : null);
         if (best > 0) {
             update.put("scores/" + user + "/c", Boolean.TRUE.equals(verified.get("c")));
+            update.put("scores/" + user + "/tv", Boolean.TRUE.equals(verified.get("tv")) ? (Object) Boolean.TRUE : null);
             long seconds = Json.number(verified, "d");
             if (seconds >= 0) update.put("scores/" + user + "/d", (double) seconds);
         }
@@ -3140,6 +3245,7 @@ public final class Verifier {
         update.put("weekly/" + user + "/k", (double) (week * SettingsActivity.Leaderboard.WEEK_KEY + best));
         update.put("weekly/" + user + "/vs", (double) best);
         update.put("weekly/" + user + "/c", Boolean.TRUE.equals(verified.get("c")));
+        update.put("weekly/" + user + "/tv", Boolean.TRUE.equals(verified.get("tv")) ? (Object) Boolean.TRUE : null);
         long seconds = Json.number(verified, "d");
         if (seconds >= 0) update.put("weekly/" + user + "/d", (double) seconds);
         return best;
@@ -3454,9 +3560,19 @@ public final class Verifier {
         for (Map.Entry<String, Object> claim : claims.entrySet()) {
             String key = claim.getKey();
             Object owner = claim.getValue();
-            if (owner instanceof String && (scores.containsKey(owner) || vscores.containsKey(owner))) continue;
+            boolean known = owner instanceof String && (scores.containsKey(owner) || vscores.containsKey(owner));
+            if (known && (key.equals(nameKeyOf(scores, (String) owner)) || key.equals(nameKeyOf(vscores, (String) owner)))) continue;
             long first = Json.number(orphans, key);
             if (first <= 0) first = now;
+            if (known) {
+                if (now - first >= SPARE_NAME_MS) {
+                    remove(update, "names/" + key);
+                    names++;
+                } else {
+                    stillOrphans.put(key, (double) first);
+                }
+                continue;
+            }
             if (now - first >= INACTIVE_MS && System.currentTimeMillis() <= deadline) {
                 Object played = owner instanceof String && userKey((String) owner)
                         ? Json.parse(orNull(call("GET", "/sessions/" + enc((String) owner) + "/t.json", null, false, null).body)) : null;
@@ -3539,10 +3655,16 @@ public final class Verifier {
         if (lifted > 0) report.add("Lifted " + lifted + " automatic ban" + (lifted == 1 ? "" : "s") + " after " + (AUTO_BAN_MS / DAY_MS) + " days.");
     }
 
+    static String nameKeyOf(Map<String, Object> branch, String user) {
+        return SettingsActivity.Leaderboard.nameKey(Json.string(Json.object(branch.get(user)), "n"));
+    }
+
     static String orNull(String body) {
         String trimmed = body == null ? "" : body.trim();
         return trimmed.isEmpty() ? "null" : trimmed;
     }
+
+    static boolean tvRun;
 
     static void publish(Map<String, Object> update, String user, String name, int score, boolean classic, long sent, int week,
             Replayer.Result result, Map<String, Object> scores, String version) throws IOException {
@@ -3555,6 +3677,7 @@ public final class Verifier {
             entry.put("n", name);
             entry.put("s", (double) score);
             entry.put("c", classic);
+            if (tvRun) entry.put("tv", true);
             entry.put("t", (double) sent);
             entry.put("d", seconds);
             if (!version.isEmpty()) entry.put("vn", version);
@@ -3570,6 +3693,7 @@ public final class Verifier {
                 entry.put("n", name);
                 entry.put("s", (double) score);
                 entry.put("c", classic);
+                if (tvRun) entry.put("tv", true);
                 entry.put("t", (double) sent);
                 entry.put("d", seconds);
                 entry.put("w", (double) week);
@@ -3593,7 +3717,7 @@ public final class Verifier {
         for (Map.Entry<String, Object> part : style.entrySet()) {
             String kind = part.getKey();
             Object id = part.getValue();
-            if (kind.length() == 1 && Shop.KINDS.contains(kind) && id instanceof String && Shop.validId((String) id)
+            if (kind.length() == 1 && Shop.BOARD_KINDS.contains(kind) && id instanceof String && Shop.validId((String) id)
                     && ((String) id).startsWith(kind + "_") && owned.containsKey(id)) {
                 kept.put(kind, id);
             }
@@ -3644,7 +3768,7 @@ public final class Verifier {
         Map<String, Object> daily = Json.object(wallet.get("d"));
         long savedDay = daily == null ? Long.MIN_VALUE : Json.number(daily, "d");
         if (savedDay != Long.MIN_VALUE && savedDay > day) {
-            news(update, user, 0, 0, false, "the run was from an earlier day");
+            news(update, user, 0, 0, false, "the run was from an earlier challenge round");
             return 0;
         }
         Challenges.Goal[] goals = Challenges.forDay(day);
@@ -3686,13 +3810,14 @@ public final class Verifier {
         for (int i = 0; i < Challenges.TIERS; i++) next.put("p" + i, (double) progress[i]);
         next.put("m", (double) mask);
         update.put("wallet/" + user + "/d", next);
+        long today = Challenges.streakDay(day);
         long last = wallet.containsKey("l") ? Json.number(wallet, "l") : Long.MIN_VALUE;
         long streak = Math.max(0L, Json.number(wallet, "s"));
-        if (last != day && last != day - 1) streak = 0L;
+        if (last != today && last != today - 1) streak = 0L;
         if ((mask & Challenges.MAIN) == Challenges.MAIN && (newly & Challenges.MAIN) != 0) {
-            streak = last == day - 1 ? streak + 1 : last == day ? Math.max(1L, streak) : 1L;
+            streak = last == today - 1 ? streak + 1 : last == today ? Math.max(1L, streak) : 1L;
             update.put("wallet/" + user + "/s", (double) streak);
-            update.put("wallet/" + user + "/l", (double) day);
+            update.put("wallet/" + user + "/l", (double) today);
             gain += Challenges.bonus((int) Math.min(100000L, streak));
         }
         long extremes = Math.max(0L, Json.number(wallet, "x"));
@@ -3715,7 +3840,7 @@ public final class Verifier {
         if (gain > 0) {
             long balance = Math.max(0L, Json.number(wallet, "b"));
             earned = Math.min(Integer.MAX_VALUE, earned + gain);
-            update.put("wallet/" + user + "/b", (double) Math.min(Challenges.MAX_BALANCE, balance + gain));
+            update.put("wallet/" + user + "/b", add(Math.max(0L, Math.min(Challenges.MAX_BALANCE - balance, gain))));
             update.put("wallet/" + user + "/e", (double) earned);
         }
         Map<String, Object> owned = Json.object(wallet.get("o"));
@@ -3772,9 +3897,12 @@ public final class Verifier {
                 ok = true;
                 result = "already owned";
             } else if (balance >= item.price) {
+                Reply purse = call("GET", "/wallet/" + enc(user) + "/b.json", null, true, null);
+                Object now = Json.parse(orNull(purse.body));
+                long held = now instanceof Double ? ((Double) now).longValue() : 0L;
+                if (held < item.price || call("PUT", "/wallet/" + enc(user) + "/b.json", String.valueOf(held - item.price), false, purse.etag).code == 412) continue;
                 ok = true;
                 result = "bought for " + item.price;
-                update.put("wallet/" + user + "/b", (double) (balance - item.price));
                 update.put("wallet/" + user + "/o/" + item.id, true);
             } else {
                 ok = false;
