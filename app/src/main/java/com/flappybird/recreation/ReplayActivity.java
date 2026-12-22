@@ -206,6 +206,11 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
     static final TimeInterpolator STANDARD = new PathInterpolator(0.2f, 0f, 0f, 1f);
 
     @Override
+    protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(SettingsActivity.roomier(base));
+    }
+
+    @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         setTheme(R.style.Theme_Material3Expressive_Dark_NoActionBar);
         super.onCreate(savedInstanceState);

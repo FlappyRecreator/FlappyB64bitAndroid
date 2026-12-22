@@ -232,6 +232,10 @@ public class SettingsActivity extends AppCompatActivity {
     public static final String PREF_PIXEL_STEPS_ENABLED = "pref_pixel_steps_enabled";
     public static final String PREF_ORIGINAL_MOTION_ENABLED = "pref_original_motion_enabled";
     public static final String KEY_PHYSICS_CHOSEN = "physicsChosen";
+    public static final String KEY_SETUP_STEP = "setupStep";
+    public static final int SETUP_STYLE = 1;
+    public static final int SETUP_PHYSICS = 2;
+    public static final int SETUP_BLUR = 3;
     public static final String PREF_FIXED_STEP_RATE = "pref_fixed_step_rate";
     public static final String PREF_FIXED_STEP_TIMING = "pref_fixed_step_timing";
     public static final String PREF_FRAME_RATE_LIMIT = "pref_frame_rate_limit";
@@ -272,6 +276,7 @@ public class SettingsActivity extends AppCompatActivity {
     public static final String PREF_SHOW_COINS = "pref_show_coins";
     public static final String PREF_DAILY_CHALLENGES = "pref_daily_challenges";
     public static final String PREF_BOARD_STYLES = "pref_board_styles";
+    public static final String PREF_MENU_BLUR = "pref_menu_blur";
     public static final String PREF_BOARD_SHOW_STATUS = "pref_board_show_status";
     public static final String PREF_BOARD_OPEN_ON_BEST = "pref_board_open_on_best";
     public static final String PREF_BOARD_TAB = "pref_board_tab";
@@ -406,6 +411,7 @@ public class SettingsActivity extends AppCompatActivity {
     public static final boolean DEFAULT_HIDE_CURSOR = true;
     public static final boolean DEFAULT_BOARD_AUTO_POST = true;
     public static final boolean DEFAULT_SHOW_COINS = true;
+    public static final boolean DEFAULT_MENU_BLUR = false;
     public static final boolean DEFAULT_DAILY_CHALLENGES = true;
     public static final boolean DEFAULT_BOARD_STYLES = true;
     public static final boolean DEFAULT_BOARD_SHOW_STATUS = true;
@@ -446,7 +452,15 @@ public class SettingsActivity extends AppCompatActivity {
     public static final String FAIR_MIXED = "mixed";
     private static final int WEATHER_SLOW_MOTION = 2;
 
+    private static Object[][] fairRuleCache;
+
     private static Object[][] fairRules() {
+        Object[][] rules = fairRuleCache;
+        if (rules == null) fairRuleCache = rules = buildFairRules();
+        return rules;
+    }
+
+    private static Object[][] buildFairRules() {
         return new Object[][] {
                 {PREF_GAME_SPEED, DEFAULT_GAME_SPEED, CLASSIC_SPEED},
                 {PREF_GRAVITY, DEFAULT_GRAVITY, CLASSIC_GRAVITY},
@@ -541,8 +555,10 @@ public class SettingsActivity extends AppCompatActivity {
     public static String fairKeyName(String key) {
         if (key == null) return "";
         if (FAIR_MIXED.equals(key)) return "a mix of Classic and normal settings";
-        if (PREF_NO_CLIP_ENABLED.equals(key)) return "God mode";
+        if (PREF_NO_CLIP_ENABLED.equals(key)) return "Invincible mode";
         if (PREF_WEATHER_EFFECT.equals(key)) return "thunderstorm";
+        if (PREF_GHOST_MODE_ENABLED.equals(key)) return "see-through bird";
+        if (key.startsWith("pref_drunk_mode")) return "wobble mode";
         if (PREF_PIXEL_STEPS_ENABLED.equals(key)) return "whole-pixel movement";
         if (PREF_FIXED_STEP_RATE.equals(key)) return "step rate with whole-pixel movement";
         String name = key.startsWith("pref_") ? key.substring(5) : key;
@@ -899,6 +915,19 @@ public class SettingsActivity extends AppCompatActivity {
         }
     }
 
+    public static Context roomier(Context context) {
+        try {
+            if (!Leaderboard.onTv(context)) return context;
+            Configuration bigger = new Configuration(context.getResources().getConfiguration());
+            if (bigger.densityDpi <= 0) return context;
+            bigger.densityDpi = Math.round(bigger.densityDpi * 1.25f);
+            Context grown = context.createConfigurationContext(bigger);
+            return grown == null ? context : grown;
+        } catch (RuntimeException e) {
+            return context;
+        }
+    }
+
     public static boolean bigScreen(Context context) {
         try {
             PackageManager manager = context.getPackageManager();
@@ -1227,6 +1256,15 @@ public class SettingsActivity extends AppCompatActivity {
         static final String CURRENT = "current";
         static final String NO_CONNECTION = "No connection. Try again later";
         static final String NAME_TAKEN = "That name is taken";
+        static final String OUTDATED = "This version is too old for the leaderboard. Update from GitHub";
+        static final int MIN_VERSION = 156;
+        static final int FORCE_VERSION = 160;
+        static final String RELEASES_URL = "https://github.com/FlappyRecreator/FlappyB64bitAndroid/releases/latest";
+        private static final String KEY_CONFIG_MIN = "boardConfigMin";
+        private static final String KEY_CONFIG_LATEST = "boardConfigLatest";
+        private static final String KEY_CONFIG_NAME = "boardConfigName";
+        private static final String KEY_CONFIG_AT = "boardConfigAt";
+        private static final long CONFIG_EVERY_MS = 6L * 3600000L;
         static final String OFFLINE = "offline";
         static final String VERIFYING = "verifying";
         static final int REPLAY_TEXT_MAX = 2500000;
@@ -1273,6 +1311,7 @@ public class SettingsActivity extends AppCompatActivity {
             String name = "";
             int score;
             boolean classic;
+            boolean tv;
             boolean verified;
             long time;
             String version = "";
@@ -1444,7 +1483,25 @@ public class SettingsActivity extends AppCompatActivity {
 
         private static Context app(Context context) {
             Context app = context.getApplicationContext();
-            return app != null ? app : context;
+            if (app == null) app = context;
+            if (tvDevice < 0) {
+                appVersionName = versionName(app);
+                tvDevice = onTv(app) ? 1 : 0;
+            }
+            return app;
+        }
+
+        private static volatile int tvDevice = -1;
+
+        static boolean onTv(Context context) {
+            try {
+                PackageManager manager = context.getPackageManager();
+                if (manager.hasSystemFeature("android.software.leanback") || manager.hasSystemFeature("android.hardware.type.television")) return true;
+                UiModeManager ui = (UiModeManager) context.getSystemService(Context.UI_MODE_SERVICE);
+                return ui != null && ui.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION;
+            } catch (RuntimeException e) {
+                return false;
+            }
         }
 
         private static String text(SharedPreferences store, String key) {
@@ -1686,6 +1743,7 @@ public class SettingsActivity extends AppCompatActivity {
             entry.put("p", paused);
             entry.put("v", version);
             if (!appVersionName.isEmpty()) entry.put("vn", appVersionName);
+            if (tvDevice == 1) entry.put("tv", true);
             if (time > 0) entry.put("t", time);
             else entry.put("t", serverTime());
             return entry;
@@ -1713,18 +1771,119 @@ public class SettingsActivity extends AppCompatActivity {
             }
         }
 
+        private static volatile int appVersionCode = -1;
+
         private static int versionCode(Context context) {
+            int known = appVersionCode;
+            if (known >= 0) return known;
             try {
-                return context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionCode;
+                android.content.pm.PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+                known = Math.max(info.versionCode, codeOf(info.versionName));
             } catch (Exception e) {
-                return 0;
+                known = 0;
             }
+            appVersionCode = known;
+            return known;
+        }
+
+        static int codeOf(String name) {
+            if (name == null) return 0;
+            String clean = name.trim();
+            if (clean.startsWith("v") || clean.startsWith("V")) clean = clean.substring(1);
+            if (!clean.matches("[0-9]{1,3}\\.[0-9]\\.[0-9]([^0-9].*)?")) return 0;
+            String[] parts = clean.split("\\.");
+            return Integer.parseInt(parts[0]) * 100 + Integer.parseInt(parts[1]) * 10 + (parts[2].charAt(0) - '0');
+        }
+
+        static int requiredVersion(SharedPreferences store) {
+            return Math.max(MIN_VERSION, store.getInt(KEY_CONFIG_MIN, 0));
+        }
+
+        static boolean outdated(Context context) {
+            int code = versionCode(app(context));
+            return code > 0 && code < requiredVersion(store(context));
+        }
+
+        static String newerVersion(Context context) {
+            SharedPreferences store = store(context);
+            int latest = store.getInt(KEY_CONFIG_LATEST, 0);
+            String name = store.getString(KEY_CONFIG_NAME, "");
+            return latest > versionCode(app(context)) && name != null && !name.isEmpty() ? name : null;
+        }
+
+        static void fetchConfig(final Context context, final Poster poster, final Runnable done) {
+            if (!configured()) return;
+            final SharedPreferences store = store(context);
+            final long wall = System.currentTimeMillis();
+            long last = store.getLong(KEY_CONFIG_AT, 0L);
+            if (last > 0L && wall - last >= 0L && wall - last < CONFIG_EVERY_MS) return;
+            fetchPool().execute(() -> {
+                try {
+                    JSONObject config = parse(request("GET", base() + "/config.json", null, null));
+                    SharedPreferences.Editor editor = store.edit().putLong(KEY_CONFIG_AT, wall);
+                    if (config == null) {
+                        editor.remove(KEY_CONFIG_MIN).remove(KEY_CONFIG_LATEST).remove(KEY_CONFIG_NAME);
+                    } else {
+                        editor.putInt(KEY_CONFIG_MIN, (int) Math.max(0L, Math.min(100000L, number(config.opt("min")))));
+                        editor.putInt(KEY_CONFIG_LATEST, (int) Math.max(0L, Math.min(100000L, number(config.opt("latest")))));
+                        String name = string(config.opt("name"));
+                        editor.putString(KEY_CONFIG_NAME, name.length() > 12 ? name.substring(0, 12) : name);
+                    }
+                    editor.apply();
+                    if (done != null) poster.post(done);
+                } catch (IOException | JSONException | RuntimeException e) {
+                    return;
+                }
+            });
         }
 
         private static String nameOwner(String key) throws IOException {
             String reply = request("GET", base() + "/names/" + URLEncoder.encode(key, "UTF-8") + ".json", null, null).trim();
             if (reply.isEmpty() || reply.equals("null")) return null;
             return reply.startsWith("\"") && reply.endsWith("\"") && reply.length() >= 2 ? reply.substring(1, reply.length() - 1) : reply;
+        }
+
+        private static final String[] NAME_STARTS = {"Swift", "Sunny", "Happy", "Brave", "Jolly", "Quick", "Calm", "Bright",
+                "Cozy", "Rapid", "Zippy", "Mellow", "Golden", "Silver", "Rusty", "Misty", "Breezy", "Snowy", "Stormy", "Minty", "Peachy",
+                "Clever", "Gentle", "Bouncy", "Speedy", "Turbo", "Pixel", "Retro", "Cosmic", "Fluffy", "Chirpy", "Bold", "Royal", "Kind",
+                "Cloudy", "Fuzzy", "Peppy", "Sleepy", "Cheery", "Mighty"};
+        private static final String[] NAME_ENDS = {"Wing", "Robin", "Finch", "Heron", "Falcon", "Eagle", "Hawk", "Sparrow", "Puffin", "Penguin",
+                "Toucan", "Parrot", "Pigeon", "Wren", "Crane", "Stork", "Otter", "Panda", "Fox", "Tiger", "Koala", "Bunny", "Turtle",
+                "Flyer", "Glider", "Pilot", "Feather", "Breeze", "Comet", "River", "Maple", "Pebble", "Mango", "Waffle", "Pickle",
+                "Biscuit", "Noodle", "Flapper", "Beak", "Kite"};
+        private static final Random nameDice = new Random();
+
+        static String madeUpName(int digits) {
+            for (int tries = 0; tries < 60; tries++) {
+                String name;
+                synchronized (nameDice) {
+                    StringBuilder text = new StringBuilder(NAME_STARTS[nameDice.nextInt(NAME_STARTS.length)]);
+                    text.append(NAME_ENDS[nameDice.nextInt(NAME_ENDS.length)]);
+                    for (int i = 0; i < digits; i++) text.append((char) ('0' + (i == 0 ? 1 + nameDice.nextInt(9) : nameDice.nextInt(10))));
+                    name = text.toString();
+                }
+                if (name.length() <= NAME_MAX && nameAllowed(name)) return name;
+            }
+            return "Bird" + (100000 + nameDice.nextInt(900000));
+        }
+
+        static void freeName(final Poster poster, final Callback<String> callback) {
+            if (!configured()) {
+                finish(poster, callback, madeUpName(3), null);
+                return;
+            }
+            worker().execute(() -> {
+                try {
+                    for (int tries = 0; tries < 6; tries++) {
+                        String name = madeUpName(tries < 3 ? 2 : 4);
+                        if (nameOwner(nameKey(name)) != null) continue;
+                        finish(poster, callback, name, null);
+                        return;
+                    }
+                } catch (IOException | RuntimeException ignored) {
+                }
+                finish(poster, callback, madeUpName(4), OFFLINE);
+            });
         }
 
         private static void claimName(SharedPreferences store, String token, String name) throws IOException, NameTaken {
@@ -1923,7 +2082,7 @@ public class SettingsActivity extends AppCompatActivity {
 
         static void startSession(final Context context, final long seed, final boolean anyone) {
             final SharedPreferences store = store(context);
-            if (!(anyone ? configured() : ready(store))) {
+            if (!(anyone ? configured() : ready(store)) || outdated(context)) {
                 breakRound(seed);
                 return;
             }
@@ -1966,6 +2125,10 @@ public class SettingsActivity extends AppCompatActivity {
                 final int paused, final Replay replay, final Poster poster, final Callback<String> callback) {
             final SharedPreferences store = store(context);
             boolean wanted = replay != null && wantsReplay(store, score);
+            if (ready(store) && score > 0 && outdated(context)) {
+                finish(poster, callback, REFUSED, OUTDATED);
+                return;
+            }
             if (!ready(store) || score <= 0 || score > MAX_SCORE || (score <= posted(store) && score <= weekPosted(store) && !wanted)) {
                 finish(poster, callback, CURRENT, null);
                 return;
@@ -2092,6 +2255,7 @@ public class SettingsActivity extends AppCompatActivity {
             entry.put("w", week(now()));
             entry.put("v", version);
             if (!appVersionName.isEmpty()) entry.put("vn", appVersionName);
+            if (tvDevice == 1) entry.put("tv", true);
             entry.put("rv", replay.rules);
             entry.put("h", stamps);
             entry.put("d", data);
@@ -2138,6 +2302,7 @@ public class SettingsActivity extends AppCompatActivity {
             if (!entry.name.isEmpty() && !nameAllowed(entry.name)) entry.name = "Player";
             entry.score = (int) Math.max(0L, Math.min(MAX_SCORE, number(raw.opt("s"))));
             entry.classic = Boolean.TRUE.equals(raw.opt("c"));
+            entry.tv = Boolean.TRUE.equals(raw.opt("tv"));
             entry.time = number(raw.opt("t"));
             entry.verified = verified || (entry.score > 0 && raw.has("vs") && number(raw.opt("vs")) == entry.score);
             String version = string(raw.opt("vn"));
@@ -2146,14 +2311,14 @@ public class SettingsActivity extends AppCompatActivity {
             return entry;
         }
 
-        static final String STYLE_KINDS = "nbgai";
+        static final String STYLE_KINDS = Shop.KINDS;
 
         static String[] look(Object raw) {
             if (!(raw instanceof JSONObject)) return null;
             JSONObject style = (JSONObject) raw;
-            String[] ids = new String[5];
+            String[] ids = new String[STYLE_KINDS.length()];
             boolean any = false;
-            for (int i = 0; i < 5; i++) {
+            for (int i = 0; i < ids.length; i++) {
                 String id = string(style.opt(String.valueOf(STYLE_KINDS.charAt(i))));
                 if (id.length() >= 3 && id.length() <= 24 && id.charAt(0) == STYLE_KINDS.charAt(i) && id.matches("[a-z]_[a-z0-9]{1,22}")) {
                     ids[i] = id;
@@ -2163,13 +2328,51 @@ public class SettingsActivity extends AppCompatActivity {
             return any ? ids : null;
         }
 
+        static JSONObject boardStyle(JSONObject style) throws JSONException {
+            JSONObject trimmed = new JSONObject();
+            for (int i = 0; i < Shop.BOARD_KINDS.length(); i++) {
+                String kind = String.valueOf(Shop.BOARD_KINDS.charAt(i));
+                if (style.has(kind)) trimmed.put(kind, style.opt(kind));
+            }
+            return trimmed;
+        }
+
         static JSONObject styleJson(String[] ids) throws JSONException {
             JSONObject style = new JSONObject();
             if (ids == null) return style;
-            for (int i = 0; i < 5 && i < ids.length; i++) {
+            for (int i = 0; i < STYLE_KINDS.length() && i < ids.length; i++) {
                 if (ids[i] != null && !ids[i].isEmpty()) style.put(String.valueOf(STYLE_KINDS.charAt(i)), ids[i]);
             }
             return style;
+        }
+
+        private static final String KEY_BIRD_LOOK = "birdLook";
+        private static final String KEY_BIRD_SEAL = "birdLookSeal";
+
+        static String[] birdLook(Context context) {
+            String[] look = new String[STYLE_KINDS.length()];
+            SharedPreferences store = store(context);
+            String saved = text(store, KEY_BIRD_LOOK);
+            if (saved.isEmpty() || !text(store, KEY_BIRD_SEAL).equals(scoreSeal(saved.length(), "bird|" + saved, installSalt(store)))) return look;
+            for (String id : saved.split(",")) {
+                Shop.Item item = Shop.item(id);
+                if (item != null && item.inGame()) look[item.kind] = id;
+            }
+            return look;
+        }
+
+        static void keepBirdLook(Context context, String[] style) {
+            StringBuilder ids = new StringBuilder();
+            for (int i = Shop.SKIN; i < style.length; i++) {
+                if (style[i] == null) continue;
+                if (ids.length() > 0) ids.append(',');
+                ids.append(style[i]);
+            }
+            SharedPreferences store = store(context);
+            String fresh = ids.toString();
+            if (fresh.equals(text(store, KEY_BIRD_LOOK))) return;
+            store.edit().putString(KEY_BIRD_LOOK, fresh)
+                    .putString(KEY_BIRD_SEAL, scoreSeal(fresh.length(), "bird|" + fresh, installSalt(store))).apply();
         }
 
         static final class Wallet {
@@ -2184,7 +2387,7 @@ public class SettingsActivity extends AppCompatActivity {
             int streak;
             long lastFull = -1L;
             final Set<String> owned = new HashSet<>();
-            String[] style = new String[5];
+            String[] style = new String[STYLE_KINDS.length()];
             long newsTime;
             int newsGain;
             int newsMask;
@@ -2255,7 +2458,7 @@ public class SettingsActivity extends AppCompatActivity {
             }
             String[] style = look(raw.opt("y"));
             if (style != null) {
-                for (int i = 0; i < 5; i++) if (style[i] != null && wallet.owned.contains(style[i])) wallet.style[i] = style[i];
+                for (int i = 0; i < style.length; i++) if (style[i] != null && wallet.owned.contains(style[i])) wallet.style[i] = style[i];
             }
             JSONObject news = raw.optJSONObject("n");
             if (news != null) {
@@ -2313,8 +2516,8 @@ public class SettingsActivity extends AppCompatActivity {
             });
         }
 
-        static void buy(final Context context, final String item, final Poster poster, final Callback<String> callback) {
-            if (!configured() || !Shop.validId(item)) {
+        static void buy(final Context context, final String item, final int price, final int balance, final Poster poster, final Callback<Wallet> callback) {
+            if (!configured() || !Shop.validId(item) || price <= 0) {
                 finish(poster, callback, null, "That item can't be bought");
                 return;
             }
@@ -2322,22 +2525,40 @@ public class SettingsActivity extends AppCompatActivity {
             final Context app = app(context);
             fetchPool().execute(() -> {
                 try {
-                    String token = token(store, false);
                     String user = uid(store);
-                    String body = new JSONObject().put("i", item).put("t", serverTime()).toString();
+                    int known = balance;
+                    for (int tries = 0; tries < 2; tries++) {
+                        String token = token(store, tries > 0);
+                        String place = base() + "/wallet/" + URLEncoder.encode(user, "UTF-8") + ".json?auth=" + URLEncoder.encode(token, "UTF-8");
+                        JSONObject receipt = new JSONObject().put("i", item).put("ok", true).put("t", serverTime());
+                        String order = new JSONObject().put("b", known - price).put("o/" + item, true).put("r", receipt).toString();
+                        try {
+                            request("PATCH", place + "&print=silent", order, JSON_TYPE);
+                            log(app, "Bought " + item + " for " + price);
+                            finish(poster, callback, readWallet(parse(request("GET", place, null, null))), null);
+                            return;
+                        } catch (HttpError e) {
+                            if (e.code != 401 && e.code != 403) throw e;
+                            Wallet fresh = readWallet(parse(request("GET", place, null, null)));
+                            if (fresh.owned.contains(item)) {
+                                finish(poster, callback, fresh, null);
+                                return;
+                            }
+                            if (fresh.balance < price) {
+                                finish(poster, callback, null, "You need more Flight Coins");
+                                return;
+                            }
+                            known = fresh.balance;
+                        }
+                    }
                     try {
-                        request("PUT", path("buy", user, token) + "&print=silent", body, JSON_TYPE);
+                        order(app, store, item);
                     } catch (HttpError e) {
-                        if (e.code != 401) throw e;
-                        token = token(store, true);
-                        request("PUT", path("buy", user, token) + "&print=silent", body, JSON_TYPE);
+                        if (e.code != 401 && e.code != 403) throw e;
+                        JSONObject waiting = parse(request("GET", path("buy", user, token(store, false)), null, null));
+                        if (waiting == null || !item.equals(string(waiting.opt("i")))) throw e;
                     }
-                    try {
-                        request("PUT", base() + "/ping.json?print=silent&auth=" + URLEncoder.encode(token, "UTF-8"), serverTime().toString(), JSON_TYPE);
-                    } catch (IOException ignored) {
-                    }
-                    log(app, "Asked to buy " + item);
-                    finish(poster, callback, POSTED, null);
+                    finish(poster, callback, null, null);
                 } catch (HttpError e) {
                     log(app, "Buying " + item + " was refused (" + e.getMessage() + ")");
                     finish(poster, callback, null, e.code == 401 || e.code == 403 ? "Wait a moment and try again" : describe(e));
@@ -2345,6 +2566,16 @@ public class SettingsActivity extends AppCompatActivity {
                     finish(poster, callback, null, NO_CONNECTION);
                 }
             });
+        }
+
+        private static void order(Context app, SharedPreferences store, String item) throws IOException, JSONException {
+            String token = token(store, false);
+            request("PUT", path("buy", uid(store), token) + "&print=silent", new JSONObject().put("i", item).put("t", serverTime()).toString(), JSON_TYPE);
+            try {
+                request("PUT", base() + "/ping.json?print=silent&auth=" + URLEncoder.encode(token, "UTF-8"), serverTime().toString(), JSON_TYPE);
+            } catch (IOException ignored) {
+            }
+            log(app, "Ordered " + item);
         }
 
         static void equip(final Context context, final String[] style, final Poster poster, final Callback<String> callback) {
@@ -2371,6 +2602,7 @@ public class SettingsActivity extends AppCompatActivity {
                         if (look.length() == 0) request("DELETE", place + auth, null, null);
                         else request("PUT", place + auth, look.toString(), JSON_TYPE);
                     }
+                    look = boardStyle(look);
                     for (String branch : new String[] {"scores", "weekly", "vscores", "vweekly"}) {
                         String spot = base() + "/" + branch + "/" + URLEncoder.encode(user, "UTF-8") + "/y.json?print=silent&" + auth;
                         try {
@@ -2568,7 +2800,6 @@ public class SettingsActivity extends AppCompatActivity {
             }
             final SharedPreferences store = store(context);
             final Context app = app(context);
-            appVersionName = versionName(app);
             worker().execute(() -> {
                 try {
                     Board board = new Board();
@@ -2713,7 +2944,7 @@ public class SettingsActivity extends AppCompatActivity {
                 store.edit().remove(KEY_BEST).remove(KEY_CLASSIC).remove(KEY_SECONDS).remove(KEY_FLAPS).remove(KEY_SEAL)
                         .remove(KEY_POSTED).remove(KEY_WEEK_POSTED).remove(KEY_WEEK).remove(KEY_NAME).remove(KEY_NAME_SENT)
                         .remove(KEY_UID).remove(KEY_REFRESH).remove(KEY_NAME_CLAIMED).remove(KEY_NAME_TAKEN).remove(KEY_REPLAY_BEST)
-                        .remove(KEY_REPLAY_WEEK_BEST).remove(KEY_REPLAY_WEEK).putBoolean(KEY_ASKED, true).apply();
+                        .remove(KEY_REPLAY_WEEK_BEST).remove(KEY_REPLAY_WEEK).remove(KEY_BIRD_LOOK).remove(KEY_BIRD_SEAL).putBoolean(KEY_ASKED, true).apply();
                 synchronized (Leaderboard.class) {
                     idToken = null;
                 }
@@ -2727,7 +2958,7 @@ public class SettingsActivity extends AppCompatActivity {
                 try {
                     String token = token(store, false);
                     String user = uid(store);
-                    for (String branch : new String[] {"replays", "verdicts", "vscores", "vweekly"}) {
+                    for (String branch : new String[] {"replays", "verdicts", "vscores", "vweekly", "buy", "wallet"}) {
                         try {
                             request("DELETE", path(branch, user, token), null, null);
                         } catch (HttpError ignored) {
@@ -2970,6 +3201,11 @@ public class SettingsActivity extends AppCompatActivity {
     private final Runnable hideCaptionRunnable = () -> caption.animate().alpha(0f).setDuration(250L).start();
 
     @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(roomier(base));
+    }
+
+    @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         setTheme(R.style.Theme_Material3Expressive_Dark_NoActionBar);
         super.onCreate(savedInstanceState);
@@ -2990,6 +3226,7 @@ public class SettingsActivity extends AppCompatActivity {
         createSettings();
         buildClassicTwins();
         bindPresets();
+        reachByKeys(root);
 
         readAll(prefs.getAll());
         resolveAllKeyConflicts(null);
@@ -3066,8 +3303,8 @@ public class SettingsActivity extends AppCompatActivity {
 
     private void showDisclaimerDialog() {
         showDialog(new MaterialAlertDialogBuilder(this)
-                .setTitle("Settings Disclaimer")
-                .setMessage("Adjusting settings can potentially make the game unstable. Proceed with caution.")
+                .setTitle("Before you change things")
+                .setMessage("Some of these can make the game very hard or strange. Reset to defaults puts everything back.")
                 .setPositiveButton("I Understand", (dialog, which) ->
                         prefs.edit().putBoolean(PREF_SETTINGS_DISCLAIMER_SHOWN, true).apply())
                 .setCancelable(false)
@@ -3821,6 +4058,14 @@ public class SettingsActivity extends AppCompatActivity {
         valueRow(group, name, title, summary, keyName(defaultKey));
     }
 
+    private static void reachByKeys(View view) {
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) reachByKeys(group.getChildAt(i));
+        }
+        if (view.isClickable() && !TAG_SWITCH.equals(view.getTag())) view.setFocusable(true);
+    }
+
     private LinearLayout addRow(LinearLayout group, String name, boolean horizontal, int top, int bottom) {
         LinearLayout row = newLinear(horizontal);
         row.setPadding(dp(20), dp(top), dp(16), dp(bottom));
@@ -3867,6 +4112,7 @@ public class SettingsActivity extends AppCompatActivity {
         addTexts(row, name, title, summary, true, COLOR_ON);
         MaterialSwitch toggle = new MaterialSwitch(this);
         toggle.setTag(TAG_SWITCH);
+        toggle.setFocusable(false);
         toggle.setSaveEnabled(false);
         LinearLayout.LayoutParams params = linear(WRAP, WRAP);
         params.setMarginStart(dp(12));
@@ -4034,7 +4280,7 @@ public class SettingsActivity extends AppCompatActivity {
         toggleRow(group, "row_wing_animation", "Wing animation", "Flaps the wings after each tap");
         sliderRow(group, "row_wing_speed", "Wing speed", "How quickly the wings beat", "1x");
         toggleRow(group, "row_flap_timeout", "Keep flapping", "Wings never rest between taps");
-        toggleRow(group, "row_ghost_mode", "Ghost bird", "Makes the bird see-through");
+        toggleRow(group, "row_ghost_mode", "See-through bird", "Makes the bird partly see-through");
         group = addGroup(page, "Size");
         sliderRow(group, "row_bird_size", "Bird size", null, "1x");
         sliderRow(group, "row_bird_hitbox", "Hitbox", "How much of the bird can be hit", "1x");
@@ -4124,14 +4370,14 @@ public class SettingsActivity extends AppCompatActivity {
         page = addPage(5);
         pageIntro(page, "Cheats and twists for fun rounds. Turning any of them on keeps scores off the leaderboard");
         group = addGroup(page, "Cheats");
-        toggleRow(group, "row_no_clip", "God mode", "Nothing can kill the bird");
+        toggleRow(group, "row_no_clip", "Invincible mode", "Nothing can stop the bird");
         toggleRow(group, "row_god_fall", "Fall out to end the run", "Leaving the screen for too long ends the round, so the score still counts");
-        sliderRow(group, "row_god_fall_seconds", "Time off screen", "How long the bird can stay off screen in God mode", "2 s");
+        sliderRow(group, "row_god_fall_seconds", "Time off screen", "How long the bird can stay off screen in Invincible mode", "2 s");
         sliderRow(group, "row_extra_lives", "Extra lives", "Hits you can survive in each round", "0");
         toggleRow(group, "row_autopilot", "Autopilot", "The bird flies itself after you tap to start");
         group = addGroup(page, "Twists");
         toggleRow(group, "row_jetpack_mode", "Jetpack", "Hold the screen to rise instead of tapping");
-        toggleRow(group, "row_drunk_mode", "Drunk mode", "The bird sways from side to side");
+        toggleRow(group, "row_drunk_mode", "Wobble mode", "The bird sways from side to side");
         sliderRow(group, "row_drunk_mode_strength", "Sway strength", null, "1x");
         toggleRow(group, "row_upside_down", "Upside down", "Flips the whole world over");
         toggleRow(group, "row_reverse_pipes", "Reverse pipes", "Pipes come from the left instead");
@@ -4151,6 +4397,7 @@ public class SettingsActivity extends AppCompatActivity {
         choiceRow(group, "row_crash_flash_fade", "Fade", "Even", "Sharp");
         group = addGroup(page, "Game over");
         sliderRow(group, "row_opacity", "Screen dimming", "How dark it gets behind the score panel", "5%");
+        toggleRow(group, "row_menu_blur", "Blur behind menus", "A live blur instead of a dark shade behind the score screen, pause, leaderboard and pop-ups");
         group = addGroup(page, "On screen");
         toggleRow(group, "row_hide_settings_icon", "Hide settings button", "The top right corner still opens settings");
         toggleRow(group, "row_classic_menu", "Original menu buttons", "Rate button on the home screen and a leaderboard button after a crash");
@@ -4182,7 +4429,7 @@ public class SettingsActivity extends AppCompatActivity {
         page = addPage(6);
         pageIntro(page, "Keyboard, mouse and pausing. Works with USB and Bluetooth keyboards and on PC emulators");
         group = addGroup(page, "Keyboard and mouse");
-        toggleRow(group, "row_keyboard", "Keyboard controls", "Play with a USB or Bluetooth keyboard. C opens Flight Coins, then arrows, Enter and Esc move around");
+        toggleRow(group, "row_keyboard", "Keyboard controls", "Play with a keyboard, controller or TV remote. Arrows move around the menus, Enter or OK picks, and C opens Flight Coins");
         keyRow(group, "row_key_flap", "Flap", "Also presses Play on the menus", DEFAULT_KEY_FLAP);
         keyRow(group, "row_key_flap_alt", "Flap, second key", null, DEFAULT_KEY_FLAP_ALT);
         keyRow(group, "row_key_pause", "Pause and resume", "Esc also pauses during a run", DEFAULT_KEY_PAUSE);
@@ -4217,8 +4464,8 @@ public class SettingsActivity extends AppCompatActivity {
         actionRow(group, "button_board_rules", "What counts as a real score", "Checking your settings...", COLOR_ON);
         toggleRow(group, "row_board_show_status", "Show posting status", "A short note on the score screen says whether the round was posted");
         group = addGroup(page, "Flight Coins");
-        toggleRow(group, "row_show_coins", "Show Flight Coins", "The coin button, challenges and coin messages. Turn off for a simpler, classic feel");
-        toggleRow(group, "row_daily_challenges", "Daily challenges", "Earn Flight Coins from three new challenges every day when you're connected");
+        toggleRow(group, "row_show_coins", "Flight Coins and shop", "Turn this off for the authentic look and feel. It hides the coins, shop, challenges and everything you're wearing. Nothing is lost");
+        toggleRow(group, "row_daily_challenges", "Daily challenges", "Earn Flight Coins from four new challenges every 8 hours when you're connected");
         group = addGroup(page, "Leaderboard screen");
         toggleRow(group, "row_board_styles", "Show player styles", "Colors, badges and effects players bought for their leaderboard rows");
         toggleRow(group, "row_board_open_on_best", "Open the leaderboard after a new best", "Shows where you placed when a posted score beats your best");
@@ -4452,7 +4699,7 @@ public class SettingsActivity extends AppCompatActivity {
     private void openLink(String url) {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-        } catch (ActivityNotFoundException e) {
+        } catch (ActivityNotFoundException | SecurityException e) {
             announce("No browser found to open " + url, null, null);
         }
     }
@@ -4635,6 +4882,9 @@ public class SettingsActivity extends AppCompatActivity {
         ToggleSetting showCoins = toggle(PREF_SHOW_COINS, DEFAULT_SHOW_COINS, rowView("row_show_coins"));
         showCoins.note = "used in the game";
         showCoins.randomizable = false;
+        ToggleSetting menuBlur = toggle(PREF_MENU_BLUR, DEFAULT_MENU_BLUR, rowView("row_menu_blur"));
+        menuBlur.note = "used in the game";
+        menuBlur.randomizable = false;
         ToggleSetting dailyChallenges = toggle(PREF_DAILY_CHALLENGES, DEFAULT_DAILY_CHALLENGES, rowView("row_daily_challenges"));
         dailyChallenges.note = "used in the game";
         dailyChallenges.randomizable = false;
@@ -4852,7 +5102,7 @@ public class SettingsActivity extends AppCompatActivity {
                 + "screen shake, motion blur, dimming, the crash flash, bird tilt, controls, the FPS counter, hitbox outlines, "
                 + "the starting height and Fixed 60 Hz physics. Classic feel also counts with Fixed 60 Hz physics or "
                 + "whole-pixel movement turned off.\n\n"
-                + "These stop scores from counting: God mode, autopilot, extra lives, golden pipes, thunderstorm, and any change "
+                + "These stop scores from counting: Invincible mode, autopilot, extra lives, golden pipes, thunderstorm, and any change "
                 + "to gravity, flap strength, speed, pipes, bird size or hitbox, falling rules, scoring or the difficulty ramp, "
                 + "unless it matches Classic feel. Whole-pixel movement together with Fixed 60 Hz physics changes how the bird "
                 + "falls, so that pair only counts with Classic feel.\n\n"
@@ -5483,7 +5733,7 @@ public class SettingsActivity extends AppCompatActivity {
                 || key.equals(PREF_HIDE_SETTINGS_ICON) || key.equals(PREF_PAUSE_BUTTON_ENABLED)
                 || key.equals(PREF_SHOW_TAP_GUIDE) || key.equals(PREF_SHOW_GET_READY) || key.equals(PREF_SHOW_SCORE)
                 || key.equals(PREF_AUTO_PAUSE_ENABLED) || key.equals(PREF_SOUND_VOLUME)
-                || key.equals(PREF_WEATHER_VOLUME) || key.equals(PREF_SHOW_FPS) || key.equals(PREF_SHOW_HITBOXES)
+                || key.equals(PREF_WEATHER_VOLUME) || key.equals(PREF_SHOW_FPS) || key.equals(PREF_MENU_BLUR) || key.equals(PREF_SHOW_HITBOXES)
                 || key.equals(PREF_CLASSIC_MENU_ENABLED) || key.equals(PREF_KEYBOARD_ENABLED)
                 || key.equals(PREF_RIGHT_CLICK_PAUSES) || key.equals(PREF_HIDE_CURSOR) || key.startsWith("pref_replay_")
                 || setting instanceof KeySetting;
@@ -6595,7 +6845,7 @@ public class SettingsActivity extends AppCompatActivity {
     private void showKeyDialog(final KeySetting setting) {
         final AlertDialog dialog = showDialog(new MaterialAlertDialogBuilder(this)
                 .setTitle(setting.label)
-                .setMessage("Press a key on your keyboard.\n\nCurrent key: " + setting.describe())
+                .setMessage("Press a key on your keyboard, controller or TV remote.\n\nCurrent key: " + setting.describe())
                 .setNeutralButton("No key", (d, which) -> setting.setFromUser(KeyEvent.KEYCODE_UNKNOWN))
                 .setNegativeButton("Cancel", null));
         final boolean[] captured = {false};
