@@ -30,6 +30,7 @@ jobs:
       - name: Check waiting runs
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: java -cp verifier/build/classes com.flappybird.recreation.Verifier
 
       - name: Keep the schedule running
