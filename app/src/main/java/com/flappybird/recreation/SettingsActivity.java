@@ -1403,8 +1403,11 @@ public class SettingsActivity extends AppCompatActivity {
             String[] look;
             Object lookCache;
 
-            String versionLabel() {
-                return version.isEmpty() ? OLD_VERSION : "V" + version;
+            String now = "";
+            int seconds;
+
+            String newest() {
+                return codeOf(now) > codeOf(version) ? now : version;
             }
         }
 
@@ -1896,6 +1899,11 @@ public class SettingsActivity extends AppCompatActivity {
             }
         }
 
+        private static String versionText(Object raw) {
+            String version = string(raw);
+            return version.matches("[0-9][0-9A-Za-z._-]{0,15}") ? version : "";
+        }
+
         private static Entry rowEntry(JSONArray row) {
             if (row == null || row.length() < 8) return null;
             Entry entry = new Entry();
@@ -1908,8 +1916,9 @@ public class SettingsActivity extends AppCompatActivity {
             entry.classic = (flags & 1) != 0;
             entry.tv = (flags & 2) != 0;
             entry.verified = (flags & 4) != 0;
-            String version = string(row.opt(6));
-            entry.version = version.matches("[0-9][0-9A-Za-z._-]{0,15}") ? version : "";
+            entry.now = versionText(row.opt(6));
+            entry.version = row.length() > 8 ? versionText(row.opt(8)) : entry.now;
+            entry.seconds = (int) Math.max(0L, Math.min(86400L, number(row.opt(5))));
             String style = string(row.opt(7));
             if (!style.isEmpty()) {
                 JSONObject look = new JSONObject();
@@ -1949,6 +1958,8 @@ public class SettingsActivity extends AppCompatActivity {
                     best.verified = true;
                     best.classic = category == CLASSIC_ONLY;
                     best.tv = Boolean.TRUE.equals(mode.opt("tv"));
+                    best.version = versionText(mode.opt(weekly ? "wvn" : "vn"));
+                    if (!weekly || number(mode.opt("s")) == score) best.seconds = (int) Math.max(0L, Math.min(86400L, number(mode.opt("d"))));
                 }
             }
             if (best == null || best.score <= 0) return null;
@@ -2153,7 +2164,7 @@ public class SettingsActivity extends AppCompatActivity {
             final SharedPreferences store = store(context);
             final long wall = System.currentTimeMillis();
             long last = store.getLong(KEY_CONFIG_AT, 0L);
-            boolean soon = store.getInt(KEY_CONFIG_LATEST, 0) < FORCE_VERSION;
+            boolean soon = store.getInt(KEY_CONFIG_LATEST, 0) < Math.max(FORCE_VERSION, versionCode(app(context))) || dropAwaited(store, versionCode(app(context)));
             if (last > 0L && wall - last >= 0L && wall - last < (soon ? CONFIG_EVERY_MS / 24L : CONFIG_EVERY_MS)) return;
             fetchPool().execute(() -> {
                 try {
@@ -2167,6 +2178,11 @@ public class SettingsActivity extends AppCompatActivity {
                         String name = string(config.opt("name"));
                         editor.putString(KEY_CONFIG_NAME, name.length() > 12 ? name.substring(0, 12) : name);
                         editor.putInt(KEY_FIRST_GIVEN, (int) Math.max(0L, Math.min(100000L, number(config.opt("first")))));
+                        JSONObject drops = config.optJSONObject("drops");
+                        for (Shop.Drop drop : Shop.DROPS) {
+                            if (drops != null && drops.has(drop.claim)) editor.putInt(KEY_DROP_GIVEN + drop.claim, (int) Math.max(0L, Math.min(100000L, number(drops.opt(drop.claim)))));
+                            else editor.remove(KEY_DROP_GIVEN + drop.claim);
+                        }
                     }
                     editor.apply();
                     if (done != null) poster.post(done);
@@ -2357,6 +2373,40 @@ public class SettingsActivity extends AppCompatActivity {
                 }
             });
         }
+
+        static String keepName(Context context, String rawName) {
+            String name = cleanName(rawName);
+            if (name.isEmpty()) return "Use at least one letter or number";
+            if (!nameAllowed(name)) return NAME_REFUSED;
+            store(context).edit().putString(KEY_NAME, name).putBoolean(KEY_ASKED, true).putBoolean(KEY_NAME_TAKEN, false).apply();
+            log(app(context), "Leaderboard name \"" + name + "\" saved on this device; it will be checked when you're online");
+            return null;
+        }
+
+        static void reach(final Poster poster, final Callback<Boolean> callback) {
+            if (!configured()) {
+                finish(poster, callback, true, null);
+                return;
+            }
+            new Thread(() -> {
+                boolean there = false;
+                HttpURLConnection connection = null;
+                try {
+                    connection = (HttpURLConnection) new URL(base() + "/config/min.json").openConnection();
+                    connection.setConnectTimeout(REACH_MS);
+                    connection.setReadTimeout(REACH_MS);
+                    connection.setUseCaches(false);
+                    String said = connection.getResponseCode() == 200 ? readText(connection.getInputStream()).trim() : "";
+                    there = said.equals("null") || said.matches("[0-9]{1,9}([.][0-9]+)?");
+                } catch (IOException | RuntimeException ignored) {
+                } finally {
+                    if (connection != null) connection.disconnect();
+                }
+                finish(poster, callback, there, null);
+            }, "reach").start();
+        }
+
+        private static final int REACH_MS = 4000;
 
         static void join(Context context, String rawName, Poster poster, Callback<String> callback) {
             setName(context, rawName, poster, callback);
@@ -2650,8 +2700,8 @@ public class SettingsActivity extends AppCompatActivity {
             entry.tv = Boolean.TRUE.equals(raw.opt("tv"));
             entry.time = number(raw.opt("t"));
             entry.verified = verified || (entry.score > 0 && raw.has("vs") && number(raw.opt("vs")) == entry.score);
-            String version = string(raw.opt("vn"));
-            entry.version = version.matches("[0-9][0-9A-Za-z._-]{0,15}") ? version : "";
+            entry.version = versionText(raw.opt("vn"));
+            entry.seconds = (int) Math.max(0L, Math.min(86400L, number(raw.opt("d"))));
             entry.look = look(raw.opt("y"));
             return entry;
         }
@@ -2744,7 +2794,13 @@ public class SettingsActivity extends AppCompatActivity {
             String buying = "";
             long fetchedAt;
             int first;
+            final HashMap<String, Integer> places = new HashMap<>();
             boolean newsCode;
+
+            int place(String hat) {
+                Integer place = Shop.FIRST_HAT.equals(hat) ? Integer.valueOf(first) : places.get(hat);
+                return Math.max(1, place == null ? 1 : place);
+            }
 
             int progressFor(long today, int slot) {
                 return day == today && slot >= 0 && slot < progress.length ? progress[slot] : 0;
@@ -2783,6 +2839,8 @@ public class SettingsActivity extends AppCompatActivity {
             wallet.streak = (int) Math.max(0L, Math.min(100000L, number(raw.opt("s"))));
             wallet.lastFull = raw.has("l") ? number(raw.opt("l")) : -1L;
             wallet.first = (int) Math.max(0L, Math.min(FIRST_PLAYERS, number(raw.opt("f"))));
+            JSONObject places = raw.optJSONObject("g");
+            for (Shop.Drop drop : Shop.DROPS) if (places != null && places.has(drop.hat)) wallet.places.put(drop.hat, (int) Math.max(1L, Math.min(drop.players, number(places.opt(drop.hat)))));
             wallet.extremes = (int) Math.max(0L, Math.min(1000000L, number(raw.opt("x"))));
             JSONObject daily = raw.optJSONObject("d");
             if (daily != null) {
@@ -2919,6 +2977,8 @@ public class SettingsActivity extends AppCompatActivity {
 
         private static final String KEY_FIRST_GIVEN = "firstGiven";
         private static final String KEY_FIRST_ASKED = "firstAsked";
+        private static final String KEY_DROP_GIVEN = "dropGiven_";
+        static final String KEY_DROP_ASKED = "dropAsked_";
         private static final String KEY_BIO = "profileBio";
         private static final String KEY_PROFILE_SENT = "profileSent";
         private static final String KEY_PROFILE_AT = "profileAt";
@@ -2932,6 +2992,18 @@ public class SettingsActivity extends AppCompatActivity {
             long seen;
             long joined;
             JSONObject modes;
+            int topScore;
+            boolean classicBest;
+
+            long total(String key) {
+                JSONObject all = modes == null ? null : modes.optJSONObject("all");
+                return all == null ? 0L : Math.max(0L, Math.min(1000000000L, number(all.opt(key))));
+            }
+
+            int weekBest(int category) {
+                JSONObject one = modes == null ? null : modes.optJSONObject("c" + category);
+                return one == null || number(one.opt("w")) != week(now()) ? 0 : (int) Math.max(0L, Math.min(MAX_SCORE, number(one.opt("ws"))));
+            }
 
             int best(int category) {
                 JSONObject one = modes == null ? null : modes.optJSONObject("c" + category);
@@ -2979,6 +3051,22 @@ public class SettingsActivity extends AppCompatActivity {
 
         private static final long DAY = 86400000L;
 
+        private static final String KEY_VERSION_SENT = "versionSent";
+        static final String VERSION_NOTE = "APP";
+
+        private static void shareVersion(Context app, SharedPreferences store) {
+            int code = codeOf(versionName(app));
+            String user = uid(store), mark = user + ":" + code;
+            if (code < 100 || code > 9999 || name(store).isEmpty() || mark.equals(text(store, KEY_VERSION_SENT)) || dropAwaited(store, versionCode(app))) return;
+            for (Shop.Drop drop : Shop.DROPS) if (dropOpen(app, drop)) return;
+            try {
+                JSONObject note = new JSONObject().put("c", VERSION_NOTE + code).put("t", serverTime());
+                request("PUT", path("codes", user, token(store, false)) + "&print=silent", note.toString(), JSON_TYPE);
+                store.edit().putString(KEY_VERSION_SENT, mark).apply();
+            } catch (IOException | JSONException | RuntimeException ignored) {
+            }
+        }
+
         static void syncProfile(final Context context, final boolean force, final Poster poster, final Callback<String> callback) {
             final SharedPreferences store = store(context);
             if (!ready(store) || uid(store).isEmpty()) {
@@ -2987,6 +3075,7 @@ public class SettingsActivity extends AppCompatActivity {
             }
             final Context app = app(context);
             fetchPool().execute(() -> {
+                shareVersion(app, store);
                 try {
                     JSONObject profile = ownProfile(app, store);
                     String sent = profile.toString();
@@ -3049,6 +3138,13 @@ public class SettingsActivity extends AppCompatActivity {
                     }
                     try {
                         profile.modes = parse(request("GET", base() + "/modes/" + key + ".json", null, null));
+                        if (profile.best(NORMAL_ONLY) == 0 || profile.best(CLASSIC_ONLY) == 0) {
+                            JSONObject top = parse(request("GET", base() + "/scores/" + key + ".json", null, null));
+                            if (top != null) {
+                                profile.topScore = (int) Math.max(0L, Math.min(MAX_SCORE, number(top.opt("s"))));
+                                profile.classicBest = Boolean.TRUE.equals(top.opt("c"));
+                            }
+                        }
                     } catch (HttpError ignored) {
                     }
                     finish(poster, callback, profile, null);
@@ -3104,6 +3200,43 @@ public class SettingsActivity extends AppCompatActivity {
                     finish(poster, callback, VERIFYING, null);
                 } catch (HttpError e) {
                     log(app(context), "The first players hat is not being given out right now (" + e.getMessage() + ")");
+                } catch (IOException | JSONException | RuntimeException ignored) {
+                }
+            });
+        }
+
+        static boolean dropLeft(SharedPreferences store, Shop.Drop drop) {
+            return store.getInt(KEY_DROP_GIVEN + drop.claim, 0) < drop.players;
+        }
+
+        private static boolean dropAwaited(SharedPreferences store, int version) {
+            Map<String, ?> all = store.getAll();
+            for (Shop.Drop drop : Shop.DROPS) {
+                if (version >= drop.version && !Boolean.TRUE.equals(all.get(KEY_DROP_ASKED + drop.claim)) && !all.containsKey(KEY_DROP_GIVEN + drop.claim)) return true;
+            }
+            return false;
+        }
+
+        static boolean dropOpen(Context context, Shop.Drop drop) {
+            Map<String, ?> all = store(context).getAll();
+            Object given = all.get(KEY_DROP_GIVEN + drop.claim);
+            return configured() && versionCode(app(context)) >= drop.version && !Boolean.TRUE.equals(all.get(KEY_DROP_ASKED + drop.claim))
+                    && whole(all, KEY_CONFIG_LATEST) >= drop.version && given instanceof Integer && (Integer) given < drop.players;
+        }
+
+        static void askDrop(final Context context, final Shop.Drop drop, final Poster poster, final Callback<String> callback) {
+            if (!dropOpen(context, drop)) return;
+            final SharedPreferences store = store(context);
+            fetchPool().execute(() -> {
+                try {
+                    String token = token(store, false);
+                    JSONObject order = new JSONObject().put("c", drop.claim).put("t", serverTime());
+                    request("PUT", path("codes", uid(store), token) + "&print=silent", order.toString(), JSON_TYPE);
+                    store.edit().putBoolean(KEY_DROP_ASKED + drop.claim, true).apply();
+                    ping(token);
+                    finish(poster, callback, VERIFYING, null);
+                } catch (HttpError e) {
+                    log(app(context), "The special hat will be asked for again next time (" + e.getMessage() + ")");
                 } catch (IOException | JSONException | RuntimeException ignored) {
                 }
             });

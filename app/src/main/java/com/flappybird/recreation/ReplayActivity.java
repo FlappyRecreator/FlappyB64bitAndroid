@@ -5,6 +5,7 @@ import java.util.Random;
 import java.util.HashSet;
 import android.opengl.GLUtils;
 import javax.microedition.khronos.opengles.GL10;
+import javax.microedition.khronos.egl.EGL10;
 import javax.microedition.khronos.egl.EGLConfig;
 import java.nio.FloatBuffer;
 import android.content.Context;
@@ -2683,6 +2684,26 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
                 if (pcm == null || pcm.length() == 0) continue;
                 int from = (int) Math.max(0L, begin - start);
                 int to = (int) Math.min(frames, stop - start);
+                int bed = span.raw == R.raw.rain ? WeatherSound.RAIN : span.raw == R.raw.storm_backtrack ? WeatherSound.STORM : -1;
+                int lap = bed < 0 ? 0 : Math.round(WeatherSound.NEXT[bed] * AUDIO_RATE);
+                if (lap > 0 && pcm.length() > lap + Math.round((WeatherSound.LEAD[bed] + WeatherSound.FADE) * AUDIO_RATE)) {
+                    float lead = WeatherSound.LEAD[bed] * AUDIO_RATE, fade = WeatherSound.FADE * AUDIO_RATE;
+                    for (int i = from; i < to; i++) {
+                        long at = start + i - begin;
+                        int index = (int) (at % lap);
+                        float mixed = at < lap ? 1f : (index - lead) / fade;
+                        if (mixed >= 1f) {
+                            left[i] += pcm.left[index] * span.volume;
+                            right[i] += pcm.right[index] * span.volume;
+                            continue;
+                        }
+                        mixed = Math.max(0f, mixed);
+                        float rise = (float) Math.sin(mixed * Math.PI / 2.0) * span.volume, sink = (float) Math.cos(mixed * Math.PI / 2.0) * span.volume;
+                        left[i] += pcm.left[index] * rise + pcm.left[index + lap] * sink;
+                        right[i] += pcm.right[index] * rise + pcm.right[index + lap] * sink;
+                    }
+                    continue;
+                }
                 int index = (int) ((start + from - begin) % pcm.length());
                 for (int i = from; i < to; i++) {
                     left[i] += pcm.left[index] * span.volume;
@@ -3593,7 +3614,9 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
     private static final int BOLT_POINTS = 6000, ARC_POINTS = 1400;
     private static final String[] SPRITE_PARTS = {"aUv", "aStep", "aBox", "aRim", "aTint"};
     private static final int[] SPRITE_SIZES = {2, 2, 4, 4, 4};
-    private static int rememberedTier;
+    private static int rememberedTier = -1, savedTier;
+    private static final String KEY_TIER = "lightTier", KEY_TIER_RUNS = "lightTierRuns";
+    private static final int CALM_CHECKS = 6;
 
     private static final int BACK = 0, GLOW = 1, GLOW_SWAP = 2, HAZE = 3, HAZE_SWAP = 4, WIDE = 5, WIDE_SWAP = 6, RAYS = 7, RAYS_SWAP = 8, VEIL = 9, VEIL_SWAP = 10, FRONT_PAGE = 11, SKY = 12, LAYER = 13;
     private static final int PAGES = 14;
@@ -4049,6 +4072,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "uniform float uPile;\n"
             + "uniform sampler2D uDrift;\n"
             + "uniform float uRow[PIPES];\n"
+            + "uniform float uGrain[PIPES];\n"
             + "uniform vec3 uField;\n"
             + "uniform float uLow;\n"
             + "const vec3 SPARK = vec3(0.74, 0.84, 1.0);\n"
@@ -4073,6 +4097,21 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "  float r = length(d * vec2(1.0, 0.86));\n"
             + "  float m = fall(size, size * 0.55, r);\n"
             + "  return vec3(d / max(size, 0.001), m);\n"
+            + "}\n"
+            + "vec4 rivulet(vec2 q, float wide, float seed, float t, float rare) {\n"
+            + "  float lane = floor(q.x / wide);\n"
+            + "  float a = noise(vec2(lane, seed)), b = noise(vec2(lane + 3.1, seed)), c = noise(vec2(lane + 7.7, seed));\n"
+            + "  float sway = sin(q.y * (0.040 + 0.030 * b) + a * 40.0) + 0.5 * sin(q.y * 0.125 + b * 30.0);\n"
+            + "  float x = q.x / wide - lane - 0.5 - (a - 0.5) * 0.30 - sway * 0.10;\n"
+            + "  float span = mix(52.0, 128.0, c);\n"
+            + "  float z = fract(q.y / span - t * (0.62 + 0.62 * a) + b * 9.0 + 0.07 * sin(t * 2.3 + a * 20.0));\n"
+            + "  float tail = smoothstep(0.04, 0.88, z);\n"
+            + "  float down = (z - 0.915) * span / 3.0;\n"
+            + "  float knob = exp(-down * down);\n"
+            + "  float thick = mix(0.07, 0.155, tail) + 0.15 * knob;\n"
+            + "  float shape = fall(thick, thick * 0.35, abs(x)) * step(rare, noise(vec2(lane + 13.3, seed)));\n"
+            + "  shape *= (0.16 + 0.84 * tail * tail) * fall(0.972, 0.94, z);\n"
+            + "  return vec4(clamp(x / thick, -1.0, 1.0), clamp(down, -1.0, 1.0) * knob, shape, knob);\n"
             + "}\n"
             + "#endif\n"
             + "void main() {\n"
@@ -4178,9 +4217,33 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "          float bevel = head * (fall(unit * 2.0, 0.0, past) + 0.6 * fall(unit * 2.0, 0.0, uHeadSize.x - past));\n"
             + "          shine += uWarm * bevel * 0.16 * (0.3 + lit) * uPower;\n"
             + "#ifdef LENS\n"
-            + "          float run = noise(vec2(floor((bend * 9.0) + pipe.x * 0.0), 3.0));\n"
-            + "          float trickle = smoothstep(0.86, 1.0, sin((past / uSize.y * (22.0 + 18.0 * run) - uTime * (3.0 + 4.0 * run)) + run * 40.0)) * step(0.45, run);\n"
-            + "          shine += (vec3(0.15) + SPARK * uFlash * 0.45) * trickle * normal.z * 0.50;\n"
+            + "          vec2 q_ = vec2(asin(bend) * pipe.y / unit, (p.y - (pipe.z + pipe.w) * 0.5) * uGround.y / unit);\n"
+            + "          float hang = step(q_.y, 0.0);\n"
+            + "          float seed_ = uGrain[i];\n"
+            + "          vec4 run = rivulet(q_, 7.2, seed_, uTime, 0.30);\n"
+            + "          vec4 thin = rivulet(q_ + 2.3, 3.9, seed_ + 31.0, uTime * 1.15, 0.46);\n"
+            + "          thin.z *= 0.62;\n"
+            + "          if (thin.z > run.z) run = thin;\n"
+            + "          float sheet = cloth(vec2(q_.x * 0.42 + seed_ * 3.0, q_.y * 0.045 - uTime * 2.1)) * 0.62 + cloth(vec2(q_.x * 1.15 - seed_, q_.y * 0.085 - uTime * 3.4)) * 0.38;\n"
+            + "          float brim = head * (1.0 - hang) * fall(unit * 9.0, 0.0, past) + hang * fall(unit * 3.4, unit * 0.6, past);\n"
+            + "          float face = smoothstep(0.0, 0.5, normal.z);\n"
+            + "          float film = smoothstep(0.50, 0.86, sheet + brim * 0.30) * face;\n"
+            + "          vec3 cool = mix(vec3(0.62, 0.72, 0.80), vec3(0.34, 0.44, 0.60), uNight) * mix(1.0, 0.78, uStorm);\n"
+            + "          body *= 1.0 - 0.10 * uWet;\n"
+            + "          body = mix(body, body * 1.10 + cool * 0.10, film * uWet * 0.75);\n"
+            + "          float wet_ = run.z * face * uWet;\n"
+            + "          if (wet_ > 0.01) {\n"
+            + "            vec4 bent = front(s + vec2(run.x * 1.9, run.y * 1.4 * uGround.y) * unit * one);\n"
+            + "            body += (bent.rgb / max(bent.a, 0.01) - near) * step(0.5, bent.a) * wet_ * 0.55;\n"
+            + "            float rim = 4.0 * run.z * (1.0 - run.z);\n"
+            + "            body *= 1.0 - (0.20 * rim + 0.10 * max(0.0, -run.x)) * face * uWet;\n"
+            + "            body += cool * wet_ * (0.07 + 0.17 * max(0.0, run.x) + 0.12 * run.w);\n"
+            + "            float spark_ = fall(0.42, 0.04, abs(run.x + 0.30)) * wet_ * (0.35 + 0.65 * run.w);\n"
+            + "            shine += (cool * 0.42 + uWarm * uPower * 0.10 + SPARK * uFlash * 0.75) * spark_;\n"
+            + "          }\n"
+            + "          float drops_ = hang * fall(unit * 2.6, 0.0, past) * (0.5 + 0.5 * sin(q_.x * 0.9 + seed_ * 6.0 + sin(uTime * 1.3 + q_.x * 0.35)));\n"
+            + "          shine += cool * drops_ * 0.26 * face * uWet;\n"
+            + "          shine += SPARK * uFlash * film * 0.16;\n"
             + "#endif\n"
             + "        }\n"
             + "      }\n"
@@ -4476,9 +4539,24 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "    y = uGround.y > 0.0 ? pipe.w : pipe.z;\n"
             + "    size = pipe.y > 0.0 ? uUnit * (4.0 + 3.0 * aSeed.z) : 0.0;\n"
             + "  }\n"
+            + "  float tall = 1.0;\n"
+            + "  if (aSeed.w > 0.915) {\n"
+            + "    float room = uPipe[0].y > 0.0 ? uUnit : 0.0;\n"
+            + "    float mouth = uGround.y > 0.0 ? 0.0 : 1.0;\n"
+            + "    int which = int(floor(fract(aSeed.x * 13.7) * max(uMany - 0.01, 0.0)));\n"
+            + "    for (int i = 0; i < PIPES; i++) if (i == which) { mouth = uGround.y > 0.0 ? uPipe[i].z : uPipe[i].w; room = uPipe[i].w - uPipe[i].z; }\n"
+            + "    float cling = 0.34, drop = max(0.0, age - cling) / rate;\n"
+            + "    float gone = uUnit * 620.0 * drop * drop;\n"
+            + "    float swell = smoothstep(0.0, cling, age);\n"
+            + "    size = size > 0.0 && gone < room ? uUnit * (1.3 + 1.1 * aSeed.z) * swell : 0.0;\n"
+            + "    tall = 1.25 + min(2.4, drop * 7.0);\n"
+            + "    y = mouth + uGround.y * (gone + size * 0.9 * tall);\n"
+            + "    onPipe = 2.0;\n"
+            + "  }\n"
             + "  q = aAt;\n"
             + "  vLife = vec3(age, onPipe, aSeed.y);\n"
-            + "  vec2 at = vec2(x, y - size * 0.45 * uGround.y) + vec2(aAt.x, aAt.y * uGround.y) * size;\n"
+            + "  vec2 at = onPipe > 1.5 ? vec2(x, y) + vec2(aAt.x, aAt.y * uGround.y * tall) * size : vec2(x, y - size * 0.45 * uGround.y) + vec2(aAt.x, aAt.y * uGround.y) * size;\n"
+
             + "  gl_Position = vec4(at.x / uSize.x * 2.0 - 1.0, 1.0 - at.y / uSize.y * 2.0, 0.0, 1.0);\n"
             + "}\n";
 
@@ -4494,6 +4572,14 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "vec2 fly(vec2 go, float s) { return vec2(go.x * s, 0.45 - go.y * s + 1.55 * s * s); }\n"
             + "void main() {\n"
             + "  float t = vLife.x;\n"
+            + "  if (vLife.y > 1.5) {\n"
+            + "    float slim = mix(0.42, 1.0, smoothstep(-1.0, 0.45, q.y));\n"
+            + "    float r_ = length(vec2(q.x / slim, q.y));\n"
+            + "    float m_ = fall(1.0, 0.72, r_);\n"
+            + "    float lit_ = 0.64 + 0.30 * smoothstep(0.0, 0.9, q.y) + 0.65 * fall(0.42, 0.10, length(q - vec2(-0.30, -0.05)));\n"
+            + "    gl_FragColor = vec4(uTint * lit_, m_ * 0.85);\n"
+            + "    return;\n"
+            + "  }\n"
             + "  float open = 1.0 - vLife.y;\n"
             + "  vec2 flat_ = vec2(q.x, (q.y - 0.45) * 3.1);\n"
             + "  float r = length(flat_);\n"
@@ -4649,7 +4735,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
     private final float[] rows = new float[SEEN];
     private final float[] span = new float[LightScene.PIPES * 2 + 2];
     private volatile boolean shown, broken;
-    private volatile int tier = rememberedTier, paintedFrames;
+    private volatile int tier, paintedFrames;
     private final HashMap<Bitmap, Skin> skins = new HashMap<>();
     private final Object swap = new Object();
     private final java.util.concurrent.ConcurrentLinkedQueue<Bitmap> coming = new java.util.concurrent.ConcurrentLinkedQueue<>();
@@ -4660,7 +4746,9 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
     private final HashMap<Integer, Integer> crests = new HashMap<>();
     private final HashSet<Integer> asking = new HashSet<>();
     private int sizedTier = -1, sizedFor = -1;
-    private int asked, missed, settle;
+    private int asked, missed, settle, calm;
+    private volatile int compiled;
+    private int compiledSeen;
 
     private static final class Skin {
         int id, stamp, used, wide, tall;
@@ -4673,12 +4761,57 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         courier.start();
         errands = new Handler(courier.getLooper());
         setEGLContextClientVersion(2);
-        setEGLConfigChooser(8, 8, 8, 0, 0, 0);
+        setEGLConfigChooser(LightView::pickConfig);
+        tier = firstTier(context);
         setPreserveEGLContextOnPause(true);
         setRenderer(this);
         setRenderMode(RENDERMODE_WHEN_DIRTY);
         setFocusable(false);
         setClickable(false);
+    }
+
+    private static int firstTier(Context context) {
+        if (rememberedTier >= 0) return rememberedTier;
+        SharedPreferences store = context.getSharedPreferences(SettingsActivity.PREFS_NAME, Context.MODE_PRIVATE);
+        Map<String, ?> all = store.getAll();
+        Object kept = all.get(KEY_TIER), runs = all.get(KEY_TIER_RUNS);
+        savedTier = kept instanceof Integer ? Math.max(0, Math.min(SHARE.length - 1, (Integer) kept)) : 0;
+        rememberedTier = savedTier;
+        if (savedTier > 0) {
+            int turn = runs instanceof Integer ? ((Integer) runs + 1) % 5 : 1;
+            store.edit().putInt(KEY_TIER_RUNS, turn).apply();
+            if (turn == 0) rememberedTier = savedTier - 1;
+        }
+        return rememberedTier;
+    }
+
+    private void keepTier() {
+        if (savedTier == tier) return;
+        savedTier = tier;
+        getContext().getSharedPreferences(SettingsActivity.PREFS_NAME, Context.MODE_PRIVATE).edit().putInt(KEY_TIER, tier).apply();
+    }
+
+    private static EGLConfig pickConfig(EGL10 egl, javax.microedition.khronos.egl.EGLDisplay display) {
+        int[][] wanted = {{8, 8, 8, 0}, {8, 8, 8, 8}, {5, 6, 5, 0}, {4, 4, 4, 0}};
+        int[] count = new int[1], value = new int[1];
+        EGLConfig spare = null;
+        for (int[] want : wanted) {
+            int[] ask = {EGL10.EGL_RED_SIZE, want[0], EGL10.EGL_GREEN_SIZE, want[1], EGL10.EGL_BLUE_SIZE, want[2], EGL10.EGL_ALPHA_SIZE, want[3],
+                    EGL10.EGL_RENDERABLE_TYPE, 4, EGL10.EGL_NONE};
+            if (!egl.eglChooseConfig(display, ask, null, 0, count) || count[0] <= 0) continue;
+            EGLConfig[] found = new EGLConfig[count[0]];
+            if (!egl.eglChooseConfig(display, ask, found, found.length, count)) continue;
+            for (int i = 0; i < Math.min(count[0], found.length); i++) {
+                EGLConfig config = found[i];
+                if (config == null) continue;
+                if (spare == null) spare = config;
+                boolean same = true;
+                for (int k = 0; k < 4 && same; k++) same = egl.eglGetConfigAttrib(display, config, ask[k * 2], value) && value[0] == want[k];
+                if (same) return config;
+            }
+        }
+        if (spare == null) throw new IllegalArgumentException("No graphics setup fits");
+        return spare;
     }
 
     private static final Runnable NOTHING = () -> { };
@@ -4768,7 +4901,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
 
     @Override
     public void prepare(Bitmap art) {
-        if (art != null && coming.size() < 64) coming.add(art);
+        if (art != null && !broken && coming.size() < 64) coming.add(art);
     }
 
     @Override
@@ -4812,6 +4945,11 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
 
     private void judge(int chosen) {
         asked++;
+        int made = compiled;
+        if (made != compiledSeen) {
+            compiledSeen = made;
+            settle = Math.max(settle, CHECK_FRAMES / 2);
+        }
         if (settle > 0) {
             settle--;
             asked = 0;
@@ -4823,6 +4961,10 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             tier++;
             rememberedTier = tier;
             settle = CHECK_FRAMES / 2;
+            calm = 0;
+            if (tier > savedTier) keepTier();
+        } else if (chosen <= 0 && ++calm == CALM_CHECKS) {
+            keepTier();
         }
         asked = 0;
         missed = 0;
@@ -4852,6 +4994,31 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
     @Override
     public void onSurfaceCreated(GL10 unused, EGLConfig config) {
         if (broken) return;
+        try {
+            prepareSurface();
+        } catch (RuntimeException | OutOfMemoryError e) {
+            fail("start", e);
+        }
+    }
+
+    private void fail(String when, Throwable e) {
+        Log.w("LightView", "Enhanced graphics stopped at " + when, e);
+        broken = true;
+        shown = false;
+        coming.clear();
+    }
+
+    private static boolean precise() {
+        int[] range = new int[2], bits = new int[1];
+        GLES20.glGetShaderPrecisionFormat(GLES20.GL_FRAGMENT_SHADER, GLES20.GL_HIGH_FLOAT, range, 0, bits, 0);
+        return range[0] != 0 || range[1] != 0 || bits[0] != 0;
+    }
+
+    private void prepareSurface() {
+        if (!precise()) {
+            broken = true;
+            return;
+        }
         shown = false;
         shownFrames = 0;
         builtTier = -1;
@@ -4910,6 +5077,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
 
     private boolean build(int now, boolean lens) {
         if (builtTier != now) {
+            compiled++;
             if (beams != null) GLES20.glDeleteProgram(beams.id);
             beams = kit(VERTEX, "#define STEPS " + RAY_STEPS[now] + "\n" + BEAMS);
             builtTier = now;
@@ -4917,6 +5085,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         }
         for (int i = 0; i < 6; i++) {
             if (ends[i] != null || i > 2 && !lens) continue;
+            compiled++;
             String extra = (i > 2 ? "#define LENS\n" : "") + (i % 3 > 0 ? "#define CALM\n" : "") + (i % 3 == 2 ? "#define BARE\n" : "");
             String text = extra + FINISH.replace("PIPES", String.valueOf(SEEN));
             ends[i] = kit(VERTEX, text);
@@ -4933,15 +5102,39 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             noBolt = bolt == null;
         }
         if (rain == null && !noRain) {
+            compiled++;
             rain = kit(RAIN_V, RAIN_F);
             splash = kit(SPLASH_V.replace("PIPES", String.valueOf(SEEN)), SPLASH_F);
-            noRain = rain == null || splash == null;
+            noRain = rain == null;
         }
-        return rain != null && splash != null;
+        return rain != null;
+    }
+
+    private static float[] stir(float[] sheet, float[] first, float[] second, int side, float reach) {
+        float[] out = new float[sheet.length];
+        int wrap = side - 1;
+        for (int y = 0; y < side; y++) {
+            for (int x = 0; x < side; x++) {
+                int here = y * side + x;
+                float gx = x + (first[here] - 0.5f) * reach + side, gy = y + (second[here] - 0.5f) * reach + side;
+                int x0 = (int) gx, y0 = (int) gy;
+                float fx = gx - x0, fy = gy - y0;
+                int left = x0 & wrap, right = (x0 + 1) & wrap, up = (y0 & wrap) * side, down = ((y0 + 1) & wrap) * side;
+                float a = sheet[up + left] + (sheet[up + right] - sheet[up + left]) * fx, b = sheet[down + left] + (sheet[down + right] - sheet[down + left]) * fx;
+                out[here] = a + (b - a) * fy;
+            }
+        }
+        return out;
+    }
+
+    private static float[] turned(float[] sheet, int side) {
+        float[] out = new float[sheet.length];
+        for (int y = 0; y < side; y++) for (int x = 0; x < side; x++) out[y * side + x] = sheet[x * side + (side - 1 - y)];
+        return out;
     }
 
     private void makeNoise() {
-        int side = 128;
+        int side = 256;
         float[][] sheets = new float[2][];
         for (int sheet = 0; sheet < 2; sheet++) {
             float[] sum = new float[side * side];
@@ -4975,6 +5168,9 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             for (int i = 0; i < sum.length; i++) sum[i] = (sum[i] - low) / Math.max(0.0001f, high - low);
             sheets[sheet] = sum;
         }
+        float[] big = sheets[0], small = sheets[1];
+        sheets[0] = stir(big, turned(big, side), small, side, side * 0.30f);
+        sheets[1] = stir(small, turned(small, side), big, side, side * 0.13f);
         ByteBuffer bytes = ByteBuffer.allocateDirect(side * side * 4);
         for (int i = 0; i < side * side; i++) {
             bytes.put((byte) Math.round(sheets[0][i] * 255f)).put((byte) Math.round(sheets[1][i] * 255f)).put((byte) 0).put((byte) 255);
@@ -5079,6 +5275,18 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
 
     @Override
     public void onDrawFrame(GL10 unused) {
+        try {
+            drawNow();
+        } catch (RuntimeException | OutOfMemoryError e) {
+            fail("draw", e);
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+            GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
+            GLES20.glClearColor(0f, 0f, 0f, 1f);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        }
+    }
+
+    private void drawNow() {
         synchronized (swap) {
             if (fresh) {
                 LightSheet sheet = painting;
@@ -5112,6 +5320,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
             return;
         }
+        if (shown && !patient && s.style < 0 && s.plainOther == null && s.plainNext != null && paintedFrames % 32 == 8) readyNext(s.plainNext, !s.nightArt);
         for (int i = 0; i < (shown ? 2 : 24); i++) {
             Bitmap next = coming.poll();
             if (next == null) break;
@@ -5237,6 +5446,28 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         }
     }
 
+    private void readyNext(final Bitmap plain, final boolean night) {
+        final int key = night ? -2 : -1;
+        synchronized (art) {
+            if (art.get(key) != null || !asking.add(key)) return;
+        }
+        errands.post(() -> {
+            Bitmap made = null;
+            try {
+                made = gutters(LightScene.split(plain, night), key);
+            } catch (OutOfMemoryError | RuntimeException e) {
+                Log.w("LightView", "Next art: " + e);
+            }
+            synchronized (art) {
+                asking.remove(key);
+                if (made != null) {
+                    if (art.size() > 9) art.clear();
+                    art.put(key, made);
+                }
+            }
+        });
+    }
+
     private boolean readyArt(LightScene s, boolean other) {
         final int key = other ? s.nightArt ? -1 : -2 : s.artKey();
         Bitmap sheet;
@@ -5258,7 +5489,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             synchronized (art) {
                 asking.remove(key);
                 if (made != null) {
-                    if (art.size() > 5) art.clear();
+                    if (art.size() > 9) art.clear();
                     art.put(key, made);
                 }
             }
@@ -5278,7 +5509,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
                     if (made == null) {
                         broken = true;
                     } else {
-                        if (art.size() > 5) art.clear();
+                        if (art.size() > 9) art.clear();
                         art.put(key, made);
                     }
                 }
@@ -5630,7 +5861,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
                 GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, corners);
             }
             if (falling) {
-                if (s.wet > 0.01f) drawSplashes(s, flash);
+                if (s.wet > 0.01f && splash != null) drawSplashes(s, flash);
                 if (s.flurryCount > 0) drawPuffs(s, flash);
                 drawRain(s, true, flash);
                 GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, corners);
@@ -5873,6 +6104,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
     private Kit worn;
     private boolean ground;
     private final float[] near = new float[SEEN * 4];
+    private final float[] grains = new float[SEEN];
 
     private void pack(LightScene s, float left, float right) {
         int many = 0;
@@ -5889,11 +6121,13 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             if (to < left || from > right) continue;
             System.arraycopy(s.pipes, i * 4, near, many * 4, 4);
             rows[many] = i;
+            grains[many] = s.grain[i];
             many++;
         }
         for (int i = many; i < SEEN; i++) near[i * 4 + 1] = 0f;
         GLES20.glUniform4fv(worn.spot("uPipe"), SEEN, near, 0);
         GLES20.glUniform1fv(worn.spot("uRow"), SEEN, rows, 0);
+        GLES20.glUniform1fv(worn.spot("uGrain"), SEEN, grains, 0);
         worn.set("uMany", many);
     }
 
