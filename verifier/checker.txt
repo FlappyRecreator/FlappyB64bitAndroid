@@ -2969,6 +2969,7 @@ public final class Verifier {
             }
         }
         try {
+            processDrops();
             processCodes();
             processFirsts();
         } catch (IOException | RuntimeException e) {
@@ -3168,11 +3169,13 @@ public final class Verifier {
         }
         String name = "";
         int gained = -1;
+        if (outcome == Replayer.OK) Boards.seen(user, Json.string(entry, "vn"));
         if (outcome == Replayer.OK && challenge) {
             gained = awardRound(update, user, sent, score, result.seconds, result.flaps, result.twist, result.restMode,
                     weekBest(user, sent));
             Boards.count(update, user, result.twist > Challenges.CLASSIC ? Boards.MODES + result.twist : classic ? Boards.CLASSIC : Boards.NORMAL,
-                    score, sent, result.seconds, tvRun);
+                    score, sent, result.seconds, tvRun, Json.string(entry, "vn"));
+            Boards.tally(update, user, score, result.flaps, result.seconds);
             if (claim != null) claim.put("q", true);
         } else if (outcome == Replayer.OK) {
             Map<String, Object> scores = Json.object(Json.parse(call("GET", "/scores/" + enc(user) + ".json", null, false, null).body));
@@ -3204,7 +3207,8 @@ public final class Verifier {
                     claim.put("f", facts);
                 }
                 publish(update, user, name, score, classic, sent, (int) week, result, scores, version);
-                Boards.count(update, user, classic ? Boards.CLASSIC : Boards.NORMAL, score, sent, result.seconds, tvRun);
+                Boards.count(update, user, classic ? Boards.CLASSIC : Boards.NORMAL, score, sent, result.seconds, tvRun, version);
+                Boards.tally(update, user, score, result.flaps, result.seconds);
             }
         }
         if (outcome == Replayer.REJECTED && !BANNED_WHY.equals(why)) {
@@ -3957,11 +3961,52 @@ public final class Verifier {
         }
     }
 
+    static void processDrops() throws IOException {
+        Map<String, Object> shown = Json.object(getMap("/config.json").get("drops"));
+        Map<String, Object> typed = getMap("/codes.json");
+        for (Shop.Drop drop : Shop.DROPS) {
+            Map<String, Object> asked = new LinkedHashMap<>();
+            for (Map.Entry<String, Object> one : typed.entrySet()) if (drop.claim.equals(Json.string(Json.object(one.getValue()), "c"))) asked.put(one.getKey(), one.getValue());
+            boolean listed = shown != null && shown.get(drop.claim) instanceof Double;
+            if (asked.isEmpty() && listed) continue;
+            Map<String, Object> given = getMap("/meta/drops/" + drop.claim + ".json");
+            List<String> order = new ArrayList<>(asked.keySet());
+            order.sort((a, b) -> Long.compare(Json.number(Json.object(asked.get(a)), "t"), Json.number(Json.object(asked.get(b)), "t")));
+            Map<String, Object> update = new LinkedHashMap<>();
+            int before = given.size();
+            for (String user : order) {
+                update.put("codes/" + user, null);
+                Boards.seen(user, drop.version / 100 + "." + drop.version / 10 % 10 + "." + drop.version % 10);
+                if (!userKey(user) || given.containsKey(user) || given.size() >= drop.players || exists("/banned/" + enc(user) + ".json")) continue;
+                int place = given.size() + 1;
+                given.put(user, (double) place);
+                update.put("meta/drops/" + drop.claim + "/" + user, (double) place);
+                update.put("wallet/" + user + "/o/" + drop.hat, true);
+                update.put("wallet/" + user + "/g/" + drop.hat, (double) place);
+                Map<String, Object> last = getMap("/wallet/" + enc(user) + "/n.json");
+                boolean recent = System.currentTimeMillis() - Math.max(0L, Json.number(last, "t")) < 120000L;
+                news(update, user, recent ? (int) Math.max(0L, Json.number(last, "g")) : 0, recent ? (int) Math.max(0L, Json.number(last, "m")) : 0,
+                        !recent || !Boolean.FALSE.equals(last.get("ok")), recent ? Json.string(last, "why") : "");
+                Map<String, Object> note = Json.object(update.get("wallet/" + user + "/n"));
+                String others = recent ? Json.string(last, "u") : "";
+                note.put("u", others.isEmpty() ? drop.hat : others + "," + drop.hat);
+                if (recent && Boolean.TRUE.equals(last.get("z"))) note.put("z", true);
+            }
+            update.put("config/drops/" + drop.claim, (double) given.size());
+            call("PATCH", "/.json?print=silent", Json.write(update), false, null);
+            if (given.size() > before) report.add(drop.claim + ": " + given.size() + " of " + drop.players + " hats given out.");
+        }
+    }
+
     static void processCodes() throws IOException {
         Map<String, Object> typed = getMap("/codes.json");
         for (Map.Entry<String, Object> one : typed.entrySet()) {
             String user = one.getKey();
             String code = Json.string(Json.object(one.getValue()), "c");
+            if (code.matches("APP[1-9][0-9]{2,3}")) {
+                int number = Integer.parseInt(code.substring(3));
+                Boards.seen(user, number / 100 + "." + number / 10 % 10 + "." + number % 10);
+            }
             int index = userKey(user) ? Secrets.find(code) : -1;
             Map<String, Object> update = new LinkedHashMap<>();
             update.put("codes/" + user, null);
@@ -3996,6 +4041,7 @@ public final class Verifier {
         int before = given.size();
         for (String user : order) {
             update.put("first/" + user, null);
+            Boards.seen(user, "1.6.0");
             if (!userKey(user) || given.containsKey(user) || given.size() >= Boards.FIRST_PLAYERS) continue;
             int place = given.size() + 1;
             given.put(user, (double) place);
@@ -4176,6 +4222,35 @@ final class Boards {
         if (bare) state = new LinkedHashMap<>();
         for (String branch : BRANCHES) part(branch);
         part("modes");
+        if (Json.object(state.get("apps")) == null) {
+            part("apps");
+            changed = true;
+            try {
+                for (String user : Verifier.getMap("/meta/firsts.json").keySet()) seen(user, "1.6.0");
+            } catch (IOException | RuntimeException e) {
+                state.remove("apps");
+            }
+        }
+    }
+
+    static void seen(String user, String version) {
+        load();
+        if (!on() || !Verifier.userKey(user) || !version.matches("[0-9][0-9A-Za-z._-]{0,15}")) return;
+        Map<String, Object> apps = part("apps");
+        if (SettingsActivity.Leaderboard.codeOf(version) <= SettingsActivity.Leaderboard.codeOf(Json.string(apps, user))) return;
+        apps.put(user, version);
+        changed = true;
+    }
+
+    private static String version(String user, Map<String, Object> entry) {
+        String newest = Json.string(entry, "vn");
+        String kept = Json.string(part("apps"), user);
+        if (SettingsActivity.Leaderboard.codeOf(kept) > SettingsActivity.Leaderboard.codeOf(newest)) newest = kept;
+        for (String branch : BRANCHES) {
+            String other = Json.string(Json.object(part(branch).get(user)), "vn");
+            if (SettingsActivity.Leaderboard.codeOf(other) > SettingsActivity.Leaderboard.codeOf(newest)) newest = other;
+        }
+        return newest;
     }
 
     private static Map<String, Object> part(String name) {
@@ -4212,8 +4287,9 @@ final class Boards {
         changed = true;
     }
 
-    static void count(Map<String, Object> update, String user, int category, int score, long sent, double seconds, boolean tv) throws IOException {
+    static void count(Map<String, Object> update, String user, int category, int score, long sent, double seconds, boolean tv, String version) throws IOException {
         if (score < 1) return;
+        if (!version.matches("[0-9][0-9A-Za-z._-]{0,15}")) version = "";
         load();
         int week = SettingsActivity.Leaderboard.week(sent);
         String key = "c" + category;
@@ -4225,18 +4301,34 @@ final class Boards {
             entry.put("d", Math.ceil(seconds));
             if (tv) entry.put("tv", true);
             else entry.remove("tv");
+            if (version.isEmpty()) entry.remove("vn");
+            else entry.put("vn", version);
             better = true;
         }
         if (Json.number(entry, "w") != week || Math.max(0L, Json.number(entry, "ws")) < score) {
             entry.put("w", (double) week);
             entry.put("ws", (double) score);
             entry.put("wt", (double) sent);
+            if (version.isEmpty()) entry.remove("wvn");
+            else entry.put("wvn", version);
             better = true;
         }
         if (!better) return;
         changed = true;
         update.put("modes/" + user + "/" + key, new LinkedHashMap<>(entry));
         if (Json.string(who(user), "n").isEmpty()) update.put("touch/" + user, (double) sent);
+    }
+
+    static void tally(Map<String, Object> update, String user, int score, int flaps, double seconds) throws IOException {
+        if (score < 1) return;
+        Map<String, Object> total = Verifier.getMap("/modes/" + Verifier.enc(user) + "/all.json");
+        Map<String, Object> next = new LinkedHashMap<>();
+        next.put("r", (double) (Math.max(0L, Json.number(total, "r")) + 1L));
+        next.put("p", (double) (Math.max(0L, Json.number(total, "p")) + score));
+        next.put("f", (double) (Math.max(0L, Json.number(total, "f")) + Math.max(0, flaps)));
+        next.put("d", (double) (Math.max(0L, Json.number(total, "d")) + (long) Math.ceil(Math.max(0.0, seconds))));
+        update.put("modes/" + user + "/all", next);
+        if (on() && !bare) inside(part("modes"), user).put("all", new LinkedHashMap<>(next));
     }
 
     private static Map<String, Object> who(String user) {
@@ -4292,6 +4384,7 @@ final class Boards {
                     changed = true;
                 }
             }
+            if (!any) part("apps").remove(user);
             if (!any && part("modes").remove(user) != null) changed = true;
         }
         boolean newWeek = Json.number(state, "week") != week;
@@ -4313,7 +4406,7 @@ final class Boards {
         row.add((double) Math.max(0L, time));
         row.add((double) ((classic ? 1 : 0) + (tv ? 2 : 0) + (verified ? 4 : 0)));
         row.add((double) Math.max(0L, Json.number(entry, "d")));
-        row.add(Json.string(entry, "vn"));
+        row.add(version(user, entry));
         StringBuilder style = new StringBuilder();
         Map<String, Object> look = Json.object(face.get("y"));
         if (look != null) {
@@ -4324,6 +4417,7 @@ final class Boards {
             }
         }
         row.add(style.toString());
+        row.add(Json.string(entry, "vn"));
         return row;
     }
 
@@ -4362,6 +4456,10 @@ final class Boards {
             if (face == null || weekly && Json.number(entry, "w") != week) continue;
             long score = Json.number(entry, weekly ? "ws" : "s");
             List<Object> row = row(one.getKey(), entry, face, score, Json.number(entry, weekly ? "wt" : "t"), true, category == CLASSIC, Boolean.TRUE.equals(entry.get("tv")));
+            if (row != null && weekly) {
+                row.set(8, Json.string(entry, "wvn"));
+                if (Json.number(entry, "s") != score) row.set(5, 0.0);
+            }
             List<Object> had = best.get(one.getKey());
             if (row != null && (had == null || (Double) had.get(2) < (Double) row.get(2))) best.put(one.getKey(), row);
         }
