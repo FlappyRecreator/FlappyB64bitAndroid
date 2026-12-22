@@ -276,6 +276,9 @@ public class SettingsActivity extends AppCompatActivity {
     public static final String PREF_SHOW_COINS = "pref_show_coins";
     public static final String PREF_DAILY_CHALLENGES = "pref_daily_challenges";
     public static final String PREF_BOARD_STYLES = "pref_board_styles";
+    public static final String PREF_PROFILE_DEVICE = "pref_profile_device";
+    public static final String PREF_PROFILE_ANDROID = "pref_profile_android";
+    public static final String PREF_PROFILE_SEEN = "pref_profile_seen";
     public static final String PREF_MENU_BLUR = "pref_menu_blur";
     public static final String PREF_LIGHTS = "pref_enhanced_graphics";
     public static final String PREF_LIGHT_QUALITY = "pref_light_quality";
@@ -1222,6 +1225,61 @@ public class SettingsActivity extends AppCompatActivity {
             return true;
         }
 
+        static final int BIO_MAX = 80;
+        static final String BIO_REFUSED = "That can't go on a profile. Keep it friendly, with no links or phone numbers";
+
+        static String cleanBio(String raw) {
+            if (raw == null) return "";
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i < raw.length() && out.length() < BIO_MAX; i++) {
+                char c = raw.charAt(i);
+                if (c == '\u2019' || c == '\u2018') c = '\'';
+                boolean fine = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || " .,!?'&+:;()-".indexOf(c) >= 0;
+                if (c == '\n' || c == '\t') c = ' ';
+                else if (!fine) continue;
+                if (c == ' ' && (out.length() == 0 || out.charAt(out.length() - 1) == ' ')) continue;
+                out.append(c);
+            }
+            return out.toString().trim();
+        }
+
+        static boolean bioAllowed(String text) {
+            String clean = cleanBio(text);
+            if (!clean.equals(text)) return false;
+            if (clean.isEmpty()) return true;
+            String low = clean.toLowerCase(Locale.US);
+            if (low.contains("www") || low.contains("http") || low.matches(".*[a-z0-9-]\\.[a-z]{2,}.*") || low.matches(".*\\bdot\\s*com\\b.*")) return false;
+            int digits = 0;
+            for (int i = 0; i < low.length(); i++) {
+                char c = low.charAt(i);
+                if (c >= '0' && c <= '9') digits++;
+                else if (" -.()+".indexOf(c) < 0) digits = 0;
+                if (digits >= 6) return false;
+            }
+            StringBuilder letters = new StringBuilder();
+            for (String word : low.split("[^a-z0-9]+")) {
+                if (word.isEmpty()) continue;
+                String flat = flatten(word, true), loose = flatten(word, false);
+                if (blockedWord(flat) || blockedWord(loose)) return false;
+                String thin = squash(flat);
+                for (String bad : BLOCKED_ANYWHERE) if (flat.contains(bad) || thin.contains(bad) || loose.contains(bad)) return false;
+                if (word.length() == 1) {
+                    letters.append(flat);
+                } else {
+                    if (letters.length() > 2 && spelledOut(letters.toString())) return false;
+                    letters.setLength(0);
+                }
+            }
+            return letters.length() <= 2 || !spelledOut(letters.toString());
+        }
+
+        private static boolean spelledOut(String letters) {
+            if (blockedWord(letters)) return true;
+            for (String bad : BLOCKED_ANYWHERE) if (letters.contains(bad) || squash(letters).contains(bad)) return true;
+            for (String bad : BLOCKED_WORDS) if (bad.length() > 2 && letters.contains(bad)) return true;
+            return false;
+        }
+
         private static boolean blockedWord(String word) {
             if (word.isEmpty()) return false;
             String squashed = squash(word);
@@ -1656,6 +1714,18 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         private static String request(String method, String address, String body, String type) throws IOException {
+            long began = SystemClock.elapsedRealtime();
+            try {
+                return requestOnce(method, address, body, type);
+            } catch (HttpError | java.net.UnknownHostException | java.net.ConnectException | java.net.SocketTimeoutException e) {
+                throw e;
+            } catch (IOException e) {
+                if (SystemClock.elapsedRealtime() - began > 2500L) throw e;
+                return requestOnce(method, address, body, type);
+            }
+        }
+
+        private static String requestOnce(String method, String address, String body, String type) throws IOException {
             HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
             try {
                 boolean patch = "PATCH".equals(method);
@@ -1679,9 +1749,249 @@ public class SettingsActivity extends AppCompatActivity {
                 String reply = stream == null ? "" : readText(stream);
                 if (code >= 400) throw new HttpError(code, reply);
                 return reply;
-            } finally {
+            } catch (HttpError e) {
+                throw e;
+            } catch (IOException e) {
                 connection.disconnect();
+                throw e;
             }
+        }
+
+        static String BOARDS_URL = "https://raw.githubusercontent.com/FlappyRecreator/FlappyB64bitAndroid/boards";
+        static final int EVERYONE = 0;
+        static final int NORMAL_ONLY = 1;
+        static final int CLASSIC_ONLY = 2;
+        static final int TV_ONLY = 3;
+        static final int MODES = 10;
+        private static final long PAGE_FRESH_MS = 60000L;
+        private static final long PAGE_OLD_MS = 30L * 3600000L;
+        private static final long MINE_FRESH_MS = 10L * 60000L;
+        private static final int DIRECT_ROWS = 25;
+        private static final String KEY_MODES = "boardModes";
+        private static final String KEY_MODES_WEEK = "boardModesWeek";
+        private static final Map<Integer, Page> pages = new HashMap<>();
+        private static volatile Mine mine;
+
+        private static final class Page {
+            JSONObject data;
+            String tag = "";
+            long at = Long.MIN_VALUE / 2;
+        }
+
+        private static final class Mine {
+            String user = "";
+            JSONObject all, week, checkedAll, checkedWeek, modes, verdict;
+            boolean waiting;
+            long at;
+        }
+
+        static void forgetMine() {
+            mine = null;
+        }
+
+        private static Page page(int category) throws IOException, JSONException {
+            Page page;
+            synchronized (pages) {
+                page = pages.get(category);
+                if (page == null) {
+                    page = new Page();
+                    pages.put(category, page);
+                }
+            }
+            synchronized (page) {
+                long now = SystemClock.elapsedRealtime();
+                if (now - page.at < PAGE_FRESH_MS) return page;
+                HttpURLConnection connection = (HttpURLConnection) new URL(BOARDS_URL + "/b" + category + ".json").openConnection();
+                try {
+                    connection.setConnectTimeout(TIMEOUT_MS);
+                    connection.setReadTimeout(TIMEOUT_MS);
+                    connection.setUseCaches(false);
+                    connection.setRequestProperty("Accept", "application/json");
+                    if (page.data != null && !page.tag.isEmpty()) connection.setRequestProperty("If-None-Match", page.tag);
+                    int code = connection.getResponseCode();
+                    InputStream stream = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
+                    String reply = stream == null ? "" : readText(stream);
+                    if (code == 200) {
+                        page.data = parse(reply);
+                        String tag = connection.getHeaderField("ETag");
+                        page.tag = tag == null ? "" : tag;
+                    } else if (code == 404) {
+                        page.data = null;
+                    } else if (code != 304) {
+                        throw new HttpError(code, reply);
+                    }
+                    page.at = now;
+                } catch (IOException e) {
+                    connection.disconnect();
+                    if (page.data == null) throw e;
+                }
+                return page;
+            }
+        }
+
+        private static Mine mine(SharedPreferences store) throws IOException, JSONException {
+            String user = uid(store);
+            if (user.isEmpty()) return null;
+            Mine known = mine;
+            if (known != null && known.user.equals(user) && SystemClock.elapsedRealtime() - known.at < (known.waiting ? 15000L : MINE_FRESH_MS)) return known;
+            String token = token(store, false);
+            user = uid(store);
+            Mine fresh = new Mine();
+            fresh.user = user;
+            Future<String> all = later(path("scores", user, token)), week = later(path("weekly", user, token));
+            Future<String> checkedAll = later(path("vscores", user, token)), checkedWeek = later(path("vweekly", user, token));
+            Future<String> modes = later(path("modes", user, token)), verdict = later(path("verdicts", user, token));
+            Future<String> waiting = later(path("replays", user, token) + "&shallow=true");
+            fresh.all = result(all);
+            fresh.week = result(week);
+            fresh.checkedAll = result(checkedAll);
+            fresh.checkedWeek = result(checkedWeek);
+            fresh.modes = quiet(modes);
+            fresh.verdict = quiet(verdict);
+            fresh.waiting = result(waiting) != null;
+            fresh.at = SystemClock.elapsedRealtime();
+            if (!fresh.waiting) {
+                int thisWeek = week(now());
+                boolean current = fresh.checkedWeek != null && number(fresh.checkedWeek.opt("w")) == thisWeek;
+                store.edit().putInt(KEY_REPLAY_BEST, fresh.checkedAll == null ? 0 : (int) number(fresh.checkedAll.opt("s")))
+                        .putInt(KEY_REPLAY_WEEK_BEST, current ? (int) number(fresh.checkedWeek.opt("s")) : 0).putInt(KEY_REPLAY_WEEK, thisWeek)
+                        .putString(KEY_MODES, fresh.modes == null ? "" : fresh.modes.toString()).apply();
+            }
+            mine = fresh;
+            return fresh;
+        }
+
+        static int modeBest(SharedPreferences store, int category, boolean weekly) {
+            try {
+                String saved = text(store, KEY_MODES);
+                if (saved.isEmpty()) return 0;
+                JSONObject one = new JSONObject(saved).optJSONObject("c" + category);
+                if (one == null || weekly && number(one.opt("w")) != week(now())) return 0;
+                return (int) Math.max(0L, Math.min(MAX_SCORE, number(one.opt(weekly ? "ws" : "s"))));
+            } catch (JSONException e) {
+                return 0;
+            }
+        }
+
+        static boolean wantsMode(SharedPreferences store, int category, int score) {
+            return ready(store) && category >= MODES && score > 0 && score <= MAX_SCORE && score > modeBest(store, category, true);
+        }
+
+        static void noteMode(SharedPreferences store, int category, int score) {
+            try {
+                String saved = text(store, KEY_MODES);
+                JSONObject modes = saved.isEmpty() ? new JSONObject() : new JSONObject(saved);
+                JSONObject one = modes.optJSONObject("c" + category);
+                if (one == null) one = new JSONObject();
+                one.put("s", Math.max(score, number(one.opt("s"))));
+                one.put("ws", Math.max(score, modeBest(store, category, true)));
+                one.put("w", week(now()));
+                modes.put("c" + category, one);
+                store.edit().putString(KEY_MODES, modes.toString()).apply();
+            } catch (JSONException ignored) {
+            }
+        }
+
+        private static Entry rowEntry(JSONArray row) {
+            if (row == null || row.length() < 8) return null;
+            Entry entry = new Entry();
+            entry.uid = string(row.opt(0));
+            entry.name = cleanName(string(row.opt(1)));
+            if (!entry.name.isEmpty() && !nameAllowed(entry.name)) entry.name = "Player";
+            entry.score = (int) Math.max(0L, Math.min(MAX_SCORE, number(row.opt(2))));
+            entry.time = number(row.opt(3));
+            int flags = (int) number(row.opt(4));
+            entry.classic = (flags & 1) != 0;
+            entry.tv = (flags & 2) != 0;
+            entry.verified = (flags & 4) != 0;
+            String version = string(row.opt(6));
+            entry.version = version.matches("[0-9][0-9A-Za-z._-]{0,15}") ? version : "";
+            String style = string(row.opt(7));
+            if (!style.isEmpty()) {
+                JSONObject look = new JSONObject();
+                try {
+                    for (String id : style.split(",")) if (!id.isEmpty()) look.put(id.substring(0, 1), id);
+                } catch (JSONException ignored) {
+                }
+                entry.look = look(look);
+            }
+            return entry.uid.isEmpty() || entry.name.isEmpty() || entry.score <= 0 ? null : entry;
+        }
+
+        private static boolean thisWeeks(JSONObject raw, int week) {
+            return raw != null && number(raw.opt("w")) == week;
+        }
+
+        private static Entry ownEntry(SharedPreferences store, Mine mine, int category, boolean weekly, boolean verified, int week) {
+            if (mine == null || mine.all == null && mine.checkedAll == null) return null;
+            Entry best = null;
+            JSONObject checked = weekly ? thisWeeks(mine.checkedWeek, week) ? mine.checkedWeek : null : mine.checkedAll;
+            if (category == EVERYONE && !verified) {
+                JSONObject raw = weekly ? thisWeeks(mine.week, week) ? mine.week : null : mine.all;
+                if (raw != null) best = entry(mine.user, raw, false);
+                if (best != null && checked != null && number(checked.opt("s")) >= best.score) best.verified = true;
+            } else if (checked != null) {
+                Entry one = entry(mine.user, checked, true);
+                if (category == EVERYONE || category == TV_ONLY && one.tv || category == NORMAL_ONLY && !one.classic || category == CLASSIC_ONLY && one.classic) best = one;
+            }
+            JSONObject mode = category == EVERYONE || category == TV_ONLY || mine.modes == null ? null : mine.modes.optJSONObject("c" + category);
+            if (mode != null && (!weekly || thisWeeks(mode, week))) {
+                int score = (int) Math.max(0L, Math.min(MAX_SCORE, number(mode.opt(weekly ? "ws" : "s"))));
+                if (best == null || score > best.score) {
+                    best = new Entry();
+                    best.uid = mine.user;
+                    best.score = score;
+                    best.time = number(mode.opt(weekly ? "wt" : "t"));
+                    best.verified = true;
+                    best.classic = category == CLASSIC_ONLY;
+                    best.tv = Boolean.TRUE.equals(mode.opt("tv"));
+                }
+            }
+            if (best == null || best.score <= 0) return null;
+            JSONObject face = mine.all != null ? mine.all : mine.checkedAll;
+            String called = cleanName(string(face.opt("n")));
+            best.name = called.isEmpty() ? name(store) : called;
+            if (best.name.isEmpty() || !nameAllowed(best.name)) best.name = "Player";
+            String[] worn = look(face.opt("y"));
+            if (worn != null || best.look == null) best.look = worn;
+            return best;
+        }
+
+        static void placeOwn(List<Entry> entries, Entry own, int size) {
+            if (own == null) return;
+            for (int i = 0; i < entries.size(); i++) {
+                Entry row = entries.get(i);
+                if (!row.uid.equals(own.uid)) continue;
+                if (own.score >= row.score) {
+                    if (own.score == row.score) own.verified |= row.verified;
+                    entries.set(i, own);
+                } else {
+                    row.name = own.name;
+                    row.look = own.look;
+                }
+                java.util.Collections.sort(entries, BOARD_ORDER);
+                return;
+            }
+            if (entries.size() >= size && own.score <= entries.get(entries.size() - 1).score) return;
+            entries.add(own);
+            java.util.Collections.sort(entries, BOARD_ORDER);
+            while (entries.size() > size) entries.remove(entries.size() - 1);
+        }
+
+        private static final java.util.Comparator<Entry> BOARD_ORDER = (a, b) -> a.score != b.score ? Integer.compare(b.score, a.score) : Long.compare(a.time, b.time);
+
+        static void checkVerdict(final Context context, final long since, final Poster poster, final Callback<Boolean> callback) {
+            final SharedPreferences store = store(context);
+            fetchPool().execute(() -> {
+                try {
+                    JSONObject verdict = parse(request("GET", path("verdicts", uid(store), token(store, false)), null, null));
+                    boolean judged = verdict != null && number(verdict.opt("t")) >= since;
+                    if (judged) forgetMine();
+                    finish(poster, callback, judged, null);
+                } catch (IOException | JSONException | RuntimeException e) {
+                    finish(poster, callback, false, NO_CONNECTION);
+                }
+            });
         }
 
         private static String string(Object value) {
@@ -1839,7 +2149,8 @@ public class SettingsActivity extends AppCompatActivity {
             final SharedPreferences store = store(context);
             final long wall = System.currentTimeMillis();
             long last = store.getLong(KEY_CONFIG_AT, 0L);
-            if (last > 0L && wall - last >= 0L && wall - last < CONFIG_EVERY_MS) return;
+            boolean soon = store.getInt(KEY_CONFIG_LATEST, 0) < FORCE_VERSION;
+            if (last > 0L && wall - last >= 0L && wall - last < (soon ? CONFIG_EVERY_MS / 24L : CONFIG_EVERY_MS)) return;
             fetchPool().execute(() -> {
                 try {
                     JSONObject config = parse(request("GET", base() + "/config.json", null, null));
@@ -1851,6 +2162,7 @@ public class SettingsActivity extends AppCompatActivity {
                         editor.putInt(KEY_CONFIG_LATEST, (int) Math.max(0L, Math.min(100000L, number(config.opt("latest")))));
                         String name = string(config.opt("name"));
                         editor.putString(KEY_CONFIG_NAME, name.length() > 12 ? name.substring(0, 12) : name);
+                        editor.putInt(KEY_FIRST_GIVEN, (int) Math.max(0L, Math.min(100000L, number(config.opt("first")))));
                     }
                     editor.apply();
                     if (done != null) poster.post(done);
@@ -1959,6 +2271,8 @@ public class SettingsActivity extends AppCompatActivity {
                     } catch (HttpError ignored) {
                     }
                 }
+                touch(user, token);
+                forgetMine();
             }
             if (!claimed.isEmpty() && !claimed.equals(key)) {
                 try {
@@ -2173,6 +2487,7 @@ public class SettingsActivity extends AppCompatActivity {
                     }
                     try {
                         String status = post(app, store, score, classic, seconds, flaps, paused, replay);
+                        if (!CURRENT.equals(status)) forgetMine();
                         finish(poster, callback, status, null);
                         return;
                     } catch (NameTaken e) {
@@ -2424,6 +2739,8 @@ public class SettingsActivity extends AppCompatActivity {
             long boughtTime;
             String buying = "";
             long fetchedAt;
+            int first;
+            boolean newsCode;
 
             int progressFor(long today, int slot) {
                 return day == today && slot >= 0 && slot < progress.length ? progress[slot] : 0;
@@ -2461,6 +2778,7 @@ public class SettingsActivity extends AppCompatActivity {
             wallet.earned = (int) Math.max(0L, Math.min(Integer.MAX_VALUE, number(raw.opt("e"))));
             wallet.streak = (int) Math.max(0L, Math.min(100000L, number(raw.opt("s"))));
             wallet.lastFull = raw.has("l") ? number(raw.opt("l")) : -1L;
+            wallet.first = (int) Math.max(0L, Math.min(FIRST_PLAYERS, number(raw.opt("f"))));
             wallet.extremes = (int) Math.max(0L, Math.min(1000000L, number(raw.opt("x"))));
             JSONObject daily = raw.optJSONObject("d");
             if (daily != null) {
@@ -2491,6 +2809,7 @@ public class SettingsActivity extends AppCompatActivity {
                 wallet.newsTime = number(news.opt("t"));
                 wallet.newsGain = (int) Math.max(0L, Math.min(100000L, number(news.opt("g"))));
                 wallet.newsMask = (int) (number(news.opt("m")) & 15L);
+                wallet.newsCode = Boolean.TRUE.equals(news.opt("z"));
                 wallet.newsOk = !Boolean.FALSE.equals(news.opt("ok"));
                 wallet.newsWhy = string(news.opt("why"));
                 wallet.unlocked = string(news.opt("u"));
@@ -2594,6 +2913,212 @@ public class SettingsActivity extends AppCompatActivity {
             });
         }
 
+        private static final String KEY_FIRST_GIVEN = "firstGiven";
+        private static final String KEY_FIRST_ASKED = "firstAsked";
+        private static final String KEY_BIO = "profileBio";
+        private static final String KEY_PROFILE_SENT = "profileSent";
+        private static final String KEY_PROFILE_AT = "profileAt";
+        private static final long PROFILE_EVERY_MS = 3L * 3600000L;
+        static final int FIRST_PLAYERS = 100;
+
+        static final class Profile {
+            String bio = "";
+            String model = "";
+            String android = "";
+            long seen;
+            long joined;
+            JSONObject modes;
+
+            int best(int category) {
+                JSONObject one = modes == null ? null : modes.optJSONObject("c" + category);
+                return one == null ? 0 : (int) Math.max(0L, Math.min(MAX_SCORE, number(one.opt("s"))));
+            }
+        }
+
+        static String bio(SharedPreferences store) {
+            return cleanBio(text(store, KEY_BIO));
+        }
+
+        static String deviceName() {
+            String maker = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
+            String model = Build.MODEL == null ? "" : Build.MODEL.trim();
+            String all = model.toLowerCase(Locale.US).startsWith(maker.toLowerCase(Locale.US)) ? model : maker + " " + model;
+            all = all.replaceAll("[^A-Za-z0-9 ._()+-]", "").replaceAll(" +", " ").trim();
+            if (!all.isEmpty()) all = all.substring(0, 1).toUpperCase(Locale.US) + all.substring(1);
+            return all.length() > 40 ? all.substring(0, 40).trim() : all;
+        }
+
+        static String androidName() {
+            String release = Build.VERSION.RELEASE == null ? "" : Build.VERSION.RELEASE.replaceAll("[^A-Za-z0-9 ._-]", "").trim();
+            if (release.isEmpty()) release = String.valueOf(Build.VERSION.SDK_INT);
+            return release.length() > 12 ? release.substring(0, 12) : release;
+        }
+
+        private static JSONObject ownProfile(Context context, SharedPreferences store) throws JSONException {
+            Map<String, ?> all = store.getAll();
+            JSONObject profile = new JSONObject();
+            String bio = bio(store);
+            if (!bio.isEmpty() && bioAllowed(bio)) profile.put("b", bio.replace('\'', '_'));
+            String device = deviceName();
+            if (!Boolean.FALSE.equals(all.get(PREF_PROFILE_DEVICE)) && !device.isEmpty()) profile.put("m", device);
+            if (!Boolean.FALSE.equals(all.get(PREF_PROFILE_ANDROID))) profile.put("a", androidName());
+            if (!Boolean.FALSE.equals(all.get(PREF_PROFILE_SEEN))) {
+                long since = 0L;
+                try {
+                    since = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).firstInstallTime;
+                } catch (Exception ignored) {
+                }
+                if (since > 1577836800000L && since <= now()) profile.put("j", since / DAY * DAY);
+            }
+            return profile;
+        }
+
+        private static final long DAY = 86400000L;
+
+        static void syncProfile(final Context context, final boolean force, final Poster poster, final Callback<String> callback) {
+            final SharedPreferences store = store(context);
+            if (!ready(store) || uid(store).isEmpty()) {
+                finish(poster, callback, CURRENT, null);
+                return;
+            }
+            final Context app = app(context);
+            fetchPool().execute(() -> {
+                try {
+                    JSONObject profile = ownProfile(app, store);
+                    String sent = profile.toString();
+                    Object at = store.getAll().get(KEY_PROFILE_AT);
+                    long gone = now() - (at instanceof Long ? (Long) at : 0L);
+                    boolean showSeen = !Boolean.FALSE.equals(store.getAll().get(PREF_PROFILE_SEEN));
+                    boolean same = (showSeen + sent).equals(text(store, KEY_PROFILE_SENT));
+                    if (!force && same && gone >= 0L && gone < PROFILE_EVERY_MS) {
+                        finish(poster, callback, CURRENT, null);
+                        return;
+                    }
+                    if (showSeen) profile.put("t", serverTime());
+                    String token = token(store, false);
+                    if (profile.length() == 0) request("DELETE", path("profiles", uid(store), token) + "&print=silent", null, null);
+                    else request("PUT", path("profiles", uid(store), token) + "&print=silent", profile.toString(), JSON_TYPE);
+                    if (force) touch(uid(store), token);
+                    store.edit().putString(KEY_PROFILE_SENT, showSeen + sent).putLong(KEY_PROFILE_AT, now()).apply();
+                    finish(poster, callback, POSTED, null);
+                } catch (HttpError e) {
+                    log(app, "Saving your profile was refused (" + e.getMessage() + ")");
+                    finish(poster, callback, null, e.code == 401 || e.code == 403 ? BIO_REFUSED : describe(e));
+                } catch (IOException | JSONException | RuntimeException e) {
+                    finish(poster, callback, null, NO_CONNECTION);
+                }
+            });
+        }
+
+        static void setBio(final Context context, String raw, final Poster poster, final Callback<String> callback) {
+            String bio = cleanBio(raw);
+            if (!bioAllowed(bio)) {
+                finish(poster, callback, null, BIO_REFUSED);
+                return;
+            }
+            final SharedPreferences store = store(context);
+            final String before = bio(store);
+            store.edit().putString(KEY_BIO, bio).apply();
+            syncProfile(context, true, poster, (status, error) -> {
+                if (error != null && !NO_CONNECTION.equals(error)) store.edit().putString(KEY_BIO, before).apply();
+                if (callback != null) callback.done(status, NO_CONNECTION.equals(error) ? null : error);
+            });
+        }
+
+        static void fetchProfile(final Context context, final String user, final Poster poster, final Callback<Profile> callback) {
+            if (!configured() || user == null || user.isEmpty()) return;
+            final SharedPreferences store = store(context);
+            fetchPool().execute(() -> {
+                try {
+                    String key = URLEncoder.encode(user, "UTF-8");
+                    JSONObject raw = parse(request("GET", base() + "/profiles/" + key + ".json", null, null));
+                    Profile profile = new Profile();
+                    if (raw != null) {
+                        String bio = cleanBio(string(raw.opt("b")).replace('_', '\''));
+                        if (bioAllowed(bio)) profile.bio = bio;
+                        profile.model = string(raw.opt("m")).replaceAll("[^A-Za-z0-9 ._()+-]", "");
+                        profile.android = string(raw.opt("a")).replaceAll("[^A-Za-z0-9 ._-]", "");
+                        if (profile.model.length() > 40) profile.model = profile.model.substring(0, 40);
+                        if (profile.android.length() > 12) profile.android = profile.android.substring(0, 12);
+                        profile.seen = number(raw.opt("t"));
+                        profile.joined = number(raw.opt("j"));
+                    }
+                    try {
+                        profile.modes = parse(request("GET", base() + "/modes/" + key + ".json", null, null));
+                    } catch (HttpError ignored) {
+                    }
+                    finish(poster, callback, profile, null);
+                } catch (HttpError e) {
+                    finish(poster, callback, null, describe(e));
+                } catch (IOException | JSONException | RuntimeException e) {
+                    finish(poster, callback, null, NO_CONNECTION);
+                }
+            });
+        }
+
+        static void sendCode(final Context context, final String code, final Poster poster, final Callback<String> callback) {
+            if (!configured()) {
+                finish(poster, callback, null, "Flight Coins are not set up in this build");
+                return;
+            }
+            final SharedPreferences store = store(context);
+            fetchPool().execute(() -> {
+                try {
+                    String token = token(store, false);
+                    JSONObject order = new JSONObject().put("c", code).put("t", serverTime());
+                    request("PUT", path("codes", uid(store), token) + "&print=silent", order.toString(), JSON_TYPE);
+                    ping(token);
+                    finish(poster, callback, VERIFYING, null);
+                } catch (HttpError e) {
+                    finish(poster, callback, null, e.code == 401 || e.code == 403 ? "Wait a moment and try again" : describe(e));
+                } catch (IOException | JSONException | RuntimeException e) {
+                    finish(poster, callback, null, NO_CONNECTION);
+                }
+            });
+        }
+
+        static boolean firstLeft(SharedPreferences store) {
+            return store.getInt(KEY_FIRST_GIVEN, 0) < FIRST_PLAYERS;
+        }
+
+        static boolean firstOpen(Context context) {
+            SharedPreferences store = store(context);
+            Map<String, ?> all = store.getAll();
+            return configured() && versionCode(app(context)) >= FORCE_VERSION && !Boolean.TRUE.equals(all.get(KEY_FIRST_ASKED))
+                    && whole(all, KEY_CONFIG_LATEST) >= FORCE_VERSION && whole(all, KEY_FIRST_GIVEN) < FIRST_PLAYERS;
+        }
+
+        static void askFirst(final Context context, final Poster poster, final Callback<String> callback) {
+            if (!firstOpen(context)) return;
+            final SharedPreferences store = store(context);
+            fetchPool().execute(() -> {
+                try {
+                    String token = token(store, false);
+                    request("PUT", path("first", uid(store), token) + "&print=silent", serverTime().toString(), JSON_TYPE);
+                    store.edit().putBoolean(KEY_FIRST_ASKED, true).apply();
+                    ping(token);
+                    finish(poster, callback, VERIFYING, null);
+                } catch (HttpError e) {
+                    log(app(context), "The first players hat is not being given out right now (" + e.getMessage() + ")");
+                } catch (IOException | JSONException | RuntimeException ignored) {
+                }
+            });
+        }
+
+        private static void touch(String user, String token) {
+            try {
+                request("PUT", path("touch", user, token) + "&print=silent", serverTime().toString(), JSON_TYPE);
+            } catch (IOException | JSONException | RuntimeException ignored) {
+            }
+        }
+
+        private static void ping(String token) {
+            try {
+                request("PUT", base() + "/ping.json?print=silent&auth=" + URLEncoder.encode(token, "UTF-8"), serverTime().toString(), JSON_TYPE);
+            } catch (IOException | JSONException ignored) {
+            }
+        }
+
         private static void order(Context app, SharedPreferences store, String item) throws IOException, JSONException {
             String token = token(store, false);
             request("PUT", path("buy", uid(store), token) + "&print=silent", new JSONObject().put("i", item).put("t", serverTime()).toString(), JSON_TYPE);
@@ -2637,6 +3162,8 @@ public class SettingsActivity extends AppCompatActivity {
                         } catch (HttpError ignored) {
                         }
                     }
+                    if (!name(store).isEmpty()) touch(user, token);
+                    forgetMine();
                     finish(poster, callback, POSTED, null);
                 } catch (HttpError e) {
                     log(app, "Changing your leaderboard style was refused (" + e.getMessage() + ")");
@@ -2701,11 +3228,12 @@ public class SettingsActivity extends AppCompatActivity {
                             request("PUT", base() + "/ping.json?print=silent&" + auth, serverTime().toString(), JSON_TYPE);
                         } catch (IOException ignored) {
                         }
-                        log(app, "Challenge run of " + score + " sent to be checked");
+                        forgetMine();
+                        log(app, "Run of " + score + " sent to be checked");
                         finish(poster, callback, VERIFYING, null);
                         return;
                     } catch (HttpError e) {
-                        log(app, "Challenge run of " + score + " was not accepted (" + e.getMessage() + ")");
+                        log(app, "Special run of " + score + " was not accepted (" + e.getMessage() + ")");
                         finish(poster, callback, null, describe(e));
                         return;
                     } catch (IOException e) {
@@ -2715,7 +3243,7 @@ public class SettingsActivity extends AppCompatActivity {
                         return;
                     }
                 }
-                log(app, "Challenge run of " + score + " could not be sent, no connection" + (lastError != null ? " (" + lastError.getMessage() + ")" : ""));
+                log(app, "Special run of " + score + " could not be sent, no connection" + (lastError != null ? " (" + lastError.getMessage() + ")" : ""));
                 finish(poster, callback, null, NO_CONNECTION);
             });
         }
@@ -2748,7 +3276,7 @@ public class SettingsActivity extends AppCompatActivity {
                 Entry entry = entry(key, raw, verified);
                 if (entry.score > 0 && !entry.name.isEmpty()) entries.add(entry);
             }
-            java.util.Collections.sort(entries, (a, b) -> a.score != b.score ? Integer.compare(b.score, a.score) : Long.compare(a.time, b.time));
+            java.util.Collections.sort(entries, BOARD_ORDER);
             return entries;
         }
 
@@ -2770,7 +3298,7 @@ public class SettingsActivity extends AppCompatActivity {
 
         private static synchronized ExecutorService fetchPool() {
             if (fetchPool == null) {
-                fetchPool = Executors.newFixedThreadPool(4, task -> {
+                fetchPool = Executors.newFixedThreadPool(3, task -> {
                     Thread thread = new Thread(task, "LeaderboardFetch");
                     thread.setDaemon(true);
                     return thread;
@@ -2822,17 +3350,12 @@ public class SettingsActivity extends AppCompatActivity {
             return "s" + String.format(java.util.Locale.US, "%04d", Math.max(0, Math.min(MAX_SCORE, score)));
         }
 
-        private static Future<String> countsAbove(String branch, int thisWeek, int score) {
-            String place = branch.equals("weekly") || branch.equals("vweekly") ? branch + "/" + thisWeek : branch;
-            return later(base() + "/counts/" + place + ".json?orderBy=%22$key%22&startAt=%22" + countKey(score + 1) + "%22");
-        }
-
         static int boardSize(int choice) {
             if (choice < 0) return BOARD_SIZES[DEFAULT_BOARD_SIZE];
             return BOARD_SIZES[Math.min(choice, BOARD_SIZES.length - 1)];
         }
 
-        static void fetch(final Context context, final int limit, final int view, final Poster poster, final Callback<Board> callback) {
+        static void fetch(final Context context, final int limit, final int view, final int category, final Poster poster, final Callback<Board> callback) {
             if (!configured()) {
                 finish(poster, callback, null, "The leaderboard is not set up in this build");
                 return;
@@ -2843,138 +3366,79 @@ public class SettingsActivity extends AppCompatActivity {
                 try {
                     Board board = new Board();
                     int thisWeek = week(now());
-                    long first = thisWeek * WEEK_KEY + 1;
-                    long last = thisWeek * WEEK_KEY + MAX_SCORE;
                     int size = Math.max(1, Math.min(MAX_BOARD_SIZE, limit));
-                    boolean weeklyView = view == VIEW_WEEKLY || view == VIEW_VERIFIED_WEEKLY;
-                    boolean verifiedView = view == VIEW_VERIFIED_ALL_TIME || view == VIEW_VERIFIED_WEEKLY;
-                    String branch = VIEW_BRANCHES[view];
-                    String range = weeklyView ? "?orderBy=%22k%22&startAt=" + first + "&endAt=" + last + "&limitToLast=" + size
-                            : "?orderBy=%22s%22&startAt=1&limitToLast=" + size;
-                    Future<String> top = later(base() + "/" + branch + ".json" + range);
-                    Future<String> proof = verifiedView ? null : later(base() + "/" + (weeklyView ? "vweekly" : "vscores") + ".json" + range);
-                    board.weekEnds = weekEnds(thisWeek);
-                    String user = uid(store);
-                    Future<String> mine = null, otherMine = null, verdict = null, pending = null, verifiedAll = null, verifiedWeek = null;
-                    if (!user.isEmpty()) {
-                        String encoded = URLEncoder.encode(user, "UTF-8");
-                        String token = null;
-                        try {
-                            token = token(store, false);
-                        } catch (IOException | JSONException e) {
-                            token = null;
-                        }
-                        String auth = token == null ? "" : "?auth=" + URLEncoder.encode(token, "UTF-8");
-                        mine = later(base() + "/" + branch + "/" + encoded + ".json" + auth);
-                        if (verifiedView && token != null) {
-                            otherMine = later(base() + "/" + (weeklyView ? "vscores" : "vweekly") + "/" + encoded + ".json" + auth);
-                            verdict = later(path("verdicts", user, token));
-                        }
-                        if (token != null && (verifiedView || replayBest(store) > 0 || replayWeekBest(store) > 0)) {
-                            pending = later(base() + "/replays/" + encoded + ".json?shallow=true&auth=" + URLEncoder.encode(token, "UTF-8"));
-                            if (!verifiedView) {
-                                verifiedAll = later(base() + "/vscores/" + encoded + ".json" + auth);
-                                verifiedWeek = later(base() + "/vweekly/" + encoded + ".json" + auth);
-                            }
-                        }
-                    }
-                    List<Entry> entries = list(result(top), verifiedView);
-                    if (entries.size() > size) entries = new ArrayList<>(entries.subList(0, size));
-                    Entry own = null;
-                    boolean ownKnown = true;
-                    JSONObject raw;
+                    boolean weekly = view == VIEW_WEEKLY || view == VIEW_VERIFIED_WEEKLY;
+                    boolean verified = view == VIEW_VERIFIED_ALL_TIME || view == VIEW_VERIFIED_WEEKLY;
+                    Future<Page> paged = fetchPool().submit(() -> page(category));
+                    Mine known = null;
+                    IOException offline = null;
                     try {
-                        raw = result(mine);
-                    } catch (IOException | JSONException | RuntimeException e) {
-                        if (!verifiedView) throw e;
-                        raw = null;
-                        ownKnown = false;
+                        known = mine(store);
+                    } catch (IOException e) {
+                        offline = e;
+                    } catch (JSONException | RuntimeException e) {
+                        log(app, "Your own leaderboard entry could not be read: " + e);
                     }
-                    if (raw != null && (!weeklyView || number(raw.opt("w")) == thisWeek)) own = entry(user, raw, verifiedView);
-                    if (!verifiedView && !weeklyView && mine != null && raw == null && ownKnown) board.mineMissing = true;
-                    if (proof != null) {
-                        List<Entry> checked = null;
-                        try {
-                            checked = list(result(proof), true);
-                        } catch (IOException | JSONException | RuntimeException ignored) {
-                        }
-                        confirm(entries, checked, size);
-                        if (own != null) confirm(java.util.Collections.singletonList(own), checked, size);
+                    JSONObject data = null;
+                    try {
+                        Page page = paged.get();
+                        data = page.data;
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new IOException("Interrupted");
+                    } catch (ExecutionException e) {
+                        if (offline != null || category != EVERYONE) throw new IOException(String.valueOf(e.getCause()));
                     }
-                    Future<String> above = null;
-                    if (own != null && own.score > 0 && !listed(entries, user)) above = countsAbove(branch, thisWeek, own.score);
-                    Entry otherOwn = null;
-                    boolean otherKnown = otherMine != null;
-                    if (otherMine != null) {
-                        try {
-                            JSONObject other = result(otherMine);
-                            if (other != null && (weeklyView || number(other.opt("w")) == thisWeek)) otherOwn = entry(user, other, true);
-                        } catch (IOException | JSONException | RuntimeException e) {
-                            otherKnown = false;
-                        }
-                    }
-                    JSONObject judged = quiet(verdict);
-                    if (verdict != null) {
-                        board.verdictKnown = true;
-                        if (judged != null) {
-                            board.verdictScore = (int) number(judged.opt("s"));
-                            board.verdictOk = Boolean.TRUE.equals(judged.opt("ok"));
-                            board.verdictWhy = string(judged.opt("why"));
-                            board.verdictTime = number(judged.opt("t"));
-                        }
-                    }
-                    if (pending != null) {
-                        boolean pendingKnown = true;
-                        boolean waiting = false;
-                        try {
-                            waiting = result(pending) != null;
-                        } catch (IOException | JSONException | RuntimeException e) {
-                            pendingKnown = false;
-                        }
-                        if (verifiedView) board.verifying = waiting;
-                        Entry allTimeOwn = weeklyView ? otherOwn : own;
-                        Entry weekOwn = weeklyView ? own : otherOwn;
-                        boolean known = verifiedView ? ownKnown && otherKnown : true;
-                        if (!verifiedView) {
-                            try {
-                                JSONObject best = result(verifiedAll);
-                                allTimeOwn = best == null ? null : entry(user, best, true);
-                                JSONObject week = result(verifiedWeek);
-                                weekOwn = week != null && number(week.opt("w")) == thisWeek ? entry(user, week, true) : null;
-                            } catch (IOException | JSONException | RuntimeException e) {
-                                known = false;
+                    if (data != null && category == EVERYONE && now() - number(data.opt("t")) > PAGE_OLD_MS) data = null;
+                    List<Entry> entries = new ArrayList<>();
+                    JSONObject counts = null;
+                    if (data != null) {
+                        if (!weekly || number(data.opt("w")) == thisWeek) {
+                            String part = (verified ? "v" : "") + (weekly ? "k" : "a");
+                            JSONArray rows = data.optJSONArray(part);
+                            for (int i = 0; rows != null && i < rows.length() && entries.size() < size; i++) {
+                                Entry entry = rowEntry(rows.optJSONArray(i));
+                                if (entry != null) entries.add(entry);
                             }
+                            counts = data.optJSONObject(part + "c");
                         }
-                        if (pendingKnown && known && !waiting) {
-                            int verifiedBest = allTimeOwn != null ? allTimeOwn.score : 0;
-                            int verifiedWeekBest = weekOwn != null ? weekOwn.score : 0;
-                            store.edit().putInt(KEY_REPLAY_BEST, verifiedBest).putInt(KEY_REPLAY_WEEK_BEST, verifiedWeekBest)
-                                    .putInt(KEY_REPLAY_WEEK, thisWeek).apply();
-                        }
+                    } else if (category == EVERYONE) {
+                        size = Math.min(size, DIRECT_ROWS);
+                        entries = direct(weekly, verified, size, thisWeek);
                     }
+                    board.weekEnds = weekEnds(thisWeek);
+                    Entry own = ownEntry(store, known, category, weekly, verified, thisWeek);
+                    placeOwn(entries, own, size);
                     int rank = 0;
-                    if (above != null) {
-                        try {
-                            rank = rankAbove(result(above));
-                        } catch (IOException | JSONException | RuntimeException e) {
-                            rank = 0;
+                    if (own != null && counts != null && !listed(entries, own.uid)) {
+                        long above = 0L;
+                        java.util.Iterator<String> keys = counts.keys();
+                        while (keys.hasNext()) {
+                            String key = keys.next();
+                            if (number(key) > own.score) above += Math.max(0L, number(counts.opt(key)));
                         }
+                        rank = (int) Math.min(Integer.MAX_VALUE - 1L, Math.max(above, entries.size()) + 1L);
                     }
-                    if (board.mineMissing && posted(store) > 0) {
-                        store.edit().putInt(KEY_POSTED, 0).apply();
-                        log(app, "Your leaderboard entry was cleared after a long break. Your next score will post again");
+                    if (known != null) {
+                        board.verdictKnown = true;
+                        board.verifying = known.waiting;
+                        if (known.verdict != null) {
+                            board.verdictScore = (int) number(known.verdict.opt("s"));
+                            board.verdictOk = Boolean.TRUE.equals(known.verdict.opt("ok"));
+                            board.verdictWhy = string(known.verdict.opt("why"));
+                            board.verdictTime = number(known.verdict.opt("t"));
+                        }
+                        board.mineMissing = known.all == null;
+                        if (board.mineMissing && posted(store) > 0) {
+                            store.edit().putInt(KEY_POSTED, 0).apply();
+                            log(app, "Your leaderboard entry was cleared after a long break. Your next score will post again");
+                        }
                     }
                     switch (view) {
                         case VIEW_ALL_TIME: board.allTime = entries; board.mineAllTime = own; board.rankAllTime = rank; break;
                         case VIEW_WEEKLY: board.weekly = entries; board.mineWeekly = own; board.rankWeekly = rank; break;
-                        case VIEW_VERIFIED_ALL_TIME:
-                            board.verifiedAllTime = entries; board.mineVerifiedAllTime = own; board.rankVerifiedAllTime = rank;
-                            board.mineVerifiedWeekly = otherOwn;
-                            break;
-                        default:
-                            board.verifiedWeekly = entries; board.mineVerifiedWeekly = own; board.rankVerifiedWeekly = rank;
-                            board.mineVerifiedAllTime = otherOwn;
-                            break;
+                        case VIEW_VERIFIED_ALL_TIME: board.verifiedAllTime = entries; board.mineVerifiedAllTime = own; board.rankVerifiedAllTime = rank; break;
+                        default: board.verifiedWeekly = entries; board.mineVerifiedWeekly = own; board.rankVerifiedWeekly = rank; break;
                     }
                     board.loaded[view] = true;
                     board.loadedAt[view] = now();
@@ -2984,6 +3448,17 @@ public class SettingsActivity extends AppCompatActivity {
                     finish(poster, callback, null, describe(e));
                 }
             });
+        }
+
+        private static List<Entry> direct(boolean weekly, boolean verified, int size, int week) throws IOException, JSONException {
+            String range = weekly ? "?orderBy=%22k%22&startAt=" + (week * WEEK_KEY + 1) + "&endAt=" + (week * WEEK_KEY + MAX_SCORE) + "&limitToLast=" + size
+                    : "?orderBy=%22s%22&startAt=1&limitToLast=" + size;
+            Future<String> top = later(base() + "/" + (verified ? "v" : "") + (weekly ? "weekly" : "scores") + ".json" + range);
+            Future<String> proof = verified ? null : later(base() + "/" + (weekly ? "vweekly" : "vscores") + ".json" + range);
+            List<Entry> entries = list(result(top), verified);
+            JSONObject checked = quiet(proof);
+            if (checked != null) confirm(entries, list(checked, true), size);
+            return entries;
         }
 
         static void leave(final Context context, final Poster poster, final Callback<Boolean> callback) {
@@ -3007,7 +3482,7 @@ public class SettingsActivity extends AppCompatActivity {
                 try {
                     String token = token(store, false);
                     String user = uid(store);
-                    for (String branch : new String[] {"replays", "verdicts", "vscores", "vweekly", "buy", "wallet"}) {
+                    for (String branch : new String[] {"replays", "verdicts", "vscores", "vweekly", "modes", "profiles", "buy", "wallet"}) {
                         try {
                             request("DELETE", path(branch, user, token), null, null);
                         } catch (HttpError ignored) {
@@ -3016,6 +3491,7 @@ public class SettingsActivity extends AppCompatActivity {
                     request("DELETE", path("scores", user, token), null, null);
                     request("DELETE", path("weekly", user, token), null, null);
                     request("DELETE", path("sessions", user, token), null, null);
+                    touch(user, token);
                     String claimed = text(store, KEY_NAME_CLAIMED);
                     if (!claimed.isEmpty()) request("DELETE", path("names", claimed, token), null, null);
                     try {
@@ -4524,6 +5000,11 @@ public class SettingsActivity extends AppCompatActivity {
         actionRow(group, "button_board_name", "Leaderboard name", "Not set", COLOR_ON);
         actionRow(group, "button_board_rules", "What counts as a real score", "Checking your settings...", COLOR_ON);
         toggleRow(group, "row_board_show_status", "Show posting status", "A short note on the score screen says whether the round was posted");
+        group = addGroup(page, "Your profile");
+        actionRow(group, "button_board_bio", "About you", "Not set", COLOR_ON);
+        toggleRow(group, "row_profile_device", "Show my device", "Players who open your profile see which phone, tablet or TV you play on");
+        toggleRow(group, "row_profile_android", "Show my Android version", "Players who open your profile see which Android version you use");
+        toggleRow(group, "row_profile_seen", "Show when I play", "Players who open your profile see when you last played and when you started");
         group = addGroup(page, "Flight Coins");
         toggleRow(group, "row_show_coins", "Flight Coins and shop", "Turn this off for the authentic look and feel. It hides the coins, shop, challenges and everything you're wearing. Nothing is lost");
         toggleRow(group, "row_daily_challenges", "Daily challenges", "Earn Flight Coins from four new challenges every 8 hours when you're connected");
@@ -5406,6 +5887,11 @@ public class SettingsActivity extends AppCompatActivity {
         ToggleSetting boardStyles = toggle(PREF_BOARD_STYLES, DEFAULT_BOARD_STYLES, rowView("row_board_styles"));
         boardStyles.note = "used in the game";
         boardStyles.randomizable = false;
+        for (String[] shown : new String[][] {{PREF_PROFILE_DEVICE, "row_profile_device"}, {PREF_PROFILE_ANDROID, "row_profile_android"}, {PREF_PROFILE_SEEN, "row_profile_seen"}}) {
+            ToggleSetting part = toggle(shown[0], true, rowView(shown[1]));
+            part.note = "used on your profile";
+            part.randomizable = false;
+        }
         ToggleSetting openOnBest = toggle(PREF_BOARD_OPEN_ON_BEST, DEFAULT_BOARD_OPEN_ON_BEST, rowView("row_board_open_on_best"));
         openOnBest.note = "used in the game";
         openOnBest.randomizable = false;
@@ -5450,6 +5936,7 @@ public class SettingsActivity extends AppCompatActivity {
         rowView("button_replays").setOnClickListener(v -> openReplays());
         rowView("button_replays_quick").setOnClickListener(v -> openReplays());
         rowView("button_board_rules").setOnClickListener(v -> showScoreRules());
+        rowView("button_board_bio").setOnClickListener(v -> showBioDialog());
         rowView("button_board_name").setOnClickListener(v -> showNameDialog(this, Leaderboard.name(prefs), false, (name, result) ->
                 Leaderboard.setName(this, name, this::runOnUiThread, (status, error) -> {
                     result.done(error);
@@ -5465,6 +5952,48 @@ public class SettingsActivity extends AppCompatActivity {
 
     public interface NameSaver {
         void save(String name, NameResult result);
+    }
+
+    private void showBioDialog() {
+        if (Leaderboard.name(prefs).isEmpty()) {
+            announce("Choose a leaderboard name first", null, null);
+            return;
+        }
+        Context themed = new ContextThemeWrapper(this, R.style.Theme_Material3Expressive_Dark_NoActionBar);
+        float density = getResources().getDisplayMetrics().density;
+        final TextInputLayout layout = new TextInputLayout(themed);
+        layout.setHint("About you");
+        layout.setCounterEnabled(true);
+        layout.setCounterMaxLength(Leaderboard.BIO_MAX);
+        layout.setHelperText("Keep it friendly. No links, numbers to call or real names");
+        layout.setEndIconMode(TextInputLayout.END_ICON_CLEAR_TEXT);
+        final TextInputEditText field = new TextInputEditText(layout.getContext());
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        field.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        field.setFilters(new InputFilter[] {new InputFilter.LengthFilter(Leaderboard.BIO_MAX)});
+        field.setText(Leaderboard.bio(prefs));
+        layout.addView(field, new LinearLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
+        styleNameField(layout, field, density);
+        FrameLayout box = new FrameLayout(themed);
+        int side = Math.round(24 * density);
+        box.setPadding(side, Math.round(8 * density), side, 0);
+        box.addView(layout, new FrameLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final AlertDialog dialog = new MaterialAlertDialogBuilder(themed).setTitle("About you").setMessage("Shown when someone taps you on the leaderboard.")
+                .setView(box).setPositiveButton("Save", null).setNegativeButton("Cancel", null).create();
+        dialog.setOnShowListener(shown -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            final View save = v;
+            save.setEnabled(false);
+            Leaderboard.setBio(this, field.getText() == null ? "" : field.getText().toString(), this::runOnUiThread, (status, error) -> {
+                save.setEnabled(true);
+                if (error != null) {
+                    layout.setError(error);
+                    return;
+                }
+                dialog.dismiss();
+                refreshBoardName();
+            });
+        }));
+        dialog.show();
     }
 
     public static AlertDialog showNameDialog(Activity activity, String current, final boolean firstTime, final NameSaver saver) {
@@ -5493,7 +6022,8 @@ public class SettingsActivity extends AppCompatActivity {
         box.addView(layout, new FrameLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
         String message = firstTime
                 ? "This name appears on the online leaderboard next to your scores.\n\nFair rounds are posted automatically when you're online, "
-                + "along with an anonymous ID. You can turn that off in Settings > Leaderboard, or remove your entry in Settings > About."
+                + "along with an anonymous ID. Your profile also shows your device, Android version and when you last played. You can turn any of that off "
+                + "in Settings > Leaderboard, or remove your entry in Settings > About."
                 : "Shown on the online leaderboard next to your scores.";
         MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(themed)
                 .setTitle(firstTime ? "Choose your name" : "Leaderboard name")
@@ -5601,6 +6131,9 @@ public class SettingsActivity extends AppCompatActivity {
         String name = Leaderboard.name(prefs);
         summary.setText(name.isEmpty() ? "Not set" : Leaderboard.nameRefused(prefs) ? name + "  \u00B7  not allowed, choose another"
                 : Leaderboard.nameTaken(prefs) ? name + "  \u00B7  taken, choose another" : name);
+        TextView about = summaries.get("button_board_bio");
+        String bio = Leaderboard.bio(prefs);
+        if (about != null) about.setText(name.isEmpty() ? "Choose a leaderboard name first" : bio.isEmpty() ? "Say something for players who open your profile" : bio);
         TextView rules = summaries.get("button_board_rules");
         if (rules != null) rules.setText(leaderboardStatus());
     }
@@ -5614,10 +6147,13 @@ public class SettingsActivity extends AppCompatActivity {
                 + "screen shake, motion blur, dimming, the crash flash, bird tilt, controls, the FPS counter, hitbox outlines, "
                 + "the starting height and Fixed 60 Hz physics. Classic feel also counts with Fixed 60 Hz physics or "
                 + "whole-pixel movement turned off.\n\n"
-                + "These stop scores from counting: Invincible mode, autopilot, extra lives, golden pipes, thunderstorm, and any change "
+                + "These stop scores from counting on the main leaderboards: Invincible mode, autopilot, extra lives, golden pipes, thunderstorm, and any change "
                 + "to gravity, flap strength, speed, pipes, bird size or hitbox, falling rules, scoring or the difficulty ramp, "
                 + "unless it matches Classic feel. Whole-pixel movement together with Fixed 60 Hz physics changes how the bird "
                 + "falls, so that pair only counts with Classic feel.\n\n"
+                + "Special modes have their own leaderboards: thunderstorm, upside down, dizzy bird, reverse pipes, speed ramp, fast pipes, "
+                + "shrinking gaps, tight gaps, close pipes, wide pipes, giant bird, tiny bird and moon gravity. Open the leaderboard, tap the "
+                + "top bar to pick one and tap PLAY THIS. Scores there show up once they are checked.\n\n"
                 + "Pausing is fine. Rounds played offline stay on this phone and are not posted later.\n\n"
                 + "Verified scores: when you post a new best, a recording of your taps is sent too. A checker replays it with the "
                 + "real game rules, and if it plays out to the same score, the score gets a purple check mark. The leaderboard "
@@ -5776,7 +6312,10 @@ public class SettingsActivity extends AppCompatActivity {
         }
         ActivityLog.setEnabled(logOn);
         changeSource = null;
+        boolean profileChanged = false;
+        for (Setting setting : unsaved) profileChanged |= setting.key.startsWith("pref_profile_");
         unsaved.clear();
+        if (profileChanged) Leaderboard.syncProfile(this, false, null, null);
     }
 
     private void onUserChange(Setting setting) {
@@ -5793,6 +6332,12 @@ public class SettingsActivity extends AppCompatActivity {
             show(screenShake);
             scheduleSave(screenShake);
             extra = "screen shake turned on for thunder";
+        }
+        if (setting.key.equals(PREF_LIGHTS) && flag(PREF_LIGHTS) && !screenShake.value) {
+            screenShake.value = true;
+            show(screenShake);
+            scheduleSave(screenShake);
+            extra = "screen shake turned on too";
         }
         if (setting == drunkMode && drunkMode.value && drunkStrength.value <= 0f) {
             drunkStrength.value = 1f;
@@ -6039,6 +6584,9 @@ public class SettingsActivity extends AppCompatActivity {
         final Map<String, Object> before = snapshot();
         changeSource = message;
         change.run();
+        for (Setting setting : settings) {
+            if (setting.key.startsWith("pref_profile_") && before.get(setting.key) != null) setting.restore(before.get(setting.key));
+        }
         afterBulkChange();
         showCaption(message);
         announce(message, "Undo", v -> {
@@ -7134,7 +7682,10 @@ public class SettingsActivity extends AppCompatActivity {
         changeSource = fromEditor ? "Edit as text" : "imported text";
         try {
             Map<String, Object> merged = snapshot();
+            Map<String, Object> mine = new HashMap<>();
+            for (String key : new String[] {PREF_PROFILE_DEVICE, PREF_PROFILE_ANDROID, PREF_PROFILE_SEEN}) mine.put(key, merged.get(key));
             merged.putAll(parsed.values);
+            if (!fromEditor) merged.putAll(mine);
             readAll(merged);
             parsed.problems.addAll(resolveAllKeyConflicts(before));
             afterBulkChange();
@@ -8572,7 +9123,7 @@ public class SettingsActivity extends AppCompatActivity {
         int scene;
         private WorldLight light;
         private boolean inkLit, litFirst = true;
-        private float litWet, litStorm, litScroll, litGround, litBackX, litGroundX, gaze, gazeSpeed;
+        private float litWet, litStorm, litScroll, litGround, litBackX, litGroundX, gaze, gazeSpeed, litDrift, litPile;
         private final float[] litBolts = new float[LightScene.BOLTS * 4];
         private int litBoltCount, litSerial;
         private double litHitAt = -99, litDrawnAt, nextFlashDemo;
@@ -8806,16 +9357,13 @@ public class SettingsActivity extends AppCompatActivity {
             Arrays.fill(to.pipes, 0f);
             float pipeWidth = sourcePipe.getWidth() * scale, half = pipeWidth * Math.max(0.1f, config.pipeWidth) / 2f;
             int count = 0;
-            for (int i = 0; i < pipes.size() && count < LightScene.PIPES; i++) {
+            to.width = width;
+            to.unit = Math.max(0.5f, scale);
+            to.bare = !config.birdTrail || trailCount == 0;
+            for (int i = 0; i < pipes.size(); i++) {
                 PreviewPipe pipe = pipes.get(i);
-                float middle = pipe.x + pipeWidth / 2f;
-                if (middle + half * 4f < 0f || middle - half * 4f > width) continue;
                 float top = gapTop(pipe) * flip + baseY, bottom = (gapTop(pipe) + pipeGap) * flip + baseY;
-                to.pipes[count * 4] = middle + shiftX;
-                to.pipes[count * 4 + 1] = half;
-                to.pipes[count * 4 + 2] = Math.min(top, bottom);
-                to.pipes[count * 4 + 3] = Math.max(top, bottom);
-                count++;
+                if (to.addPipe(count, pipe.x + pipeWidth / 2f + shiftX, half, top, bottom)) count++;
             }
             to.headTall = 24f * scale;
             to.bodyShare = 48f / 52f;
@@ -8824,7 +9372,6 @@ public class SettingsActivity extends AppCompatActivity {
             to.birdSize = birds[0][1].getWidth() * Math.max(0.1f, config.birdSize) * 0.5f;
             to.groundY = groundTop * flip + baseY;
             to.groundSide = flip;
-            to.unit = Math.max(0.5f, scale);
             to.time = (float) (clock % 3600.0);
             float tile = day.getWidth(), moved = litBackX - backgroundX;
             if (moved < -tile * 0.5f) moved += tile;
@@ -8853,6 +9400,11 @@ public class SettingsActivity extends AppCompatActivity {
             to.snow = falling == WEATHER_SNOW ? 1f : 0f;
             to.wind = -0.10f - 0.13f * to.storm - 0.03f * (float) Math.sin(to.time * 0.7f);
             to.heavy = false;
+            to.drift = litDrift;
+            to.weather(step);
+            litDrift = to.drift;
+            litPile = Math.max(0f, Math.min(1f, litPile + (falling == WEATHER_SNOW ? step / 14f : -step / 2f)));
+            to.pile = litPile < 0.01f ? 0f : 0.10f + 0.90f * litPile;
             to.boltCount = 0;
             if (falling == WEATHER_STORM || clock - litHitAt < 2.4) {
                 to.boltCount = litBoltCount;
@@ -8872,7 +9424,6 @@ public class SettingsActivity extends AppCompatActivity {
             to.dim = moon ? 0.35f + 0.65f * strength : 0.55f * (1f - strength);
             to.blur = 0f;
             to.tone(lightLook, moon, night, strength, falling == WEATHER_SNOW, flip < 0f, null, null, null);
-            to.bare = !config.birdTrail || trailCount == 0;
             to.hitX = to.birdX;
             to.hitY = to.birdY;
             to.hitAge = (float) Math.min(99.0, clock - litHitAt);

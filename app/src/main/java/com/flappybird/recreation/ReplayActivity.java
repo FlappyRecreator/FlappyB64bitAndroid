@@ -12,6 +12,13 @@ import android.util.Log;
 import android.os.HandlerThread;
 import android.os.Handler;
 import android.opengl.GLSurfaceView;
+import android.opengl.EGL14;
+import android.opengl.EGLContext;
+import android.opengl.EGLDisplay;
+import android.opengl.EGLExt;
+import android.opengl.EGLSurface;
+import android.graphics.SurfaceTexture;
+import android.view.TextureView;
 import android.opengl.GLES20;
 import android.Manifest;
 import android.animation.TimeInterpolator;
@@ -156,7 +163,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
     private LinearLayout listContent;
     private View listScreen;
     private FrameLayout playerScreen;
-    private FrameLayout stage;
+    private FrameLayout stage, playerBox;
     private LinearLayout controls;
     private LinearLayout topBar;
     private TextView timeText;
@@ -1214,8 +1221,21 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         player = built;
         player.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         player.setFocusable(false);
-        player.setAlpha(morph != null ? 0f : 1f);
-        stage.addView(player, new FrameLayout.LayoutParams(loaded.width, loaded.height));
+        playerBox = new FrameLayout(this);
+        playerBox.setAlpha(morph != null ? 0f : 1f);
+        if (Build.VERSION.SDK_INT >= 23 && GameView.filmLit(this, values)) {
+            final GameView shown = player;
+            final FrameLayout box = playerBox;
+            LightStage light = new LightStage(this, () -> {
+                shown.setLight(null);
+                box.removeAllViews();
+                box.addView(shown);
+            });
+            playerBox.addView(light, new FrameLayout.LayoutParams(loaded.width, loaded.height));
+            player.setLight(light.light());
+        }
+        playerBox.addView(player, new FrameLayout.LayoutParams(loaded.width, loaded.height));
+        stage.addView(playerBox, new FrameLayout.LayoutParams(loaded.width, loaded.height));
         player.post(this::startFilm);
         if (!lengthKnown) {
             if (morph != null) pendingMeasure = () -> {
@@ -1301,8 +1321,8 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         final MorphView done = morph;
         if (done == null) {
             if (player.getAlpha() >= 1f) return;
-            player.animate().cancel();
-            player.animate().alpha(1f).setDuration(200).setInterpolator(STANDARD).start();
+            playerBox.animate().cancel();
+            playerBox.animate().alpha(1f).setDuration(200).setInterpolator(STANDARD).start();
             return;
         }
         if (!morphGrown || !barFull || revealing) return;
@@ -1314,8 +1334,8 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
             playOnReveal = false;
             play();
         }
-        player.animate().cancel();
-        player.animate().alpha(1f).setDuration(160).setInterpolator(STANDARD).start();
+        playerBox.animate().cancel();
+        playerBox.animate().alpha(1f).setDuration(160).setInterpolator(STANDARD).start();
         ValueAnimator clear = ValueAnimator.ofFloat(1f, 0f);
         clear.setDuration(320);
         clear.setInterpolator(STANDARD);
@@ -1400,12 +1420,12 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         float width = stage.getWidth(), height = stage.getHeight();
         if (width <= 0 || height <= 0) return;
         float scale = Math.min(width / film.width, height / film.height);
-        player.setPivotX(0f);
-        player.setPivotY(0f);
-        player.setScaleX(scale);
-        player.setScaleY(scale);
-        player.setTranslationX((width - film.width * scale) / 2f);
-        player.setTranslationY((height - film.height * scale) / 2f);
+        playerBox.setPivotX(0f);
+        playerBox.setPivotY(0f);
+        playerBox.setScaleX(scale);
+        playerBox.setScaleY(scale);
+        playerBox.setTranslationX((width - film.width * scale) / 2f);
+        playerBox.setTranslationY((height - film.height * scale) / 2f);
     }
 
     private boolean stageTouch(View v, MotionEvent event) {
@@ -1816,6 +1836,9 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
             canvas.setDrawFilter(new PaintFlagsDrawFilter(0, Paint.FILTER_BITMAP_FLAG));
             canvas.drawColor(Color.BLACK);
             canvas.scale(width / (float) film.width, height / (float) film.height);
+            View under = playerBox == null || playerBox.getChildCount() < 2 ? null : playerBox.getChildAt(0);
+            Bitmap world = under instanceof TextureView ? ((TextureView) under).getBitmap(film.width, film.height) : null;
+            if (world != null) canvas.drawBitmap(world, 0f, 0f, null);
             player.filmDraw(canvas);
             return frame;
         } catch (RuntimeException | OutOfMemoryError e) {
@@ -3254,11 +3277,22 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
             try {
                 if (Build.VERSION.SDK_INT >= 23 && !forceSoftware) {
                     boolean done;
+                    boolean wasPlain = plainLook;
                     try {
                         done = attempt(true, length, out, sounds);
                     } catch (IOException | RuntimeException e) {
                         if (cancelled.get()) throw e;
                         done = false;
+                    }
+                    if (!done && !wasPlain && !cancelled.get() && GameView.filmLit(owner, values)) {
+                        plainLook = true;
+                        out.delete();
+                        try {
+                            done = attempt(true, length, out, sounds);
+                        } catch (IOException | RuntimeException e) {
+                            if (cancelled.get()) throw e;
+                            done = false;
+                        }
                     }
                     if (done || cancelled.get()) return out;
                     out.delete();
@@ -3343,10 +3377,12 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
             }
         }
 
-        private void drawFrame(Canvas canvas) {
+        private boolean plainLook;
+
+        private void drawFrame(Canvas canvas, boolean clear) {
             float sx = plan.width / (float) film.width, sy = plan.height / (float) film.height;
             canvas.save();
-            canvas.drawColor(Color.BLACK);
+            if (!clear) canvas.drawColor(Color.BLACK);
             canvas.setDrawFilter(sx < 0.999f || sy < 0.999f ? new PaintFlagsDrawFilter(0, Paint.FILTER_BITMAP_FLAG) : null);
             canvas.scale(sx, sy);
             renderer.filmDraw(canvas);
@@ -3398,14 +3434,41 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
             int[] pixels = null;
             Canvas canvas = null;
             boolean posted = false;
+            LightView light = null;
+            LightFilm film = null;
             try {
                 if (gpu) input = encoder.createInputSurface();
+                if (gpu && !plainLook && GameView.filmLit(owner, values)) {
+                    try {
+                        light = new LightView(owner, LightFilm::idle, true);
+                        film = new LightFilm(light, input, plan.width, plan.height, true);
+                        frame = Bitmap.createBitmap(plan.width, plan.height, Bitmap.Config.ARGB_8888);
+                        frame.setDensity(Bitmap.DENSITY_NONE);
+                        canvas = new Canvas(frame);
+                        canvas.setDensity(Bitmap.DENSITY_NONE);
+                    } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                        plainLook = true;
+                        return false;
+                    }
+                }
                 encoder.start();
                 muxer = new MediaMuxer(out.getPath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
                 if (audio != null) audio.start();
                 renderer.filmRestart();
                 renderer.filmSetSink(audio != null ? audio.log : null);
                 lastStep = 0f;
+                renderer.setLight(light);
+                if (film != null) {
+                    for (int i = 0; i < 6 && !light.lit(); i++) {
+                        frame.eraseColor(0);
+                        drawFrame(canvas, true);
+                        if (!film.draw(null)) break;
+                    }
+                    if (!light.lit()) {
+                        plainLook = true;
+                        return false;
+                    }
+                }
                 if (!gpu) {
                     frame = Bitmap.createBitmap(plan.width, plan.height, Bitmap.Config.ARGB_8888);
                     frame.setDensity(Bitmap.DENSITY_NONE);
@@ -3420,10 +3483,18 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
                 for (long next = 0; next < frames; next++) {
                     if (cancelled.get() || drain.failure != null) break;
                     advanceTo(next / (double) fps);
-                    if (gpu) {
+                    if (film != null) {
+                        frame.eraseColor(0);
+                        drawFrame(canvas, true);
+                        if (!film.draw(frame) || !film.show(next * 1_000_000_000L / fps)) {
+                            plainLook = true;
+                            return false;
+                        }
+                        posted = true;
+                    } else if (gpu) {
                         Canvas surfaceCanvas = input.lockHardwareCanvas();
                         try {
-                            drawFrame(surfaceCanvas);
+                            drawFrame(surfaceCanvas, false);
                         } finally {
                             input.unlockCanvasAndPost(surfaceCanvas);
                         }
@@ -3434,7 +3505,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
                             index = encoder.dequeueInputBuffer(10000);
                         }
                         if (index < 0) break;
-                        drawFrame(canvas);
+                        drawFrame(canvas, false);
                         frame.getPixels(pixels, 0, plan.width, 0, 0, plan.width, plan.height);
                         Image image = encoder.getInputImage(index);
                         if (image == null) throw new IOException("This phone's video encoder isn't supported");
@@ -3466,6 +3537,9 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
                 throw e;
             } finally {
                 renderer.filmSetSink(null);
+                renderer.setLight(null);
+                if (film != null) film.release();
+                if (light != null) light.discard();
                 if (drain != null) drain.finish();
                 try {
                     encoder.stop();
@@ -3634,6 +3708,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "uniform float uGain;\n"
             + "uniform float uSunny;\n"
             + "uniform float uSunSize;\n"
+            + "uniform float uPile;\n"
             + "uniform float uHazy;\n"
             + "uniform float uClouds;\n"
             + "uniform vec2 uGround;\n"
@@ -3717,6 +3792,13 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "    c = hit.rgb * (ambient + key * (0.18 + mix(0.72, 0.95, uGain) * lit));\n"
             + "    c += (hit.rgb * 0.5 + 0.2) * uWarm * (1.0 - a) * uPower * calm * mix(0.18, 0.34, uGain);\n"
             + "    c *= 0.90 + 0.14 * (1.0 - up);\n"
+            + "    if (uPile > 0.01) {\n"
+            + "      float under_ = layer(depth, at + vec2(0.0, -7.0) * uGrid.y / 256.0).a;\n"
+            + "      float lump = 0.5 + 0.5 * sin(at.x * 0.9 + depth * 2.0) * sin(at.x * 0.37);\n"
+            + "      float cap = clamp((1.0 - up) + (1.0 - under_) * smoothstep(0.25, 0.75, uPile * (0.55 + 0.6 * lump)), 0.0, 1.0) * smoothstep(0.02, 0.30, uPile);\n"
+            + "      vec3 white = mix(vec3(0.95, 0.97, 1.0), vec3(0.50, 0.60, 0.82), uDim) * (0.74 + 0.30 * lit * uPower);\n"
+            + "      c = mix(c, white, max(cap * 0.94, uPile * 0.30));\n"
+            + "    }\n"
             + "    float lamp = smoothstep(0.16, 0.42, hit.r - hit.b) * smoothstep(0.55, 0.85, hit.r) * max(uNight, uStorm * 0.8);\n"
             + "    c = mix(c, hit.rgb * 1.25, lamp * 0.85);\n"
             + "    float far = (5.0 - depth) / 3.0;\n"
@@ -3766,6 +3848,12 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "  float fine = texture2D(uNoise, q * 1.35 + vec2(t * 0.021, t * 0.004)).g;\n"
             + "  return big * 0.68 + fine * 0.32;\n"
             + "}\n"
+            + "float heap(vec2 w, vec2 bend, float t) {\n"
+            + "  float big = texture2D(uNoise, w * 0.36 + bend * 0.30 + vec2(t * 0.0075, 0.0)).r;\n"
+            + "  float mid = texture2D(uNoise, w * 0.92 - bend * 0.42 + vec2(t * 0.0120, t * 0.0020)).g;\n"
+            + "  float fine = texture2D(uNoise, w * 2.30 + bend * 0.60 + vec2(t * 0.0190, 0.0)).g;\n"
+            + "  return big * 0.60 + (1.0 - abs(mid * 2.0 - 1.0)) * 0.30 + (1.0 - abs(fine * 2.0 - 1.0)) * 0.13;\n"
+            + "}\n"
             + "void main() {\n"
             + "  vec2 p = v * uSize;\n"
             + "  if (uGround.y < 0.0) p.y = uSize.y - p.y;\n"
@@ -3777,7 +3865,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "  vec3 sky = mix(uTop, uFog, high * sqrt(high)) * mix(vec3(1.0), vec3(0.50, 0.56, 0.74), uDim);\n"
             + "  vec2 q = vec2(p.x + uScroll * 0.16 * uDepth, p.y + uLook * uDepth * uSize.y * 0.003) / uSize.y;\n"
             + "  vec2 c = vec2(q.x, q.y * (1.0 + 1.6 * high) * 1.5);\n"
-            + "  float t = uTime * (1.0 + 2.6 * uStorm);\n"
+            + "  float t = uTime;\n"
             + "  float edge = mix(mix(0.53, 0.44, uWet), 0.24, uStorm) + 0.10 * abs(high - 0.38) * (1.0 - uStorm) - (uPuffs - 1.0) * 0.17 * (1.0 - uStorm);\n"
             + "  float d = cover(c, t);\n"
             + "  float mass = smoothstep(edge, edge + mix(0.16, 0.42, uStorm), d) * uClouds;\n"
@@ -3794,12 +3882,31 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "  dark = mix(dark, uTop * 0.45, uNight);\n"
             + "  vec3 puff = mix(dark, lit, clamp(glow, 0.0, 1.0));\n"
             + "  puff += uWarm * exp(-fromSun * 6.0) * (1.0 - mass) * 0.35 * uPower * calm;\n"
-            + "  vec3 gloom = mix(vec3(0.035, 0.045, 0.070), vec3(0.32, 0.37, 0.46), clamp(glow * glow * 1.35 + 0.10 * high, 0.0, 1.0)) * mix(1.0, 0.66, uNight);\n"
-            + "  puff = mix(puff, gloom, uStorm);\n"
+            + "  float fluff = d * glow;\n"
+            + "  if (uStorm > 0.01) {\n"
+            + "    vec2 w = vec2(q.x, q.y * (0.95 + 1.5 * high * high) * 1.25);\n"
+            + "    vec2 bend = texture2D(uNoise, w * 0.34 + vec2(t * 0.0040, -t * 0.0016)).rg - 0.5;\n"
+            + "    vec2 beam = normalize(toSun + vec2(0.0, -0.9)) * 0.045;\n"
+            + "    float h0 = heap(w, bend, t), h1 = heap(w + beam, bend, t), h2 = heap(w + beam * 2.6, bend, t);\n"
+            + "    float relief = clamp(0.46 + (h0 - h1) * 3.1 + (h0 - h2) * 1.9, 0.0, 1.0);\n"
+            + "    float body = smoothstep(0.20, 0.86, h0);\n"
+            + "    float shade = clamp(relief * (0.34 + 0.80 * body) + 0.05, 0.0, 1.0);\n"
+            + "    vec3 night_ = mix(vec3(0.020, 0.026, 0.044), vec3(0.235, 0.270, 0.365), shade * shade * (1.35 - 0.35 * shade));\n"
+            + "    vec3 day_ = mix(vec3(0.075, 0.090, 0.120), vec3(0.420, 0.470, 0.560), shade * (0.45 + 0.55 * shade));\n"
+            + "    vec3 gloom = mix(day_, night_, uNight);\n"
+            + "    gloom *= mix(0.74, 1.14, smoothstep(0.0, 0.55, high));\n"
+            + "    gloom += uWarm * exp(-fromSun * 4.4) * (1.0 - body) * 0.16 * mix(0.6, 1.0, uNight);\n"
+            + "    float shaft = texture2D(uNoise, vec2(w.x * 1.7 + high * 0.10, high * 0.055 - t * 0.010)).g;\n"
+            + "    float under = smoothstep(0.42, 0.98, high);\n"
+            + "    gloom = mix(gloom, mix(vec3(0.185, 0.215, 0.250), vec3(0.062, 0.076, 0.105), uNight), under * (0.30 + 0.62 * smoothstep(0.36, 0.72, shaft)));\n"
+            + "    gloom += vec3(0.100, 0.066, 0.034) * uNight * under * under * (0.35 + 0.65 * body) * 0.55;\n"
+            + "    puff = mix(puff, gloom, uStorm);\n"
+            + "    fluff = mix(fluff, 0.10 + 0.95 * relief * (0.35 + 0.65 * body), uStorm);\n"
+            + "  }\n"
             + "  vec3 dull = mix(vec3(0.36, 0.43, 0.50), vec3(0.80, 0.86, 0.90), clamp(glow * 1.1 + 0.16 * high, 0.0, 1.0)) * mix(vec3(1.0), vec3(0.25, 0.30, 0.42), max(uNight, uDim));\n"
             + "  puff = mix(puff, dull, uWet * 0.86 * (1.0 - uStorm));\n"
             + "  float strike = length((p - uStrike * uSize) / uSize.y * vec2(1.0, 0.8));\n"
-            + "  vec3 burst = SPARK * vec3(0.86, 0.94, 1.0) * uFlash * (0.34 + 1.45 * exp(-strike * 3.2)) * (0.26 + 1.05 * d * glow);\n"
+            + "  vec3 burst = SPARK * vec3(0.86, 0.94, 1.0) * uFlash * (0.34 + 1.45 * exp(-strike * 3.2)) * (0.26 + 1.05 * fluff);\n"
             + "  puff += burst * clamp(1.10 - light(puff), 0.32, 1.0);\n"
             + "  float low = 1.0 - smoothstep(0.62, 0.95, high) * (1.0 - max(uStorm * 0.75, uWet * 0.55));\n"
             + "  mass *= low * mix(0.88, 0.97, uStorm);\n"
@@ -3874,6 +3981,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "uniform float uTime;\n"
             + "uniform float uScroll;\n"
             + "uniform vec4 uPipe[PIPES];\n"
+            + "uniform float uMany;\n"
             + "uniform vec2 uHeadSize;\n"
             + "uniform vec3 uBird;\n"
             + "uniform vec2 uGround;\n"
@@ -3882,10 +3990,16 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "uniform float uLamp;\n"
             + "uniform float uGain;\n"
             + "uniform vec4 uBlast;\n"
+            + "uniform float uPile;\n"
             + "const vec3 SPARK = vec3(0.74, 0.84, 1.0);\n"
             + "vec4 back(vec2 p) { return texture2D(uBack, vec2(p.x, 1.0 - p.y)); }\n"
             + "float light(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\n"
             + "float noise(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }\n"
+            + "float cloth(vec2 p) {\n"
+            + "  vec2 i = floor(p), f = p - i;\n"
+            + "  f = f * f * (3.0 - 2.0 * f);\n"
+            + "  return mix(mix(noise(i), noise(i + vec2(1.0, 0.0)), f.x), mix(noise(i + vec2(0.0, 1.0)), noise(i + vec2(1.0, 1.0)), f.x), f.y);\n"
+            + "}\n"
             + "#ifdef LENS\n"
             + "vec3 bead(vec2 q, float t) {\n"
             + "  vec2 cell = floor(q);\n"
@@ -3907,6 +4021,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "  vec2 one = 1.0 / uSize;\n"
             + "  float bead_ = 0.0;\n"
             + "  float gleam = 0.0;\n"
+            + "  float onPipe = 0.0;\n"
             + "  float ring = 0.0;\n"
             + "  float burst = 0.0;\n"
             + "  if (uBlast.w > 0.0) {\n"
@@ -3958,8 +4073,10 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "  vec3 body = near * (fill_ + key * mix(0.36, 0.52, uGain) + SPARK * uFlash * 0.7);\n"
             + "  vec3 shine = vec3(0.0);\n"
             + "  float ground = 0.0;\n"
+            + "  float snowy = 0.0;\n"
             + "#ifndef CALM\n"
             + "  for (int i = 0; i < PIPES; i++) {\n"
+            + "    if (float(i) >= uMany) break;\n"
             + "    vec4 pipe = uPipe[i];\n"
             + "    if (pipe.y > 0.0) {\n"
             + "      if (inGround > 0.5) {\n"
@@ -3976,6 +4093,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "        float half_ = mix(pipe.y * uHeadSize.y, pipe.y, head);\n"
             + "        float across = (p.x - pipe.x) / half_;\n"
             + "        if (past > 0.0 && abs(across) <= 1.0) {\n"
+            + "          onPipe = 1.0;\n"
             + "          float bend = clamp(across, -0.985, 0.985);\n"
             + "          vec3 normal = vec3(bend, 0.0, sqrt(1.0 - bend * bend));\n"
             + "          float lit = max(dot(normal, lamp), 0.0);\n"
@@ -4008,7 +4126,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "  }\n"
             + "  vec2 fromBird = (p - uBird.xy) / max(uBird.z, 1.0);\n"
             + "  float reach = length(fromBird);\n"
-            + "  if (reach < 1.7 && inGround < 0.5) {\n"
+            + "  if (reach < 1.7 && inGround < 0.5 && onPipe < 0.5) {\n"
             + "    vec2 flat_ = fromBird * 0.72;\n"
             + "    vec3 normal = normalize(vec3(flat_, sqrt(max(0.10, 1.0 - dot(flat_, flat_)))));\n"
             + "    float wrap = max(dot(normal, lamp) * 0.72 + 0.28, 0.0);\n"
@@ -4019,12 +4137,21 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "  }\n"
             + "  if (inGround > 0.5) {\n"
             + "    float skim = 1.0 - smoothstep(0.0, 0.85, depth);\n"
+            + "    if (uPile > 0.01) {\n"
+            + "      vec2 w = vec2(p.x + uScroll, side) / unit;\n"
+            + "      float patchy = 0.60 * cloth(w * vec2(0.060, 0.085)) + 0.27 * cloth(w * 0.17 + 7.0) + 0.13 * cloth(w * 0.43 + 3.0);\n"
+            + "      snowy = smoothstep(-0.05, 0.20, uPile * 1.50 - patchy * (0.72 + 0.45 * depth));\n"
+            + "      float wavy = 0.5 + 0.22 * sin(w.x * 0.037 + w.y * 0.16 + 2.2 * sin(w.x * 0.013 + w.y * 0.03)) + 0.16 * sin(w.x * 0.071 - w.y * 0.11 + 1.4 * sin(w.x * 0.031)) + 0.12 * sin(w.x * 0.019 + w.y * 0.37);\n"
+            + "      float glint = step(0.9965, noise(floor(w * 0.9))) * (0.5 + 0.5 * sin(uTime * 3.0 + w.x));\n"
+            + "      near = mix(near, vec3(0.90, 0.94, 1.0) * (0.86 + 0.14 * wavy) + glint * 0.5, snowy);\n"
+            + "    }\n"
             + "    body = near * (fill_ * (0.80 + 0.20 * skim) + key * (mix(0.16, 0.24, uGain) + mix(0.26, 0.36, uGain) * skim) + SPARK * uFlash * 0.75 * skim);\n"
             + "    float high = clamp(-(uBird.y - uGround.x) * uGround.y / tall, 0.0, 1.0);\n"
             + "    vec2 spot = vec2(p.x - uBird.x - (uBird.x - sun.x) / uSize.y * (high * tall * 0.30 + side), side - unit * 13.0);\n"
             + "    spot /= vec2(uBird.z * (1.05 + 1.2 * high), uBird.z * (0.30 + 0.30 * high));\n"
             + "    ground = max(ground, exp(-dot(spot, spot) * 1.2) * (0.95 - 0.72 * high) * mix(uPower * day, 1.0, 0.35));\n"
-            + "    body *= 1.0 - 0.58 * ground * uMix.z;\n"
+            + "    body = mix(body, mix(body, vec3(light(body)) * vec3(0.965, 0.99, 1.045), 0.70) * 1.24, snowy);\n"
+            + "    body *= 1.0 - mix(0.58, 0.44, snowy) * ground * uMix.z;\n"
             + "    body = mix(body, body * vec3(0.86, 0.92, 1.08), ground * 0.5 * uMix.z);\n"
             + "    body *= mix(1.0, 0.66, uWet * (1.0 - 0.3 * depth));\n"
             + "    float slow = p.y / unit;\n"
@@ -4033,7 +4160,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "    vec4 other = front(flip);\n"
             + "    vec3 seen = back(flip).rgb * (1.0 - other.a) + other.rgb * (fill_ + key * 0.5 + SPARK * uFlash * 0.6);\n"
             + "    float puddle = smoothstep(0.35, 0.75, 0.5 + 0.5 * sin((p.x + uScroll) / uSize.y * 9.0) * sin((p.x + uScroll) / uSize.y * 23.0 + depth * 5.0));\n"
-            + "    float gloss = (0.055 + uWet * (0.335 + 0.34 * puddle)) * (1.0 - smoothstep(0.05, 0.95, depth)) * uMix.w;\n"
+            + "    float gloss = (1.0 - snowy) * (0.055 + uWet * (0.335 + 0.34 * puddle)) * (1.0 - smoothstep(0.05, 0.95, depth)) * uMix.w;\n"
             + "    body = mix(body, seen * 1.05, clamp(gloss, 0.0, 0.85));\n"
             + "    shine += uWarm * fall(unit * 2.0, 0.0, side) * 0.20 * uPower * day;\n"
             + "    float glare = exp(-pow((p.x - sun.x) / (uSize.x * 0.20), 2.0)) * (1.0 - depth);\n"
@@ -4050,6 +4177,50 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "  c = far * (1.0 - f.a) + (body + shine) * f.a;\n"
             + "  }\n"
             + "#endif\n"
+            + "#ifndef CALM\n"
+            + "  if (uPile > 0.01) {\n"
+            + "    float unit_ = uUnit;\n"
+            + "    float over = 0.0, top_ = 0.0, tilt = 0.0;\n"
+            + "    float rise_ = (uGround.x - p.y) * uGround.y;\n"
+            + "    float wx = (p.x + uScroll) / unit_;\n"
+            + "    float drift_ = 0.55 + 0.25 * sin(wx * 0.085) + 0.20 * sin(wx * 0.19 + 1.7);\n"
+            + "    float high_ = uPile * unit_ * 8.5 * drift_;\n"
+            + "    if (rise_ > -unit_ && rise_ < high_) {\n"
+            + "      over = fall(high_, high_ - unit_ * 1.2, rise_);\n"
+            + "      top_ = rise_ / max(high_, 0.01);\n"
+            + "      tilt = 0.021 * cos(wx * 0.085) + 0.038 * cos(wx * 0.19 + 1.7);\n"
+            + "    }\n"
+            + "    for (int i = 0; i < PIPES; i++) {\n"
+            + "      if (float(i) >= uMany) break;\n"
+            + "      vec4 pipe = uPipe[i];\n"
+            + "      if (pipe.y > 0.0) {\n"
+            + "        float lie = (p.x - pipe.x) / pipe.y;\n"
+            + "        float seat = uGround.y > 0.0 ? pipe.w : pipe.z;\n"
+            + "        float up_ = (seat - p.y) * uGround.y;\n"
+            + "        float key_ = fract(pipe.z * 0.137) * 6.0;\n"
+            + "        float round_ = 1.0 - pow(abs(lie) / 1.07, 5.0);\n"
+            + "        float cap = uPile * unit_ * 12.5 * round_ * (0.80 + 0.13 * sin(lie * 4.2 + key_) + 0.09 * sin(lie * 9.0 + key_ * 2.0));\n"
+            + "        float drip = unit_ * uPile * (1.2 + 2.6 * max(0.0, sin(lie * 7.0 + key_ * 3.0)) * max(0.0, sin(lie * 3.1 + key_)));\n"
+            + "        if (abs(lie) < 1.07 && up_ > -drip && up_ < cap) {\n"
+            + "          float edge_ = fall(cap, cap - unit_ * 1.1, up_) * smoothstep(-drip, -drip + unit_, up_);\n"
+            + "          if (edge_ > over) { over = edge_; top_ = (up_ + drip) / max(cap + drip, 0.01); tilt = -lie * 0.55 + 0.10 * cos(lie * 4.2 + key_); }\n"
+            + "        }\n"
+            + "        float ledge = uGround.y > 0.0 ? pipe.z - uHeadSize.x : pipe.w + uHeadSize.x;\n"
+            + "        float on_ = (ledge - p.y) * uGround.y;\n"
+            + "        float rim = smoothstep(uHeadSize.y, uHeadSize.y + 0.02, abs(lie)) * fall(1.02, 0.99, abs(lie));\n"
+            + "        if (on_ > 0.0 && on_ < unit_ * 3.2 * uPile) over = max(over, rim * 0.95);\n"
+            + "      }\n"
+            + "    }\n"
+            + "    if (over > 0.0) {\n"
+            + "      vec2 ray = normalize(uSun * uSize - p + 0.001);\n"
+            + "      float lit_ = clamp(0.62 + 0.42 * dot(normalize(vec2(tilt * 2.4, -1.0 * uGround.y)), ray), 0.0, 1.2);\n"
+            + "      vec3 snow_ = mix(vec3(0.62, 0.72, 0.90), vec3(1.0, 0.995, 0.98), clamp(top_ * 0.75 + 0.30, 0.0, 1.0)) * mix(vec3(1.0), vec3(0.52, 0.62, 0.86), uNight);\n"
+            + "      snow_ *= 0.66 + 0.40 * lit_ * min(uPower * 1.6, 1.15);\n"
+            + "      snow_ += SPARK * uFlash * 0.5;\n"
+            + "      c = mix(c, snow_, clamp(over, 0.0, 1.0));\n"
+            + "    }\n"
+            + "  }\n"
+            + "#endif\n"
             + "  vec4 air = texture2D(uGlow, vec2(s.x, 1.0 - s.y));\n"
             + "  float beams = air.a;\n"
             + "  vec3 room = clamp(1.22 - c, 0.0, 1.0);\n"
@@ -4059,9 +4230,11 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "  c = mix(c, c * (0.82 + 0.35 * smoothstep(-0.6, 0.8, drop.y)), bead_ * 0.7);\n"
             + "  c += (vec3(0.30) + SPARK * uFlash * 0.4) * gleam;\n"
             + "#endif\n"
-            + "  float column = abs(p.x - uStrike.x * uSize.x) / uSize.y;\n"
-            + "  c *= 1.0 + uFlash * (0.30 + 0.42 * exp(-column * 2.6)) + burst * 0.85;\n"
-            + "  c += SPARK * (uFlash * (0.035 + 0.09 * exp(-column * 4.0)) + burst * 0.62 + ring * 0.55);\n"
+            + "  if (uFlash > 0.002 || uBlast.w > 0.0) {\n"
+            + "    float column = abs(p.x - uStrike.x * uSize.x) / uSize.y;\n"
+            + "    c *= 1.0 + uFlash * (0.30 + 0.42 * exp(-column * 2.6)) + burst * 0.85;\n"
+            + "    c += SPARK * (uFlash * (0.035 + 0.09 * exp(-column * 4.0)) + burst * 0.62 + ring * 0.55);\n"
+            + "  }\n"
             + "  c = max(c, 0.0) * uLamp;\n"
             + "  c = mix(vec3(light(c)), c, uGrade.x);\n"
             + "  c *= mix(vec3(1.0), vec3(1.07, 1.0, 0.90), uGrade.z);\n"
@@ -4135,26 +4308,31 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "uniform float uNear;\n"
             + "uniform float uSide;\n"
             + "uniform float uSnow;\n"
+            + "uniform float uRoll;\n"
             + "varying vec2 q;\n"
             + "varying float vShow;\n"
+            + "varying vec4 vKind;\n"
             + "void main() {\n"
             + "  float z = mix(aSeed.z * 0.45, 0.45 + aSeed.z * 0.55, uNear);\n"
             + "  float blur = smoothstep(0.93, 1.0, z);\n"
-            + "  float pace = mix(mix(1.25, 2.7, z), mix(0.10, 0.24, z), uSnow) * (0.86 + 0.28 * aSeed.w);\n"
+            + "  float pace = mix(mix(1.25, 2.7, z), mix(0.075, 0.215, z), uSnow) * (0.86 + 0.28 * aSeed.w);\n"
             + "  float turn = aSeed.y + uTime * pace;\n"
             + "  float lap = floor(turn);\n"
             + "  float fall = turn - lap;\n"
             + "  float len = uSize.y * mix(mix(0.030, 0.125, z * z), 0.0, uSnow);\n"
-            + "  float wide = uUnit * mix(mix(0.42, 1.05, z) * (1.0 + 5.0 * blur), mix(0.9, 3.4, z * z) * (1.0 + 2.5 * blur), uSnow);\n"
+            + "  float wide = uUnit * mix(mix(0.42, 1.05, z) * (1.0 + 5.0 * blur), mix(0.55, 3.9, z * z * z) * (0.7 + 0.6 * aSeed.w) * (1.0 + 2.6 * blur), uSnow);\n"
             + "  float reach = uSize.x + uSize.y * abs(uSlant) * 1.2;\n"
             + "  float y = fall * (uSize.y + len * 2.0 + 60.0) - len - 30.0;\n"
-            + "  float x = fract(aSeed.x + lap * 0.618034) * reach - (uSlant > 0.0 ? uSize.y * uSlant * 1.1 : 0.0) + y * uSlant;\n"
-            + "  x += uSnow * (sin(uTime * (0.6 + aSeed.w) + aSeed.x * 40.0) * uSize.y * 0.02 * (0.4 + z));\n"
+            + "  float x = fract(aSeed.x + lap * 0.618034 - uSnow * uRoll * mix(0.14, 0.80, z) / reach) * reach - (uSlant > 0.0 ? uSize.y * uSlant * 1.1 : 0.0) + y * uSlant;\n"
+            + "  float gust = sin(uTime * 0.37 + y / uSize.y * 2.4) + 0.5 * sin(uTime * 0.91 + aSeed.x * 6.0);\n"
+            + "  x += uSnow * (sin(uTime * (0.7 + 1.3 * aSeed.w) + aSeed.x * 40.0) * 0.016 + gust * 0.020) * uSize.y * (0.35 + 0.9 * z);\n"
+            + "  float spin = uTime * (aSeed.w - 0.5) * 2.4 + aSeed.x * 20.0;\n"
+            + "  vKind = vec4(cos(spin), sin(spin), uSnow * smoothstep(0.66, 0.82, z) * (1.0 - blur) * step(0.90, fract(aSeed.x * 17.3)) * 0.80, 0.55 + 0.45 * abs(cos(uTime * (0.5 + aSeed.w) + aSeed.y * 30.0)));\n"
             + "  vec2 along = normalize(vec2(uSlant, 1.0));\n"
             + "  vec2 out_ = vec2(along.y, -along.x);\n"
             + "  vec2 at = vec2(x, y) + out_ * aAt.x * wide + along * aAt.y * max(len * 0.5, wide * uSnow);\n"
             + "  q = aAt;\n"
-            + "  vShow = mix(mix(0.20, 0.46, z) * (1.0 - 0.72 * blur), mix(0.55, 0.95, z) * (1.0 - 0.6 * blur), uSnow);\n"
+            + "  vShow = mix(mix(0.20, 0.46, z) * (1.0 - 0.72 * blur), mix(0.42, 0.96, z) * (1.0 - 0.66 * blur), uSnow);\n"
             + "  float ty = uSide > 0.0 ? at.y : uSize.y - at.y;\n"
             + "  gl_Position = vec4(at.x / uSize.x * 2.0 - 1.0, 1.0 - ty / uSize.y * 2.0, 0.0, 1.0);\n"
             + "}\n";
@@ -4164,11 +4342,26 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "varying float vShow;\n"
             + "uniform vec3 uTint;\n"
             + "uniform float uSnow;\n"
+            + "uniform float uShow;\n"
+            + "varying vec4 vKind;\n"
             + "void main() {\n"
             + "  float streak = exp(-q.x * q.x * 5.0) * smoothstep(-1.0, 0.55, q.y) * fall(1.0, 0.82, q.y);\n"
             + "  float core = 0.75 + 0.7 * fall(0.30, 0.0, abs(q.x + 0.12)) * smoothstep(0.0, 0.8, q.y);\n"
-            + "  float flake = fall(1.0, 0.25, length(q));\n"
-            + "  gl_FragColor = vec4(uTint * mix(core, 1.0, uSnow), mix(streak, flake, uSnow) * vShow);\n"
+            + "  vec2 k = vec2(q.x * vKind.x - q.y * vKind.y, (q.x * vKind.y + q.y * vKind.x) / vKind.w);\n"
+            + "  float r = length(k);\n"
+            + "  float lumpy = r * (1.0 + 0.07 * sin(atan(k.y, k.x) * 3.0 + vKind.x * 4.0) + 0.06 * sin(atan(k.y, k.x) * 5.0 + vKind.y * 6.0));\n"
+            + "  float flake = fall(1.0, 0.05, lumpy);\n"
+            + "  if (vKind.z > 0.01) {\n"
+            + "    float turn = atan(k.y, k.x);\n"
+            + "    float arm = abs(fract(turn * 0.9549297) - 0.5) * 2.0;\n"
+            + "    float across = (1.0 - arm) * r * 1.05;\n"
+            + "    float spine = fall(0.17, 0.03, across) * fall(1.0, 0.86, r);\n"
+            + "    float twig = fall(0.10, 0.02, abs(across - max(0.0, (r - 0.42)) * 0.62)) * step(0.42, r) * fall(0.92, 0.74, r);\n"
+            + "    float twig2 = fall(0.09, 0.02, abs(across - max(0.0, (r - 0.18)) * 0.62)) * step(0.18, r) * fall(0.56, 0.44, r);\n"
+            + "    float star = clamp(spine + twig * 0.85 + twig2 * 0.75 + fall(0.24, 0.10, r), 0.0, 1.0);\n"
+            + "    flake = mix(flake, star + 0.22 * fall(1.0, 0.0, r), vKind.z);\n"
+            + "  }\n"
+            + "  gl_FragColor = vec4(uTint * mix(core, 1.0, uSnow), mix(streak, flake, uSnow) * vShow * uShow);\n"
             + "}\n";
 
     private static final String SPLASH_V = "attribute vec2 aAt;\n"
@@ -4179,32 +4372,29 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "uniform float uScroll;\n"
             + "uniform vec2 uGround;\n"
             + "uniform vec4 uPipe[PIPES];\n"
+            + "uniform float uMany;\n"
             + "varying vec2 q;\n"
             + "varying vec3 vLife;\n"
             + "void main() {\n"
-            + "  float rate = 1.5 + 1.3 * aSeed.w;\n"
+            + "  float rate = 1.35 + 0.9 * aSeed.w;\n"
             + "  float turn = uTime * rate + aSeed.y * 7.0;\n"
             + "  float lap = floor(turn);\n"
             + "  float age = turn - lap;\n"
             + "  float pick = fract(aSeed.x * 7.31 + lap * 0.618034);\n"
             + "  float d = aSeed.z * aSeed.z;\n"
             + "  float deep = uGround.y > 0.0 ? uSize.y - uGround.x : uGround.x;\n"
-            + "  float size = uUnit * mix(5.0, 13.0, d);\n"
+            + "  float size = uUnit * mix(3.2, 11.5, d) * (0.75 + 0.5 * fract(aSeed.x * 31.0));\n"
             + "  float x = mod(pick * uSize.x * 1.2 - uScroll, uSize.x * 1.2) - uSize.x * 0.1;\n"
             + "  float y = uGround.x + uGround.y * deep * (0.02 + 0.62 * d);\n"
             + "  float onPipe = 0.0;\n"
             + "  if (aSeed.w > 0.72) {\n"
-            + "    int which = int(floor(fract(aSeed.x * 13.7) * 5.99));\n"
-            + "    vec4 pipe = uPipe[0];\n"
-            + "    if (which == 1) pipe = uPipe[1];\n"
-            + "    if (which == 2) pipe = uPipe[2];\n"
-            + "    if (which == 3) pipe = uPipe[3];\n"
-            + "    if (which == 4) pipe = uPipe[4];\n"
-            + "    if (which == 5) pipe = uPipe[5];\n"
+            + "    int which = int(floor(fract(aSeed.x * 13.7) * max(uMany - 0.01, 0.0)));\n"
+            + "    vec4 pipe = vec4(0.0);\n"
+            + "    for (int i = 0; i < PIPES; i++) if (i == which) pipe = uPipe[i];\n"
             + "    onPipe = 1.0;\n"
             + "    x = pipe.x + (pick * 2.0 - 1.0) * pipe.y * 0.92;\n"
             + "    y = uGround.y > 0.0 ? pipe.w : pipe.z;\n"
-            + "    size = pipe.y > 0.0 ? uUnit * 6.0 : 0.0;\n"
+            + "    size = pipe.y > 0.0 ? uUnit * (4.0 + 3.0 * aSeed.z) : 0.0;\n"
             + "  }\n"
             + "  q = aAt;\n"
             + "  vLife = vec3(age, onPipe, aSeed.y);\n"
@@ -4216,22 +4406,48 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "varying vec2 q;\n"
             + "varying vec3 vLife;\n"
             + "uniform vec3 uTint;\n"
-            + "float blob(vec2 at, float size) { vec2 d = q - at; return fall(size, size * 0.35, length(d)); }\n"
+            + "float streak(vec2 a, vec2 b, float size) {\n"
+            + "  vec2 ab = b - a, aq = q - a;\n"
+            + "  float k = clamp(dot(aq, ab) / max(dot(ab, ab), 0.0001), 0.0, 1.0);\n"
+            + "  return fall(size, size * 0.25, length(aq - ab * k));\n"
+            + "}\n"
+            + "vec2 fly(vec2 go, float s) { return vec2(go.x * s, 0.45 - go.y * s + 1.55 * s * s); }\n"
             + "void main() {\n"
             + "  float t = vLife.x;\n"
-            + "  vec2 flat_ = vec2(q.x, (q.y - 0.45) * 3.4);\n"
+            + "  float open = 1.0 - vLife.y;\n"
+            + "  vec2 flat_ = vec2(q.x, (q.y - 0.45) * 3.1);\n"
             + "  float r = length(flat_);\n"
-            + "  float grow = 0.12 + 0.80 * sqrt(t);\n"
-            + "  float ring = fall(0.11, 0.0, abs(r - grow)) * (1.0 - t) * (1.0 - t) * (1.0 - vLife.y);\n"
-            + "  ring += 0.5 * fall(0.08, 0.0, abs(r - grow * 0.55)) * (1.0 - t) * (1.0 - vLife.y);\n"
-            + "  float lift = 4.0 * t * (1.0 - t * 1.25);\n"
-            + "  float jump = 0.0;\n"
-            + "  jump += blob(vec2(-0.50 * t - 0.05, 0.45 - lift * 0.62), 0.11);\n"
-            + "  jump += blob(vec2(0.55 * t + 0.04, 0.45 - lift * 0.50), 0.10);\n"
-            + "  jump += blob(vec2((vLife.z - 0.5) * 0.3, 0.45 - lift * 0.88), 0.09);\n"
-            + "  jump *= fall(0.80, 0.45, t);\n"
-            + "  gl_FragColor = vec4(uTint, clamp(ring * 0.42 + jump * 0.62, 0.0, 1.0));\n"
+            + "  float ease = 1.0 - (1.0 - t) * (1.0 - t);\n"
+            + "  float first = 0.06 + 0.86 * ease, second = first - 0.24 * smoothstep(0.08, 0.5, t);\n"
+            + "  float thin = 0.045 + 0.030 * t;\n"
+            + "  float side = 0.62 + 0.38 * clamp(flat_.y / max(r, 0.01), -1.0, 1.0);\n"
+            + "  float fade = (1.0 - t) * (1.0 - t) * open;\n"
+            + "  float crest = fall(thin, 0.0, abs(r - first)) * side + 0.55 * fall(thin, 0.0, abs(r - second)) * step(0.05, second) * side;\n"
+            + "  float dip = fall(thin * 1.3, 0.0, abs(r - first + thin * 1.7)) * (1.2 - side);\n"
+            + "  float s = t / 0.42;\n"
+            + "  float jets = 0.0, veil = 0.0;\n"
+            + "  if (s < 1.0) {\n"
+            + "    float back = max(s - 0.13, 0.0), size = 0.036 * (1.0 - 0.45 * s);\n"
+            + "    float a = vLife.z - 0.5, b = fract(vLife.z * 7.7) - 0.5, e = fract(vLife.z * 13.3), lean = (fract(vLife.z * 5.1) - 0.7) * 0.7;\n"
+            + "    vec2 g1 = vec2(-0.72 + 0.4 * a + lean, 1.05 + 0.8 * e), g2 = vec2(0.66 + 0.4 * b + lean, 1.75 - 0.8 * e);\n"
+            + "    vec2 g3 = vec2(-0.34 + 0.5 * b + lean, 1.45 + 1.4 * a), g4 = vec2(0.30 + 0.5 * a + lean, 1.55 + 1.4 * b), g5 = vec2(0.30 * a + lean, 2.05 + 0.7 * b);\n"
+            + "    jets = max(max(streak(fly(g1, back), fly(g1, s), size), streak(fly(g2, back), fly(g2, s), size)),\n"
+            + "               max(streak(fly(g3, back), fly(g3, s), size * 0.85), max(streak(fly(g4, back), fly(g4, s), size * 0.85), streak(fly(g5, back), fly(g5, s), size * 0.7))));\n"
+            + "    float up = (0.45 - q.y) / max(0.50 * sin(3.1416 * min(s * 1.25, 1.0)), 0.02);\n"
+            + "    float wall = 0.10 + 0.26 * s + 0.13 * max(up, 0.0);\n"
+            + "    veil = step(0.0, up) * fall(1.0, 0.55, up) * (0.30 * fall(wall, wall * 0.6, abs(q.x)) + 0.80 * fall(0.045, 0.0, abs(abs(q.x) - wall))) * (1.0 - s);\n"
+            + "    jets *= fall(1.0, 0.72, s);\n"
+            + "  }\n"
+            + "  float light_ = clamp(crest * 0.62 * fade + jets * 0.55 + veil * 0.16, 0.0, 1.0);\n"
+            + "  float dark = dip * 0.22 * fade;\n"
+            + "  float all = clamp(light_ + dark, 0.0, 1.0);\n"
+            + "  gl_FragColor = vec4(uTint * (light_ / max(all, 0.001)), all);\n"
             + "}\n";
+
+    private static final String COVER = PRECISE
+            + "varying vec2 v;\n"
+            + "uniform sampler2D uHud;\n"
+            + "void main() { gl_FragColor = texture2D(uHud, v); }\n";
 
     private static final String BOLT_V = "attribute vec2 aAt;\n"
             + "attribute vec4 aSeed;\n"
@@ -4354,6 +4570,62 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         setClickable(false);
     }
 
+    private static final Runnable NOTHING = () -> { };
+    private Runnable hook;
+    private boolean patient;
+    private Kit cover;
+    private int coverTexture, coverWide, coverTall;
+
+    LightView(Context context, Runnable hook, boolean patient) {
+        super(context);
+        this.hook = hook;
+        this.patient = patient;
+        corners = direct(8);
+        corners.put(new float[] {-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f}).position(0);
+        courier.start();
+        errands = new Handler(courier.getLooper());
+        tier = 0;
+    }
+
+    @Override
+    public void requestRender() {
+        if (hook == null) super.requestRender();
+        else hook.run();
+    }
+
+    void coverWith(Bitmap hud) {
+        if (cover == null) cover = kit(VERTEX, COVER);
+        if (cover == null) return;
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+        if (coverTexture == 0) {
+            int[] value = new int[1];
+            GLES20.glGenTextures(1, value, 0);
+            coverTexture = value[0];
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, coverTexture);
+            shape(GLES20.GL_TEXTURE_2D, GLES20.GL_LINEAR, GLES20.GL_CLAMP_TO_EDGE);
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, coverTexture);
+        if (coverWide == hud.getWidth() && coverTall == hud.getHeight()) {
+            GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, hud);
+        } else {
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, hud, 0);
+            coverWide = hud.getWidth();
+            coverTall = hud.getHeight();
+        }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+        GLES20.glViewport(0, 0, outWide, outTall);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+        GLES20.glEnableVertexAttribArray(0);
+        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, corners);
+        GLES20.glUseProgram(cover.id);
+        cover.bind("uHud", 1, coverTexture);
+        GLES20.glEnable(GLES20.GL_BLEND);
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+        fill();
+        GLES20.glDisable(GLES20.GL_BLEND);
+        GLES20.glDisableVertexAttribArray(0);
+    }
+
     static FloatBuffer direct(int floats) {
         return ByteBuffer.allocateDirect(floats * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
     }
@@ -4396,7 +4668,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         if (filling.scene.quality != 1) share *= Math.min(1f, SHARP_SIDE / Math.min(width, height));
         int wanted = share >= 1f ? -1 : Math.max(8, Math.round(width * share)) * 16384 + Math.max(8, Math.round(height * share));
         sizedTier = now;
-        if (sizedFor != wanted) {
+        if (sizedFor != wanted && hook == null) {
             sizedFor = wanted;
             if (wanted < 0) getHolder().setSizeFromLayout();
             else getHolder().setFixedSize(wanted / 16384, wanted % 16384);
@@ -4417,7 +4689,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             filling = sheet;
             fresh = true;
         }
-        if (shown) judge(ready.scene.quality);
+        if (shown && hook == null) judge(ready.scene.quality);
         filling.scene.quality = ready.scene.quality;
         requestRender();
     }
@@ -4454,6 +4726,13 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
     }
 
     void discard() {
+        if (hook != null) {
+            broken = true;
+            shown = false;
+            hook = NOTHING;
+            courier.quitSafely();
+            return;
+        }
         onPause();
         broken = true;
         courier.quitSafely();
@@ -4525,7 +4804,9 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         for (int i = 0; i < 6; i++) {
             if (ends[i] != null || i > 2 && !lens) continue;
             String extra = (i > 2 ? "#define LENS\n" : "") + (i % 3 > 0 ? "#define CALM\n" : "") + (i % 3 == 2 ? "#define BARE\n" : "");
-            ends[i] = kit(VERTEX, extra + FINISH.replace("PIPES", String.valueOf(LightScene.PIPES)));
+            String text = extra + FINISH.replace("PIPES", String.valueOf(LightScene.PIPES));
+            ends[i] = kit(VERTEX, text);
+            if (ends[i] == null) ends[i] = kit(VERTEX, text.replace("if (float(i) >= uMany) break;", ""));
             if (ends[i] == null && i > 2) ends[i] = ends[i - 3];
             if (ends[i] == null) return false;
         }
@@ -4846,7 +5127,22 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
                 ask = true;
             }
         }
-        if (ask) {
+        if (ask && patient) {
+            Bitmap made = null;
+            try {
+                made = gutters(s.makeArt(), key);
+            } catch (OutOfMemoryError | RuntimeException e) {
+                broken = true;
+            }
+            synchronized (art) {
+                asking.remove(key);
+                if (made != null) {
+                    if (art.size() > 5) art.clear();
+                    art.put(key, made);
+                }
+            }
+            sheet = made;
+        } else if (ask) {
             final LightScene copy = new LightScene();
             copy.copy(s);
             errands.post(() -> {
@@ -5082,7 +5378,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         clouds.set("uWet", s.wet);
         clouds.set("uFlash", flash);
         clouds.set("uStrike", strikeX, strikeY);
-        clouds.set("uTime", s.time);
+        clouds.set("uTime", s.drift);
         clouds.set("uClouds", s.clouds);
         clouds.set("uGain", Math.max(s.night, s.boost));
         clouds.set("uSunny", s.sunny);
@@ -5122,6 +5418,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         backdrop.set("uGain", Math.max(s.night, s.boost));
         backdrop.set("uSunny", s.sunny);
         backdrop.set("uSunSize", s.sunSize);
+        backdrop.set("uPile", s.pile);
         backdrop.set("uHazy", s.haze);
         backdrop.set("uGround", s.groundY, s.groundSide);
         fill();
@@ -5292,10 +5589,12 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         rain.set("uNear", near ? 1f : 0f);
         rain.set("uSide", s.groundSide);
         rain.set("uSnow", s.snow);
+        rain.set("uRoll", s.groundScroll);
+        rain.set("uShow", s.snow > 0f ? 1f : Math.min(1f, s.wet * 1.4f));
         if (s.snow > 0f) rain.set("uTint", 0.96f - 0.22f * s.night, 0.98f - 0.16f * s.night, 1f);
         else tint(rain, s, flash, 1.12f);
         float broad = Math.max(1f, s.width / (float) s.height * 1.3f);
-        float share = (s.snow > 0f ? 0.34f : s.storm > 0.5f ? 0.72f : 0.44f) * Math.min(1.35f, broad) * (near ? 0.62f : 0.85f) * s.rain * (s.heavy ? 1.3f : 1f) * (builtTier == 2 ? 0.65f : 1f);
+        float share = (s.snow > 0f ? 0.62f : 0.44f + 0.28f * s.storm) * Math.min(1.35f, broad) * (near ? 0.62f : 0.85f) * s.rain * (s.heavy ? 1.3f : 1f) * (builtTier == 2 ? 0.65f : 1f);
         GLES20.glDrawElements(GLES20.GL_TRIANGLES, Math.min(DROPS, Math.round(DROPS * share)) * 6, GLES20.GL_UNSIGNED_SHORT, 0);
         endDrops();
     }
@@ -5328,9 +5627,12 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         splash.set("uTime", s.time % 600f);
         splash.set("uScroll", s.groundScroll);
         splash.set("uGround", s.groundY, s.groundSide);
+        int many = 0;
+        while (many < LightScene.PIPES && s.pipes[many * 4 + 1] > 0f) many++;
         GLES20.glUniform4fv(splash.spot("uPipe"), LightScene.PIPES, s.pipes, 0);
+        splash.set("uMany", many);
         tint(splash, s, flash, 1.05f);
-        float share = (s.storm > 0.5f ? 0.20f : 0.12f) * s.rain * Math.max(1f, s.width / (float) s.height * 1.4f);
+        float share = (0.13f + 0.14f * s.storm) * Math.min(1f, s.wet * 1.5f) * s.rain * Math.max(1f, s.width / (float) s.height * 1.4f);
         GLES20.glDrawElements(GLES20.GL_TRIANGLES, Math.min(DROPS, Math.round(DROPS * share)) * 6, GLES20.GL_UNSIGNED_SHORT, 0);
         endDrops();
     }
@@ -5340,7 +5642,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         GLES20.glViewport(0, 0, width, height);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
         GLES20.glEnable(GLES20.GL_SCISSOR_TEST);
-        float edge = Math.max(0f, Math.min(s.height, s.groundY));
+        float edge = Math.max(0f, Math.min(s.height, s.groundY - s.groundSide * s.pile * s.unit * 9.5f));
         float top = s.groundSide > 0f ? 0f : edge, bottom = s.groundSide > 0f ? edge : s.height;
         int spans = 0;
         for (int i = 0; i < LightScene.PIPES; i++) {
@@ -5371,14 +5673,34 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         }
         float reach = s.birdSize * 2.3f;
         part(s, s.birdX - reach, s.birdX + reach, Math.max(top, s.birdY - reach), Math.min(bottom, s.birdY + reach), width, height);
+        ground = true;
         part(s, 0f, s.width, s.groundSide > 0f ? edge : 0f, s.groundSide > 0f ? s.height : edge, width, height);
+        ground = false;
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
+    }
+
+    private Kit worn;
+    private boolean ground;
+    private final float[] near = new float[LightScene.PIPES * 4];
+
+    private void pack(LightScene s, float left, float right) {
+        int many = 0;
+        for (int i = 0; i < LightScene.PIPES; i++) {
+            float half = s.pipes[i * 4 + 1], x = s.pipes[i * 4];
+            if (half <= 0f || !ground && (x + half + s.unit * 4f < left || x - half - s.unit * 4f > right)) continue;
+            System.arraycopy(s.pipes, i * 4, near, many * 4, 4);
+            many++;
+        }
+        for (int i = many; i < LightScene.PIPES; i++) near[i * 4 + 1] = 0f;
+        GLES20.glUniform4fv(worn.spot("uPipe"), LightScene.PIPES, near, 0);
+        worn.set("uMany", many);
     }
 
     private void part(LightScene s, float left, float right, float top, float bottom, int width, int height) {
         int x1 = Math.max(0, Math.round(left * width / s.width)), x2 = Math.min(width, Math.round(right * width / s.width));
         int y1 = Math.max(0, Math.round(top * height / s.height)), y2 = Math.min(height, Math.round(bottom * height / s.height));
         if (x2 <= x1 || y2 <= y1) return;
+        if (worn == ends[0] || worn == ends[3]) pack(s, ground ? 0f : left, ground ? s.width : right);
         GLES20.glScissor(x1, height - y2, x2 - x1, y2 - y1);
         fill();
     }
@@ -5400,12 +5722,13 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         kit.set("uStrike", strikeX, s.groundSide > 0f ? strikeY : 1f - strikeY);
         kit.set("uTime", s.time);
         kit.set("uScroll", s.groundScroll);
-        GLES20.glUniform4fv(kit.spot("uPipe"), LightScene.PIPES, s.pipes, 0);
+        worn = kit;
         kit.set("uHeadSize", s.headTall, s.bodyShare);
         kit.set("uBird", s.birdX, s.birdY, s.birdSize);
         kit.set("uGround", s.groundY, s.groundSide);
         kit.set("uMix", s.rays, s.glow, s.shadows, s.reflect);
         kit.set("uLamp", s.lamp);
+        kit.set("uPile", s.pile);
         kit.set("uGain", Math.max(s.night, s.boost));
         kit.set("uBlast", s.hitX, s.hitY, s.hitAge, s.hitAge < 2.3f ? s.hitPower * Math.min(1.5f, s.flashSize) : 0f);
         kit.set("uGrade", s.grade[0], s.grade[1], s.grade[2], s.grade[3]);
@@ -5764,5 +6087,222 @@ final class LightPen extends Canvas {
     @Override
     public void drawLines(float[] points, Paint paint) {
         drawLines(points, 0, points.length, paint);
+    }
+}
+
+final class LightFilm {
+    private static final int RECORDABLE = 0x3142;
+    private final EGLDisplay display;
+    private EGLContext context = EGL14.EGL_NO_CONTEXT;
+    private EGLSurface surface = EGL14.EGL_NO_SURFACE;
+    private final LightView light;
+    private final int wide, tall;
+
+    LightFilm(LightView light, Surface target, int wide, int tall, boolean recording) throws IOException {
+        this.light = light;
+        this.wide = wide;
+        this.tall = tall;
+        display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
+        int[] version = new int[2];
+        if (display == EGL14.EGL_NO_DISPLAY || !EGL14.eglInitialize(display, version, 0, version, 1)) throw new IOException("No display");
+        try {
+            android.opengl.EGLConfig config = pick(target == null, recording);
+            if (config == null) config = pick(target == null, false);
+            if (config == null) throw new IOException("No config");
+            context = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT, new int[] {EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE}, 0);
+            if (context == null || context == EGL14.EGL_NO_CONTEXT) throw new IOException("No context");
+            surface = target == null
+                    ? EGL14.eglCreatePbufferSurface(display, config, new int[] {EGL14.EGL_WIDTH, wide, EGL14.EGL_HEIGHT, tall, EGL14.EGL_NONE}, 0)
+                    : EGL14.eglCreateWindowSurface(display, config, target, new int[] {EGL14.EGL_NONE}, 0);
+            if (surface == null || surface == EGL14.EGL_NO_SURFACE) throw new IOException("No surface");
+            if (!EGL14.eglMakeCurrent(display, surface, surface, context)) throw new IOException("Not current");
+            light.onSurfaceCreated(null, null);
+            light.onSurfaceChanged(null, wide, tall);
+            if (!light.usable()) throw new IOException("Shaders didn't build");
+        } catch (IOException | RuntimeException e) {
+            release();
+            throw e instanceof IOException ? (IOException) e : new IOException(String.valueOf(e));
+        }
+    }
+
+    private android.opengl.EGLConfig pick(boolean offscreen, boolean recording) {
+        int[] wanted = {EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_SURFACE_TYPE, offscreen ? EGL14.EGL_PBUFFER_BIT : EGL14.EGL_WINDOW_BIT,
+                recording ? RECORDABLE : EGL14.EGL_NONE, recording ? 1 : EGL14.EGL_NONE, EGL14.EGL_NONE};
+        android.opengl.EGLConfig[] found = new android.opengl.EGLConfig[1];
+        int[] count = new int[1];
+        return EGL14.eglChooseConfig(display, wanted, 0, found, 0, 1, count, 0) && count[0] > 0 ? found[0] : null;
+    }
+
+    boolean draw(Bitmap hud) {
+        if (surface == EGL14.EGL_NO_SURFACE || !EGL14.eglMakeCurrent(display, surface, surface, context)) return false;
+        light.onDrawFrame(null);
+        if (!light.usable()) return false;
+        if (hud != null) light.coverWith(hud);
+        return true;
+    }
+
+    boolean show(long at) {
+        if (at >= 0L) EGLExt.eglPresentationTimeANDROID(display, surface, at);
+        return EGL14.eglSwapBuffers(display, surface);
+    }
+
+    Bitmap grab() {
+        ByteBuffer raw = ByteBuffer.allocateDirect(wide * tall * 4).order(ByteOrder.nativeOrder());
+        GLES20.glReadPixels(0, 0, wide, tall, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, raw);
+        int[] pixels = new int[wide * tall];
+        for (int y = 0; y < tall; y++) {
+            int from = (tall - 1 - y) * wide * 4;
+            for (int x = 0; x < wide; x++) {
+                int at = from + x * 4;
+                pixels[y * wide + x] = 0xFF000000 | (raw.get(at) & 0xFF) << 16 | (raw.get(at + 1) & 0xFF) << 8 | raw.get(at + 2) & 0xFF;
+            }
+        }
+        return Bitmap.createBitmap(pixels, wide, tall, Bitmap.Config.ARGB_8888);
+    }
+
+    void release() {
+        if (display == null || display == EGL14.EGL_NO_DISPLAY) return;
+        EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
+        if (surface != null && surface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, surface);
+        if (context != null && context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context);
+        surface = EGL14.EGL_NO_SURFACE;
+        context = EGL14.EGL_NO_CONTEXT;
+        EGL14.eglReleaseThread();
+    }
+
+    static Bitmap still(Context context, GameView view, int filmWide, int filmTall, int wide, int tall) {
+        LightView light = null;
+        LightFilm film = null;
+        Bitmap hud = null;
+        try {
+            light = new LightView(context, LightFilm::idle, true);
+            film = new LightFilm(light, null, wide, tall, false);
+            hud = Bitmap.createBitmap(wide, tall, Bitmap.Config.ARGB_8888);
+            hud.setDensity(Bitmap.DENSITY_NONE);
+            Canvas pen = new Canvas(hud);
+            pen.setDensity(Bitmap.DENSITY_NONE);
+            pen.scale(wide / (float) filmWide, tall / (float) filmTall);
+            view.setLight(light);
+            view.calmLight();
+            for (int i = 0; i < 8; i++) {
+                boolean ready = light.lit();
+                hud.eraseColor(0);
+                view.filmDraw(pen);
+                if (!film.draw(ready ? hud : null)) return null;
+                if (ready) return film.grab();
+            }
+            return null;
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
+            return null;
+        } finally {
+            view.setLight(null);
+            if (film != null) film.release();
+            if (light != null) light.discard();
+            if (hud != null) hud.recycle();
+        }
+    }
+
+    static void idle() {
+    }
+}
+
+final class LightStage extends TextureView implements TextureView.SurfaceTextureListener {
+    private final HandlerThread thread = new HandlerThread("ReplayLight");
+    private final Handler hand;
+    private final Runnable paint = this::paint;
+    private final LightView light;
+    private final Runnable failed;
+    private volatile LightFilm film;
+    private volatile boolean dead;
+
+    LightStage(Context context, Runnable failed) {
+        super(context);
+        this.failed = failed;
+        thread.start();
+        hand = new Handler(thread.getLooper());
+        light = new LightView(context, this::ask, false);
+        setOpaque(true);
+        setSurfaceTextureListener(this);
+    }
+
+    WorldLight light() {
+        return light;
+    }
+
+    private void ask() {
+        if (dead) return;
+        hand.removeCallbacks(paint);
+        hand.post(paint);
+    }
+
+    private void paint() {
+        LightFilm now = film;
+        if (dead || now == null) return;
+        try {
+            if (now.draw(null)) {
+                now.show(-1L);
+                return;
+            }
+        } catch (RuntimeException e) {
+            Log.w("LightStage", "Drawing stopped: " + e);
+        }
+        end();
+        post(failed);
+    }
+
+    private void end() {
+        LightFilm now = film;
+        film = null;
+        if (now != null) now.release();
+    }
+
+    @Override
+    public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
+        hand.post(() -> {
+            if (dead) return;
+            Surface surface = new Surface(texture);
+            try {
+                film = new LightFilm(light, surface, width, height, false);
+                paint();
+            } catch (IOException e) {
+                Log.w("LightStage", "Couldn't start: " + e);
+                post(failed);
+            } finally {
+                surface.release();
+            }
+        });
+    }
+
+    @Override
+    public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) {
+    }
+
+    @Override
+    public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
+        close();
+        return true;
+    }
+
+    @Override
+    public void onSurfaceTextureUpdated(SurfaceTexture texture) {
+    }
+
+    void close() {
+        if (dead) return;
+        dead = true;
+        light.discard();
+        hand.removeCallbacksAndMessages(null);
+        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        hand.post(() -> {
+            end();
+            done.countDown();
+        });
+        try {
+            done.await(600L, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        thread.quitSafely();
     }
 }
