@@ -17,10 +17,12 @@ import android.graphics.LightingColorFilter;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.widget.ImageView;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.PorterDuffXfermode;
+import android.graphics.Xfermode;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.RectF;
@@ -90,6 +92,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.WeakHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
@@ -97,6 +100,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import static com.flappybird.recreation.SettingsActivity.*;
@@ -104,9 +108,14 @@ import static com.flappybird.recreation.SettingsActivity.*;
 public class MainActivity extends AppCompatActivity implements GameView.BoardHost {
 
     private static final long ROLL_WAIT_MS = 5000L;
+    private static final long LIGHT_CHECK_MS = 5000L;
+    private static final String KEY_LIGHTS_TRYING = "lightsTrying";
+    private static final String KEY_GRAPHICS_ASKED = "graphicsAsked";
     private static boolean crashLoggerInstalled;
 
     private GameView gameView;
+    private LightView lightView;
+    private final Runnable lightCheck = this::checkLight;
     private OnBackPressedCallback boardBack;
     private OnBackPressedCallback nameBack;
     private NamePanel namePanel;
@@ -182,7 +191,7 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
     public void askName(String current, boolean firstTime, final GameView.NameCallback callback) {
         if (isFinishing() || namePanel == null) return;
         if (gameView != null) gameView.setNameOverlay(true);
-        namePanel.open(firstTime, current, gameView != null && gameView.nameBeside(), new NamePanel.Listener() {
+        namePanel.open(firstTime, current, false, new NamePanel.Listener() {
             @Override
             public void submit(final String name) {
                 SettingsActivity.Leaderboard.setName(MainActivity.this, name, MainActivity.this::runOnUiThread, (status, error) -> {
@@ -232,7 +241,25 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
             case SETUP_BLUR:
                 askBlur();
                 break;
+            default:
+                askGraphics();
+                break;
         }
+    }
+
+    private void askGraphics() {
+        if (setup().getBoolean(KEY_GRAPHICS_ASKED, false)) return;
+        if (!SettingsActivity.lightsFit(this) || SettingsActivity.lightsOn(this)) {
+            setup().edit().putBoolean(KEY_GRAPHICS_ASKED, true).apply();
+            return;
+        }
+        showPanel("PICK YOUR GRAPHICS", "New: Enhanced graphics! Try it if you like. You can switch anytime in Settings > Screen.",
+                "REGULAR", "The classic flat look. Lightest on battery", "ENHANCED", "Sunlight, shadows, 3D skies and real storms", false, enhanced -> {
+            setup().edit().putBoolean(KEY_GRAPHICS_ASKED, true).putBoolean(PREF_LIGHTS, enhanced).apply();
+            SettingsActivity.ActivityLog.add(this, "SETTINGS", enhanced ? "Chose Enhanced graphics" : "Chose Regular graphics");
+            syncLight();
+        });
+        if (gameView != null) physicsPanel.pictures(gameView.graphicsPreview(false), gameView.graphicsPreview(true));
     }
 
     private SharedPreferences setup() {
@@ -274,6 +301,7 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
                 "BLUR ON", "Soft live blur behind every menu", "BLUR OFF", "A simple dark shade", true, plain -> {
             setup().edit().putBoolean(PREF_MENU_BLUR, !plain).putInt(KEY_SETUP_STEP, 0).apply();
             if (gameView != null) gameView.previewBlur(!plain);
+            nextSetup();
         });
         physicsPanel.watch(plain -> {
             if (gameView != null) gameView.previewBlur(!plain);
@@ -301,7 +329,7 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
     }
 
     private void closeNamePanel() {
-        if (namePanel != null) namePanel.close(gameView != null && gameView.nameBeside());
+        if (namePanel != null) namePanel.close(false);
         if (nameBack != null) nameBack.setEnabled(false);
         if (gameView != null) gameView.setNameOverlay(false);
     }
@@ -346,13 +374,74 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
     protected void onResume() {
         super.onResume();
         hideSystemBars();
+        syncLight();
+        if (lightView != null) lightView.onResume();
         if (gameView != null) gameView.resume();
+    }
+
+    private void syncLight() {
+        boolean wanted = gameView != null && SettingsActivity.lightsOn(this);
+        if (wanted == (lightView != null)) return;
+        FrameLayout holder = findViewById(R.id.game_container);
+        if (wanted) {
+            if (setup().getBoolean(KEY_LIGHTS_TRYING, false)) {
+                lightsFailed();
+                return;
+            }
+            setup().edit().putBoolean(KEY_LIGHTS_TRYING, true).commit();
+            try {
+                lightView = new LightView(this);
+                holder.addView(lightView, 0, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+                gameView.setLight(lightView);
+                gameView.removeCallbacks(lightCheck);
+                gameView.postDelayed(lightCheck, LIGHT_CHECK_MS);
+            } catch (RuntimeException e) {
+                lightView = null;
+                setup().edit().remove(KEY_LIGHTS_TRYING).apply();
+                SettingsActivity.ActivityLog.add(this, "SETTINGS", "Enhanced graphics couldn't start: " + e);
+            }
+        } else {
+            dropLight();
+        }
+    }
+
+    private void checkLight() {
+        if (lightView == null) return;
+        setup().edit().remove(KEY_LIGHTS_TRYING).apply();
+        if (!lightView.usable()) lightsFailed();
+    }
+
+    private void lightsFailed() {
+        dropLight();
+        setup().edit().remove(KEY_LIGHTS_TRYING).putBoolean(PREF_LIGHTS, false).apply();
+        SettingsActivity.ActivityLog.add(this, "SETTINGS", "Enhanced graphics didn't work on this device and was turned off");
+        Toast.makeText(this, "Enhanced graphics didn't work on this device, so it's off", Toast.LENGTH_LONG).show();
+    }
+
+    private void dropLight() {
+        if (lightView == null) return;
+        if (gameView != null) gameView.removeCallbacks(lightCheck);
+        if (gameView != null) gameView.setLight(null);
+        lightView.discard();
+        FrameLayout holder = findViewById(R.id.game_container);
+        if (holder != null) holder.removeView(lightView);
+        lightView = null;
+    }
+
+    @Override
+    protected void onDestroy() {
+        dropLight();
+        super.onDestroy();
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         if (gameView != null) gameView.pause();
+        if (lightView != null) {
+            lightView.onPause();
+            setup().edit().remove(KEY_LIGHTS_TRYING).apply();
+        }
     }
 
     @Override
@@ -396,6 +485,213 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
     }
 }
 
+interface WorldLight {
+    boolean lit();
+
+    boolean usable();
+
+    int frames();
+
+    LightScene scene();
+
+    void steady(boolean on);
+
+    void prepare(Bitmap art);
+
+    Canvas begin(int width, int height);
+
+    void end(int width, int height);
+}
+
+final class LightScene {
+    static final int PIPES = 6;
+    static final int LAYERS = 6;
+    static final int BOLTS = 120;
+    private static final float[] SUN_X = {96f, 108f, 118f, 34f, 112f, 34f, 112f, 110f, 34f, 34f, 112f, 112f, 72f, 72f, 110f, 32f, 38f, 34f, 108f, 34f};
+    private static final float[] SUN_Y = {150f, 48f, 26f, 8f, 40f, 60f, 24f, 40f, 46f, 34f, 74f, 46f, 95f, 146f, 38f, 46f, 48f, 30f, 56f, 32f};
+    private static final String OWN_SUN = "YYNNNYNNNNNYNYNNNNYN";
+    private static final String SHOWN_DISK = "NNNNYNNYYNYNNNYYYNNN";
+
+    private static final WeakHashMap<ColorFilter, float[]> TINTS = new WeakHashMap<>();
+    private static final WeakHashMap<Xfermode, Integer> BLENDS = new WeakHashMap<>();
+
+    static synchronized ColorFilter teach(ColorFilter filter, float[] matrix) {
+        if (filter != null) TINTS.put(filter, matrix.clone());
+        return filter;
+    }
+
+    static synchronized void teach(Xfermode mode, int kind) {
+        BLENDS.put(mode, kind);
+    }
+
+    static synchronized float[] tint(ColorFilter filter) {
+        return filter == null ? null : TINTS.get(filter);
+    }
+
+    static synchronized int blend(Xfermode mode) {
+        Integer kind = mode == null ? null : BLENDS.get(mode);
+        return kind == null ? 0 : kind;
+    }
+
+    final float[] pipes = new float[PIPES * 4];
+    final float[] bolts = new float[BOLTS * 4];
+    final float[] warm = {1f, 0.93f, 0.78f};
+    final float[] fog = {0.8f, 0.95f, 0.95f};
+    final float[] top = {0.2f, 0.6f, 0.8f};
+    final float[] grade = {1.12f, 0.2f, 0f, 0.3f};
+    int width, height, quality, boltCount, boltSerial, style = -1, phase;
+    boolean lens, heavy, nightArt, bare;
+    Bitmap plainArt;
+    float headTall, bodyShare = 1f, birdX, birdY, birdSize, groundY, groundSide = 1f, groundScroll;
+    float sunX = 0.8f, sunY = 0.16f, sunArtX = -9999f, sunArtY = -9999f, power = 1f, night, wet, snow, storm, wind, disk = 1f, lamp = 1f, dim, blur, time, unit = 1f;
+    float tile = 1f, scroll, look, depth = 1f, plain = 1f, clouds = 1f, dust = 1f, rays = 1f, glow = 1f, shadows = 1f, reflect = 1f, flashSize = 1f;
+
+    void copy(LightScene from) {
+        System.arraycopy(from.pipes, 0, pipes, 0, pipes.length);
+        System.arraycopy(from.warm, 0, warm, 0, 3);
+        System.arraycopy(from.fog, 0, fog, 0, 3);
+        System.arraycopy(from.top, 0, top, 0, 3);
+        System.arraycopy(from.grade, 0, grade, 0, 4);
+        if (from.boltCount > 0) System.arraycopy(from.bolts, 0, bolts, 0, from.boltCount * 4);
+        width = from.width;
+        height = from.height;
+        quality = from.quality;
+        boltCount = from.boltCount;
+        boltSerial = from.boltSerial;
+        style = from.style;
+        phase = from.phase;
+        lens = from.lens;
+        bare = from.bare;
+        heavy = from.heavy;
+        nightArt = from.nightArt;
+        plainArt = from.plainArt;
+        headTall = from.headTall;
+        bodyShare = from.bodyShare;
+        birdX = from.birdX;
+        birdY = from.birdY;
+        birdSize = from.birdSize;
+        groundY = from.groundY;
+        groundSide = from.groundSide;
+        groundScroll = from.groundScroll;
+        sunX = from.sunX;
+        sunY = from.sunY;
+        sunArtX = from.sunArtX;
+        sunArtY = from.sunArtY;
+        power = from.power;
+        night = from.night;
+        wet = from.wet;
+        snow = from.snow;
+        storm = from.storm;
+        wind = from.wind;
+        disk = from.disk;
+        dim = from.dim;
+        lamp = from.lamp;
+        blur = from.blur;
+        time = from.time;
+        unit = from.unit;
+        tile = from.tile;
+        scroll = from.scroll;
+        look = from.look;
+        depth = from.depth;
+        plain = from.plain;
+        clouds = from.clouds;
+        dust = from.dust;
+        rays = from.rays;
+        glow = from.glow;
+        shadows = from.shadows;
+        reflect = from.reflect;
+        flashSize = from.flashSize;
+    }
+
+    float sunSideY() {
+        return groundSide < 0f ? 1f - sunY : sunY;
+    }
+
+    int artKey() {
+        return style < 0 ? (nightArt ? -2 : -1) : style * 8 + phase;
+    }
+
+    Bitmap makeArt() {
+        return style < 0 ? split(plainArt, nightArt) : Skies.split(style, phase);
+    }
+
+    void placeSun(boolean moon) {
+        if (style < 0) {
+            sunX = moon ? 0.22f : 0.80f;
+            sunY = moon ? 0.13f : 0.15f;
+            sunArtX = sunArtY = -9999f;
+            disk = 1f;
+            return;
+        }
+        float x = SUN_X[style], y = SUN_Y[style];
+        sunX = Math.abs(x - 72f) < 12f ? 0.5f : x > 72f ? 0.76f : 0.24f;
+        sunY = y / 256f;
+        boolean own = OWN_SUN.charAt(style) == 'Y' || style == 2 || style == 17;
+        sunArtX = own ? style == 2 ? 104f : style == 17 ? 104f : x : -9999f;
+        sunArtY = own ? style == 2 ? 70f : style == 17 ? 58f : y : -9999f;
+        if (style == 2 || style == 17) {
+            sunX = 0.76f;
+            sunY = sunArtY / 256f;
+        }
+        disk = SHOWN_DISK.charAt(style) == 'Y' ? 1f : 0f;
+    }
+
+    static Bitmap split(Bitmap art, boolean night) {
+        int wide = art.getWidth(), tall = art.getHeight();
+        int[] from = new int[wide * tall];
+        art.getPixels(from, 0, wide, 0, 0, wide, tall);
+        int sheet = wide * LAYERS;
+        int[] to = new int[sheet * tall];
+        int sky = from[0];
+        int cloud = night ? 0xFF00B3C2 : 0xFFE9FCD9;
+        int skyline = tall * 330 / 512, trees = tall * 352 / 512;
+        int[] hedge = new int[wide];
+        for (int x = 0; x < wide; x++) {
+            int bush = tall;
+            for (int y = trees; y < tall; y++) {
+                int color = from[y * wide + x];
+                int red = Color.red(color), green = Color.green(color), blue = Color.blue(color);
+                if (night ? green > 140 && blue < 60 && red < 60 : green > 185 && red < 130 && blue < 150 && green - blue > 70) {
+                    bush = y;
+                    break;
+                }
+            }
+            hedge[x] = bush;
+            boolean reached = false;
+            int wall = 0;
+            for (int y = 0; y < tall; y++) {
+                int color = from[y * wide + x] | 0xFF000000;
+                to[y * sheet + x] = y < tall * 58 / 100 ? color : sky;
+                if (!reached && apart(color, sky) > (night ? 24 : 40) && y > tall * 58 / 100) reached = true;
+                if (reached) to[y * sheet + wide * 2 + x] = y < skyline && apart(color, cloud) > 12 && !night ? color : cloud;
+                if (y >= bush) {
+                    to[y * sheet + wide * 4 + x] = color;
+                    if (wall != 0) to[y * sheet + wide * 3 + x] = wall;
+                } else if (y >= skyline && reached && (wall != 0 || apart(color, cloud) > (night ? 14 : 10))) {
+                    to[y * sheet + wide * 3 + x] = color;
+                    wall = color;
+                }
+            }
+        }
+        int leaf = night ? 0xFF008A12 : 0xFF46CE5E, dark = night ? 0xFF00700E : 0xFF36B650, middle = BirdArt.mix(leaf, dark, 0.5f);
+        int dot = Math.max(1, tall / 256), low = 0;
+        for (int x = 0; x < wide; x++) low += Math.min(hedge[x], tall);
+        low = (low / wide + tall * 21 / 512) / dot * dot;
+        for (int x = 0; x < wide; x++) {
+            double turn = Math.PI * (x / dot * dot + dot * 0.5) / wide;
+            double puff = Math.abs(Math.sin(turn * 5)) + 0.55 * Math.abs(Math.sin(turn * 8 + 1.1)) + 0.25 * Math.abs(Math.sin(turn * 21));
+            double inner = Math.abs(Math.sin(turn * 7 + 0.6)) + 0.4 * Math.abs(Math.sin(turn * 12 + 2.0));
+            int top = low - (int) Math.round(puff * tall * 0.0125 / dot) * dot, fold = top + (int) Math.round((0.026 - inner * 0.010) * tall / dot) * dot;
+            for (int y = Math.max(0, top); y < tall; y++) to[y * sheet + wide * 5 + x] = y < top + dot ? leaf : y < fold ? middle : dark;
+        }
+        return Pixels.make(to, sheet, tall);
+    }
+
+    private static int apart(int a, int b) {
+        return Math.abs(Color.red(a) - Color.red(b)) + Math.abs(Color.green(a) - Color.green(b)) + Math.abs(Color.blue(a) - Color.blue(b));
+    }
+}
+
 class GameView extends View implements Choreographer.FrameCallback {
 
     interface NameCallback {
@@ -420,26 +716,25 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private static final int BOARD_ROWS = 10;
     private static final float BOARD_ROW_HEIGHT = 19f;
-    private static final float BOARD_WIDTH_UNITS = 236f;
-    private static final float BOARD_HEIGHT_UNITS = 150f + (BOARD_ROWS + 1) * BOARD_ROW_HEIGHT;
-    private static final float BOARD_SIDE_GAP = 10f;
-    private static final float BOARD_PAIR_UNITS = BOARD_WIDTH_UNITS + BOARD_SIDE_GAP + NamePanel.WIDTH_UNITS * 0.95f + 16f;
-    private static final float BOARD_SIDE_MIN_FIT = 0.8f;
-    private static final float BOARD_CACHE_PIXELS = 4500000f;
+
     private static final int STATUS_PILL = 0xCC0D1321;
     private static final String BOARD_OFFLINE_NOTE = "No internet connection";
     private static final float BOARD_RETRY_SEC = 5f;
-    private static final int BOARD_PINNED_ROW = Integer.MAX_VALUE;
-    private static final long DOUBLE_TAP_MS = 350L;
-    private static final float BUBBLE_FADE_IN_SEC = 0.15f;
-    private static final float BUBBLE_HOLD_SEC = 2.2f;
-    private static final float BUBBLE_FADE_SEC = 0.35f;
+
     private static final float STATUS_FADE_IN_SEC = 0.18f;
     private static final float STATUS_HOLD_SEC = 2f;
     private static final float STATUS_FADE_OUT_SEC = 0.4f;
     private static final float RETURN_HOME_HOLD_SEC = 0.3f;
     private static final float BOARD_OPEN_SEC = 0.32f;
     private static final float BOARD_SWITCH_SEC = 0.3f;
+    private static final float BOARD_LEAVE_SEC = 0.13f;
+    private static final float BOARD_SETTLE_SEC = 0.85f;
+    private static final float BOARD_CARD_SEC = 0.24f;
+    private static final int[] POD_PLACES = {2, 1, 0};
+    private static final int[] POD_KEYS = {1, 0, 2};
+    private static final int[] POD_FACE = {0xFFFAD04E, 0xFFDDE3EA, 0xFFE0A46C};
+    private static final int[] POD_SHADE = {0xFFE39F1F, 0xFFAEB9C6, 0xFFB97842};
+    private static final int[] POD_LIGHT = {0xFFFFF0A8, 0xFFFFFFFF, 0xFFF6CB9E};
     private static final float BOARD_PILL_SEC = 0.36f;
     private static final float BOARD_CLOSE_SEC = 0.18f;
     private static final int BOARD_TAB_IDLE = 0xFFC9C27E;
@@ -587,6 +882,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     private static final float ORIGINAL_STEP_SEC = 1f / 60f;
     private static final float SQUARE_HITBOX_SIZE = 20f;
     private static final float FPS_REFRESH_SEC = 0.5f;
+    private static final long LIGHT_WAIT_MS = 1500L;
     private static final float FPS_DIGIT_SCALE = 0.8f;
     private static final int MIN_DAY_NIGHT_SEC = 5;
     private static final float FLAP_ANIMATION_TIMEOUT_SEC = 0.480f;
@@ -698,7 +994,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     private final int[] digitBuffer = new int[10];
 
     private Bitmap unscaledBgDay, unscaledBgNight, unscaledLand;
-    private Bitmap unscaledPipeGreen;
+    private Bitmap unscaledPipeGreen, unscaledPipeDown;
     private final Bitmap[][] unscaledAllBirdBitmaps = new Bitmap[3][3];
     private Bitmap unscaledTextReady, unscaledTextGameOver, unscaledScorePanel, unscaledButtonPlay;
     private Bitmap unscaledButtonScore, unscaledTitle, unscaledCopyright, unscaledButtonSettings;
@@ -815,7 +1111,6 @@ class GameView extends View implements Choreographer.FrameCallback {
     private float flashPeak = 0f, flashElapsed = 0f, flashLengthSec = 1f;
     private boolean flashSharp = false;
     private float birdTiltVelocity = 0f;
-    private float fpsTimer = 0f;
     private Paint fpsPaint;
     private ColorFilter fpsGoodFilter, fpsOkFilter, fpsBadFilter;
     private int fpsColor = FPS_COLOR_GOOD;
@@ -826,7 +1121,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     private boolean hasMouse;
     private float hoverX = -1f, hoverY = -1f, cursorIdleSec = 0f;
     private int cursorType = Integer.MIN_VALUE;
-    private int fpsFrames = 0, shownFps = 0;
+    private int shownFps = 0;
     private float stepAccumulator = 0f;
     private float shakeTimer = 0f;
     private float currentShakeMagnitude = 0f;
@@ -912,7 +1207,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     private final Map<String, Integer> orders = new LinkedHashMap<>();
     private String orderQueued;
     private boolean ordersRead, orderBusy, styleBusy, styleAgain, styleDirty;
-    private int orderTries, serverBalance, walletMark, coinPointer = -1;
+    private int orderTries, serverBalance, walletMark, menuPointer = -1;
     private float orderWait;
     private long orderSince;
     private String toastTitle, toastText;
@@ -970,29 +1265,36 @@ class GameView extends View implements Choreographer.FrameCallback {
     private GameState motionState;
     private float pastBirdX, pastBirdY, pastGroundX, pastBackgroundX;
     private float keptBirdX, keptBirdY, keptGroundX, keptBackgroundX;
-    private float pastBirdRotation, keptBirdRotation;
+    private float pastBirdRotation, keptBirdRotation, keptPathClock, keptPathDistance;
     private float returnHoldSec;
     private final RectF boardStatusPill = new RectF();
     private Paint boardStatusPaint;
-    private boolean nameOverlayOpen, boardSqueezed;
+    private boolean nameOverlayOpen;
     private int imeInset;
-    private float boardReserve;
     private float keyboardCut;
     private final float[] nameSpring = new float[2];
     private final float[] keyboardSpring = new float[2];
     private final float[] hideSpring = new float[2];
     private final float[] dimSpring = new float[2];
-    private boolean nameSide, boardCached, boardRefreshPending, boardOffline;
+    private boolean boardWide, boardRefreshPending, boardOffline;
     private float boardRetrySec;
-    private float sideFit = 1f, sidePanelWidth, boardUnit, boardLeft, boardTop;
-    private Bitmap boardCache;
-    private Canvas boardCacheCanvas;
-    private Paint boardCachePaint;
-    private long boardCacheKey;
-    private int boardCacheMargin;
-    private float boardCacheUnit;
-    private final RectF boardCacheDest = new RectF();
-    private final int[] boardRectScratch = new int[28];
+    private float boardUnit = 1f, boardRowUnit = 1f, boardViewAge = 99f, boardCardAge = 99f;
+    private final RectF boardPod = new RectF();
+    private final RectF boardList = new RectF();
+    private final RectF boardYou = new RectF();
+    private final RectF boardButtons = new RectF();
+    private final RectF[] boardPodSpots = {new RectF(), new RectF(), new RectF()};
+    private final RectF boardCursorBox = new RectF();
+    private final Flick boardFlick = new Flick();
+    private Leaderboard.Entry boardCard;
+    private boolean boardCardClosing, boardPressOutside, boardCaught;
+    private int boardCardPlace, boardCursor = -1, plainBird = -1;
+    private final String[] boardCardLines = new String[4];
+    private String boardGoalText = "";
+    private float boardGoalShare = -1f, boardCursorAt;
+    private Leaderboard.Entry boardGoalMine;
+    private List<Leaderboard.Entry> boardGoalList;
+    private int boardGoalRank = -1;
     private float settingsScale = 1f, settingsScaleVelocity, settingsSpin, settingsSpinTarget;
     private boolean settingsOpening;
     private Paint spinPaint;
@@ -1002,14 +1304,6 @@ class GameView extends View implements Choreographer.FrameCallback {
     private int boardSizeLoaded = -1;
     private String boardUidLoaded = "";
     private int boardDataVersion;
-    private int boardTapIndex = -1;
-    private long boardTapTime;
-    private int boardBubbleIndex = -1;
-    private Leaderboard.Entry boardBubbleEntry;
-    private String boardBubbleText;
-    private float boardBubbleAge = 99f;
-    private final RectF boardBubbleShape = new RectF();
-    private Leaderboard.Entry boardPinned;
     private float boardAnim, boardAlpha = 1f;
     private int boardTab;
     private float boardSwitchAge = 99f;
@@ -1028,8 +1322,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     private float boardScroll, boardScrollMax, boardFling, boardRowStep = 1f;
     private float boardScrollTarget = Float.NaN;
     private boolean boardDragArmed, boardDragging;
-    private float boardDragStartY, boardDragLastY;
-    private long boardDragLastTime;
+    private float boardDragStartX, boardDragStartY, boardDragLastY;
     private List<Leaderboard.Entry> boardIndexed;
     private final BoardMotion[] boardMotions = new BoardMotion[4];
     private long boardVerifyUntil, boardVerifySince;
@@ -1081,6 +1374,8 @@ class GameView extends View implements Choreographer.FrameCallback {
     private final WeatherSystem weatherSystem;
 
     private SoundPool soundPool;
+    private float rainLevel, rainGoal, stormLevel, stormGoal;
+    private int weatherPlace = -1;
     private int soundWing, soundPoint, soundHit, soundDie, soundSwooshing, soundThunder;
     private ExecutorService soundExecutor;
     private MediaPlayer rainSoundPlayer, stormSoundPlayer;
@@ -1094,6 +1389,30 @@ class GameView extends View implements Choreographer.FrameCallback {
     private final Random random = new Random();
     private final Random fxRandom = new Random();
     private final Random drawRandom = new Random();
+    private WorldLight light;
+    private boolean uiLit;
+    private Gleam gleam;
+    private ColorFilter uiTint, coinTone;
+    private int uiTintKey;
+    private float lightNight;
+    private boolean lightFirst = true;
+    private final HashMap<Integer, ColorFilter> uiTints = new HashMap<>();
+    private boolean inkLit;
+    private float litFade, lookSpeed, slipX, slipY, slipTurn, shownLeadX, shownLeadY, shownLeadTurn;
+    private long lightSince, fpsSince;
+    private int drawnFrames, fpsLightStart;
+    private Shop.Item skyFor;
+    private float skyBright = 0.6f;
+    private final float[] skyTint = {1f, 1f, 1f};
+    private final float[] skyLow = {1f, 1f, 1f}, skyHigh = {1f, 1f, 1f};
+    private static final float[] DAY_FOG = {0.60f, 0.88f, 0.94f}, NIGHT_FOG = {0.10f, 0.34f, 0.46f};
+    private static final float[] DAY_TOP = {0.10f, 0.47f, 0.78f}, NIGHT_TOP = {0.01f, 0.07f, 0.20f};
+    private static final float[][] LIGHT_GRADES = {{1.10f, 0.20f, 0f, 0.28f}, {1.32f, 0.34f, 0.1f, 0.24f}, {0.92f, 0.52f, 0.55f, 0.50f}, {1.12f, 0.12f, 1.3f, 0.26f}};
+    private long lightAt;
+    private float lightScroll, lightBackX, lightGround, lightGroundX, lightLook, lightWet, lightStorm;
+    private int lightQuality, lightColor;
+    private float lightPower = 1f, lightRays = 1f, lightGlow = 1f, lightShadows = 1f, lightDepth = 1f, lightReflect = 1f, lightFlash = 1f;
+    private boolean lightClouds = true, lightDust = true, lightDrops = true;
     final boolean filmMode;
     private final boolean filmSounds;
     private long roundRandomSeed;
@@ -1274,6 +1593,9 @@ class GameView extends View implements Choreographer.FrameCallback {
         electricityGlowPaint.setAlpha(70);
 
         burntColorFilter = new PorterDuffColorFilter(Color.rgb(40, 40, 40), PorterDuff.Mode.MULTIPLY);
+        LightScene.teach(burntColorFilter, new float[] {0.157f, 0f, 0f, 0f, 0f, 0f, 0.157f, 0f, 0f, 0f, 0f, 0f, 0.157f, 0f, 0f, 0f, 0f, 0f, 1f, 0f});
+        LightScene.teach(additiveXfermode, 1);
+        LightScene.teach(goldenPipePaint.getXfermode(), 2);
 
         for (int i = 0; i < PIPE_COLOR_COUNT; i++) pipeColorFilters[i] = pipeColorFilter(i);
     }
@@ -1461,6 +1783,18 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
         settingBoardStyles = flagPref(stored, PREF_BOARD_STYLES, DEFAULT_BOARD_STYLES);
         settingMenuBlur = flagPref(stored, PREF_MENU_BLUR, DEFAULT_MENU_BLUR);
+        lightQuality = Math.max(0, Math.min(3, intPref(stored, PREF_LIGHT_QUALITY, 0)));
+        lightColor = Math.max(0, Math.min(LIGHT_GRADES.length - 1, intPref(stored, PREF_LIGHT_COLOR, 0)));
+        lightRays = floatPref(stored, PREF_LIGHT_RAYS, 1f);
+        lightPower = Math.max(0.2f, Math.min(1.8f, floatPref(stored, PREF_LIGHT_POWER, 1f)));
+        lightGlow = floatPref(stored, PREF_LIGHT_GLOW, 1f);
+        lightShadows = Math.min(1.6f, floatPref(stored, PREF_LIGHT_SHADOWS, 1f));
+        lightDepth = floatPref(stored, PREF_LIGHT_DEPTH, 1f);
+        lightReflect = floatPref(stored, PREF_LIGHT_REFLECT, 1f);
+        lightFlash = floatPref(stored, PREF_LIGHT_FLASH, 1f);
+        lightClouds = flagPref(stored, PREF_LIGHT_CLOUDS, true);
+        lightDust = flagPref(stored, PREF_LIGHT_DUST, true);
+        lightDrops = flagPref(stored, PREF_LIGHT_DROPS, true);
         if (!settingMenuBlur) for (SoftBack back : softBack) back.release();
         settingBoardShowStatus = flagPref(stored, PREF_BOARD_SHOW_STATUS, DEFAULT_BOARD_SHOW_STATUS);
         settingBoardOpenOnBest = flagPref(stored, PREF_BOARD_OPEN_ON_BEST, DEFAULT_BOARD_OPEN_ON_BEST);
@@ -1674,6 +2008,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         pipeUpBitmap = rescale(pipeUpBitmap, unscaledPipeGreen, scale);
         Matrix flipMatrix = new Matrix();
         flipMatrix.setScale(1, -1);
+        if (unscaledPipeDown == null) unscaledPipeDown = Bitmap.createBitmap(unscaledPipeGreen, 0, 0, unscaledPipeGreen.getWidth(), unscaledPipeGreen.getHeight(), flipMatrix, false);
+        if (gleam != null) gleam.forget();
         Bitmap previousPipeDown = pipeDownBitmap;
         pipeDownBitmap = Bitmap.createBitmap(pipeUpBitmap, 0, 0, pipeUpBitmap.getWidth(), pipeUpBitmap.getHeight(), flipMatrix, true);
         if (previousPipeDown != null && previousPipeDown != pipeDownBitmap) previousPipeDown.recycle();
@@ -2266,7 +2602,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         canvas.save();
         canvas.scale(drawScale, drawScale, settingsButtonDestRect.centerX(), settingsButtonDestRect.centerY());
         if (turning) canvas.rotate(settingsSpin, settingsButtonDestRect.centerX(), settingsButtonDestRect.centerY());
-        canvas.drawBitmap(settingsButtonBitmap, settingsButtonDestRect.left, settingsButtonDestRect.top, paint);
+        if (uiLit) picture(canvas, settingsButtonBitmap, null, settingsButtonDestRect, paint, 1.1f);
+        else canvas.drawBitmap(settingsButtonBitmap, settingsButtonDestRect.left, settingsButtonDestRect.top, paint);
         canvas.restore();
         paint.setAlpha(255);
     }
@@ -3994,6 +4331,298 @@ class GameView extends View implements Choreographer.FrameCallback {
         Pixels.round(canvas, shape, radius, pixelOf(baseBoardUnit()), paint);
     }
 
+    private void lift(Canvas canvas, float left, float top, float right, float bottom, float reach, float strength) {
+        if (uiLit) gleam.shadow(canvas, left, top, right, bottom, reach, strength * boardAlpha);
+    }
+
+    private void polish(Canvas canvas, float left, float top, float right, float bottom, float strength) {
+        if (uiLit) gleam.gloss(canvas, left, top, right, bottom, strength * boardAlpha);
+    }
+
+    private void lookLit() {
+        uiLit = light != null && !filmMode && light.lit();
+        if (!uiLit) return;
+        if (gleam == null) gleam = new Gleam();
+        if (gleam.idle()) {
+            int cell = Math.max(1, Math.round(scale));
+            for (Bitmap art : new Bitmap[] {titleBitmap, playButtonBitmap, scoreButtonBitmap, rateButtonBitmap, settingsButtonBitmap, getReadyBitmap, gameOverBitmap, scorePanelBitmap, newLabelBitmap, tutorialBitmap, copyrightBitmap}) gleam.warm(art, cell);
+            for (Bitmap art : medalBitmaps) gleam.warm(art, cell);
+            for (Bitmap art : numberBitmaps) gleam.warm(art, cell);
+            for (Bitmap art : panelNumberBitmaps) gleam.warm(art, cell);
+        }
+        float flash = Math.min(1f, weatherSystem.lightningIntensity * Math.min(1f, lightFlash));
+        float dull = 1f - 0.12f * lightStorm - 0.04f * lightWet;
+        int red = Math.round((255f - 38f * lightNight) * dull / 6f) * 6, green = Math.round((253f - 28f * lightNight) * dull / 6f) * 6, blue = Math.round((246f + 4f * lightNight) * dull / 6f) * 6;
+        int more = Math.round(flash * 8f) * 7;
+        int key = Math.min(255, red) << 24 | Math.min(255, green) << 16 | Math.min(255, blue) << 8 | more;
+        if (key == uiTintKey && uiTint != null) return;
+        uiTintKey = key;
+        uiTint = uiTints.get(key);
+        if (uiTint != null) return;
+        if (uiTints.size() > 96) uiTints.clear();
+        uiTint = new LightingColorFilter(Color.rgb(Math.min(255, red), Math.min(255, green), Math.min(255, blue)), Color.rgb(more, more, Math.min(255, more + more / 5)));
+        uiTints.put(key, uiTint);
+    }
+
+    private void picture(Canvas canvas, Bitmap art, Rect from, RectF to, Paint paint, float cast) {
+        if (!uiLit) {
+            canvas.drawBitmap(art, from, to, paint);
+            return;
+        }
+        gleam.sprite(canvas, art, from, to, paint, uiTint, scale, cast, lightNight);
+    }
+
+    private void sweep(Canvas canvas, Bitmap art, RectF to, float every, float shift, float strength) {
+        if (!uiLit) return;
+        float at = ((lastFrameTimeNanos / 1000000L % 3600000L) / 1000f + shift) % every;
+        if (at < 0.95f) gleam.sweep(canvas, art, to, at / 0.95f, strength);
+    }
+
+    private static final class Gleam {
+        private static final int SOFT = 64, EDGE = 28;
+        private final Bitmap soft, fade, glow, band, room;
+        private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        private final Paint sharp = new Paint();
+        private final Paint over = new Paint(Paint.FILTER_BITMAP_FLAG);
+        private final Rect from = new Rect();
+        private final RectF to = new RectF();
+        private final Matrix turn = new Matrix();
+        private final ConcurrentHashMap<Bitmap, Bitmap> relit = new ConcurrentHashMap<>(), shades = new ConcurrentHashMap<>();
+        private final HashSet<Bitmap> asked = new HashSet<>();
+        private final ExecutorService worker = Executors.newSingleThreadExecutor();
+
+        Gleam() {
+            over.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP));
+            int[] dots = new int[SOFT * SOFT];
+            for (int y = 0; y < SOFT; y++) {
+                for (int x = 0; x < SOFT; x++) {
+                    float dx = Math.max(0f, Math.abs(x + 0.5f - SOFT / 2f) - 4f) / EDGE, dy = Math.max(0f, Math.abs(y + 0.5f - SOFT / 2f) - 4f) / EDGE;
+                    float out = Math.max(0f, 1f - (float) Math.sqrt(dx * dx + dy * dy));
+                    dots[y * SOFT + x] = Math.round(255f * out * out * (3f - 2f * out)) << 24;
+                }
+            }
+            soft = Bitmap.createBitmap(dots, SOFT, SOFT, Bitmap.Config.ARGB_8888);
+            int[] column = new int[4 * 64];
+            for (int y = 0; y < 64; y++) {
+                float v = (y + 0.5f) / 64f;
+                int color = v < 0.5f ? Math.round(120f * (float) Math.pow(1f - v * 2f, 1.6f)) << 24 | 0xFFFFFF : Math.round(74f * (float) Math.pow(v * 2f - 1f, 1.5f)) << 24 | 0x1A0E24;
+                for (int x = 0; x < 4; x++) column[y * 4 + x] = color;
+            }
+            fade = Bitmap.createBitmap(column, 4, 64, Bitmap.Config.ARGB_8888);
+            for (int y = 0; y < SOFT; y++) {
+                for (int x = 0; x < SOFT; x++) {
+                    float dx = (x + 0.5f) / SOFT * 2f - 1f, dy = (y + 0.5f) / SOFT * 2f - 1f;
+                    float out = Math.max(0f, 1f - (float) Math.sqrt(dx * dx + dy * dy));
+                    dots[y * SOFT + x] = Math.round(255f * out * out) << 24 | 0xFFFFFF;
+                }
+            }
+            glow = Bitmap.createBitmap(dots, SOFT, SOFT, Bitmap.Config.ARGB_8888);
+            int[] line = new int[64 * 4];
+            for (int x = 0; x < 64; x++) {
+                float u = Math.abs((x + 0.5f) / 32f - 1f);
+                int color = Math.round(235f * (float) Math.pow(1f - u, 2.2f)) << 24 | 0xFFFBEA;
+                for (int y = 0; y < 4; y++) line[y * 64 + x] = color;
+            }
+            band = Bitmap.createBitmap(line, 64, 4, Bitmap.Config.ARGB_8888);
+            for (int y = 0; y < SOFT; y++) {
+                for (int x = 0; x < SOFT; x++) {
+                    float dx = (x + 0.5f) / SOFT * 2f - 1f, dy = (y + 0.5f) / SOFT;
+                    float lamp = Math.max(0f, 1f - (float) Math.sqrt(dx * dx * 0.8f + dy * dy * 2.2f));
+                    float dark = Math.min(1f, Math.max(0f, dx * dx * 0.55f + (dy - 0.35f) * (dy - 0.35f) * 1.25f - 0.12f));
+                    int shine = Math.round(92f * lamp * lamp), deep = Math.round(108f * dark);
+                    dots[y * SOFT + x] = shine > deep ? shine << 24 | 0xFFF2C8 : deep << 24 | 0x24122E;
+                }
+            }
+            room = Bitmap.createBitmap(dots, SOFT, SOFT, Bitmap.Config.ARGB_8888);
+        }
+
+        boolean idle() {
+            return asked.isEmpty();
+        }
+
+        void forget() {
+            asked.clear();
+            relit.clear();
+            shades.clear();
+        }
+
+        void warm(final Bitmap art, final int cell) {
+            if (art == null || !asked.add(art)) return;
+            if (asked.size() > 160) forget();
+            worker.execute(() -> {
+                try {
+                    if (art.isRecycled()) return;
+                    Bitmap shade = makeShade(art), made = makeRelit(art, cell);
+                    shades.put(art, shade);
+                    relit.put(art, made);
+                } catch (OutOfMemoryError | RuntimeException e) {
+                    Log.w(TAG, "Relight: " + e);
+                }
+            });
+        }
+
+        void stop() {
+            worker.shutdownNow();
+        }
+
+        void shadow(Canvas canvas, float left, float top, float right, float bottom, float reach, float strength) {
+            if (strength <= 0.01f || right <= left || bottom <= top) return;
+            paint.setColorFilter(null);
+            paint.setAlpha(Math.round(150f * Math.min(1f, strength)));
+            float in = Math.min(reach * 0.75f, Math.min(right - left, bottom - top) / 2f);
+            float x0 = left - reach, x1 = left + in, x2 = right - in, x3 = right + reach, y0 = top - reach * 0.55f, y1 = top + in, y2 = bottom - in, y3 = bottom + reach * 1.35f;
+            patch(canvas, 0, 0, x0, y0, x1, y1);
+            patch(canvas, 1, 0, x1, y0, x2, y1);
+            patch(canvas, 2, 0, x2, y0, x3, y1);
+            patch(canvas, 0, 1, x0, y1, x1, y2);
+            patch(canvas, 2, 1, x2, y1, x3, y2);
+            patch(canvas, 0, 2, x0, y2, x1, y3);
+            patch(canvas, 1, 2, x1, y2, x2, y3);
+            patch(canvas, 2, 2, x2, y2, x3, y3);
+        }
+
+        private void patch(Canvas canvas, int column, int row, float left, float top, float right, float bottom) {
+            if (right - left < 0.5f || bottom - top < 0.5f) return;
+            from.set(column == 0 ? 0 : column == 1 ? EDGE + 3 : EDGE + 8, row == 0 ? 0 : row == 1 ? EDGE + 3 : EDGE + 8,
+                    column == 0 ? EDGE : column == 1 ? EDGE + 5 : SOFT, row == 0 ? EDGE : row == 1 ? EDGE + 5 : SOFT);
+            to.set(left, top, right, bottom);
+            canvas.drawBitmap(soft, from, to, paint);
+        }
+
+        void gloss(Canvas canvas, float left, float top, float right, float bottom, float strength) {
+            if (strength <= 0.01f || right <= left || bottom <= top) return;
+            paint.setColorFilter(null);
+            paint.setAlpha(Math.round(255f * Math.min(1f, strength)));
+            to.set(left, top, right, bottom);
+            canvas.drawBitmap(fade, null, to, paint);
+        }
+
+        void shine(Canvas canvas, float x, float y, float radius, ColorFilter tone, float strength) {
+            if (strength <= 0.01f) return;
+            paint.setColorFilter(tone);
+            paint.setAlpha(Math.round(255f * Math.min(1f, strength)));
+            to.set(x - radius, y - radius, x + radius, y + radius);
+            canvas.drawBitmap(glow, null, to, paint);
+            paint.setColorFilter(null);
+        }
+
+        void light(Canvas canvas, float left, float top, float right, float bottom, float strength) {
+            paint.setColorFilter(null);
+            paint.setAlpha(Math.round(255f * Math.max(0f, Math.min(1f, strength))));
+            to.set(left, top, right, bottom);
+            canvas.drawBitmap(room, null, to, paint);
+        }
+
+        void under(Canvas canvas, float left, float top, float right, float bottom, float strength) {
+            paint.setColorFilter(null);
+            paint.setAlpha(Math.round(255f * Math.max(0f, Math.min(1f, strength))));
+            from.set(EDGE + 3, EDGE + 8, EDGE + 5, SOFT);
+            to.set(left, top, right, bottom);
+            canvas.drawBitmap(soft, from, to, paint);
+        }
+
+        void sprite(Canvas canvas, Bitmap art, Rect cut, RectF at, Paint like, ColorFilter tint, float cell, float cast, float night) {
+            float show = like == null ? 1f : like.getAlpha() / 255f;
+            Bitmap shade = shades.get(art), made = relit.get(art);
+            if (made == null) warm(art, Math.max(1, Math.round(cell)));
+            if (cast > 0f && shade != null) {
+                float grow = at.width() / Math.max(1, cut == null ? art.getWidth() : cut.width()), pad = PAD * SHRINK * grow;
+                float x = -cast * cell * 0.7f * grow, y = cast * cell * 1.5f * grow;
+                paint.setColorFilter(null);
+                paint.setAlpha(Math.round((112f + 26f * night) * show));
+                to.set(at.left - pad + x, at.top - pad + y, at.right + pad + x, at.top + art.getHeight() * grow + pad + y);
+                if (cut != null) to.bottom = at.bottom + pad + y;
+                canvas.drawBitmap(shade, null, to, paint);
+            }
+            sharp.setAlpha(like == null ? 255 : like.getAlpha());
+            sharp.setColorFilter(tint);
+            canvas.drawBitmap(made == null ? art : made, cut, at, sharp);
+        }
+
+        void sweep(Canvas canvas, Bitmap art, RectF at, float t, float strength) {
+            float wide = at.width() * 0.34f + at.height() * 0.5f, x = at.left - wide + (at.width() + wide * 2f) * t;
+            canvas.saveLayerAlpha(at, Math.round(255f * strength));
+            sharp.setAlpha(255);
+            sharp.setColorFilter(null);
+            Bitmap mask = relit.get(art);
+            canvas.drawBitmap(mask == null ? art : mask, null, at, sharp);
+            turn.reset();
+            turn.postTranslate(-32f, -2f);
+            turn.postScale(wide / 64f, at.height() * 1.6f / 4f);
+            turn.postSkew(-0.45f, 0f);
+            turn.postTranslate(x, at.centerY());
+            canvas.drawBitmap(band, turn, over);
+            canvas.restore();
+        }
+
+        private static final int SHRINK = 4, PAD = 7;
+
+        private static Bitmap makeShade(Bitmap art) {
+            int wide = art.getWidth(), tall = art.getHeight(), w = wide / SHRINK + PAD * 2, h = tall / SHRINK + PAD * 2;
+            int[] from = new int[wide * tall], sum = new int[w * h], other = new int[w * h];
+            art.getPixels(from, 0, wide, 0, 0, wide, tall);
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int px = (x - PAD) * SHRINK + SHRINK / 2, py = (y - PAD) * SHRINK + SHRINK / 2;
+                    sum[y * w + x] = px < 0 || py < 0 || px >= wide || py >= tall ? 0 : from[py * wide + px] >>> 24;
+                }
+            }
+            for (int pass = 0; pass < 3; pass++) {
+                spread(sum, other, w, h);
+                spread(other, sum, h, w);
+            }
+            for (int i = 0; i < sum.length; i++) sum[i] = Math.min(255, sum[i]) << 24 | 0x120A1C;
+            return Bitmap.createBitmap(sum, w, h, Bitmap.Config.ARGB_8888);
+        }
+
+        private static void spread(int[] from, int[] to, int w, int h) {
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int total = 0;
+                    for (int k = -2; k <= 2; k++) if (x + k >= 0 && x + k < w) total += from[y * w + x + k];
+                    to[x * h + y] = total / 5;
+                }
+            }
+        }
+
+        private static Bitmap makeRelit(Bitmap art, int cell) {
+            int wide = art.getWidth(), tall = art.getHeight();
+            int[] from = new int[wide * tall], out = new int[wide * tall];
+            art.getPixels(from, 0, wide, 0, 0, wide, tall);
+            for (int y = 0; y < tall; y++) {
+                float fall = 1.05f - 0.17f * y / Math.max(1f, tall - 1f);
+                for (int x = 0; x < wide; x++) {
+                    int at = y * wide + x, color = from[at], alpha = color >>> 24;
+                    if (alpha == 0) continue;
+                    int bright = level(color), above = y < cell ? 0 : level(from[at - cell * wide]), below = y + cell >= tall ? 0 : level(from[at + cell * wide]);
+                    int before = x < cell ? 0 : level(from[at - cell]), after = x + cell >= wide ? 0 : level(from[at + cell]);
+                    float shade = fall;
+                    int more = 0;
+                    if (bright > 90) {
+                        if (bright - above > 60) more += 20;
+                        if (bright - after > 60) more += 9;
+                        if (bright - below > 60) shade *= 0.86f;
+                        if (bright - before > 60) shade *= 0.95f;
+                    } else {
+                        shade *= 1.02f;
+                    }
+                    out[at] = alpha << 24 | clip((color >> 16 & 0xFF) * shade + more) << 16 | clip((color >> 8 & 0xFF) * shade + more) << 8 | clip((color & 0xFF) * shade + more * 0.8f);
+                }
+            }
+            Bitmap made = Bitmap.createBitmap(out, wide, tall, Bitmap.Config.ARGB_8888);
+            made.setDensity(art.getDensity());
+            return made;
+        }
+
+        private static int level(int color) {
+            return (color >>> 24) < 128 ? 0 : ((color >> 16 & 0xFF) * 77 + (color >> 8 & 0xFF) * 150 + (color & 0xFF) * 29) >> 8;
+        }
+
+        private static int clip(float value) {
+            return Math.max(0, Math.min(255, Math.round(value)));
+        }
+    }
+
     private void slab(Canvas canvas, float left, float top, float right, float bottom, float px, int color) {
         left = Math.round(left);
         top = Math.round(top);
@@ -4030,10 +4659,12 @@ class GameView extends View implements Choreographer.FrameCallback {
             int face, int text) {
         float px = pixelOf(unit);
         float drop = pressed ? px * 2f : 0f;
+        lift(canvas, left, top + drop, right, bottom + px * 2f, (pressed ? 3f : 6f) * unit, 0.8f);
         slab(canvas, left, top + drop, right, bottom + px * 2f, px, BOARD_DARK);
         slab(canvas, left + px, top + px + drop, right - px, bottom - px + drop, px, mixColor(face, BOARD_DARK, 0.28f));
         slab(canvas, left + px, top + px + drop, right - px, bottom - px * 3f + drop, px, hover ? mixColor(face, Color.WHITE, face == Color.WHITE ? 0f : 0.22f) : face);
         if (hover && face == Color.WHITE) slab(canvas, left + px, top + px + drop, right - px, bottom - px * 3f + drop, px, 0xFFFFF3E0);
+        polish(canvas, left + px, top + px * 2f + drop, right - px, bottom - px * 3f + drop, 0.55f);
         float size = Math.min(unit * 8.5f, (bottom - top) * 0.48f);
         boardText(canvas, label, (left + right) / 2f, (top + bottom) / 2f - px + drop + size * 0.36f, size, text, Paint.Align.CENTER, right - left - unit * 6f);
     }
@@ -4042,6 +4673,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         slab(canvas, left, top, right, bottom, px, BOARD_DARK);
         slab(canvas, left + px, top + px, right - px, bottom - px, px, 0xFFD9573B);
         slab(canvas, left + px, top + px, right - px, bottom - px * 3f, px, BOARD_ORANGE);
+        polish(canvas, left + px, top + px * 2f, right - px, bottom - px * 3f, 0.75f);
     }
 
     private void meter(Canvas canvas, float left, float top, float right, float bottom, float share, int color, float px) {
@@ -4206,7 +4838,13 @@ class GameView extends View implements Choreographer.FrameCallback {
         } else {
             drawTab(canvas, coinTab, left, top, width, height, contentTop, unit);
         }
-        drawAwning(canvas, 0f, screenWidth, top, backOut((coinOpenAge - 0.12f) / 0.45f, 2.2f), unit);
+        float hung = backOut((coinOpenAge - 0.12f) / 0.45f, 2.2f);
+        if (uiLit) {
+            gleam.under(canvas, 0f, top + 14f * unit * hung, screenWidth, top + 34f * unit * hung, 0.5f);
+            gleam.light(canvas, 0f, 0f, screenWidth, screenHeight, 0.5f);
+        }
+        drawAwning(canvas, 0f, screenWidth, top, hung, unit);
+        if (uiLit) gleam.gloss(canvas, 0f, 0f, screenWidth, top + 14f * unit * hung, 0.9f);
     }
 
     private void drawCross(Canvas canvas, float x, float y, float px) {
@@ -4326,9 +4964,11 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private void drawGoal(Canvas canvas, Challenges.Goal goal, long day, int slot, boolean done, float left, float top, float right, float height, float unit, float px) {
         int tier = TIER_COLORS[slot];
+        lift(canvas, left, top, right, top + height + px, 5f * unit, 0.55f);
         slab(canvas, left, top, right, top + height + px, px, mixColor(BOARD_PANEL, BOARD_DARK, 0.45f));
         slab(canvas, left, top, right, top + height, px, done ? 0xFFE3F2C0 : BOARD_PANEL_EDGE);
         slab(canvas, left, top, left + 6f * unit, top + height, px, tier);
+        polish(canvas, left, top + px * 2f, right, top + height - px * 2f, 0.38f);
         top += Math.round(Math.max(0f, height - 46f * unit) / 2f);
         float textLeft = left + 12f * unit;
         boardText(canvas, Challenges.TIER_NAMES[slot], textLeft, top + 11.5f * unit, 6.8f * unit, tier, Paint.Align.LEFT, 80f * unit);
@@ -4395,17 +5035,18 @@ class GameView extends View implements Choreographer.FrameCallback {
         return merged;
     }
 
-    private boolean onCoinsPointer(MotionEvent event, int action) {
-        if (action == MotionEvent.ACTION_DOWN) coinPointer = event.getPointerId(0);
-        else if (action == MotionEvent.ACTION_POINTER_DOWN || coinPointer < 0) return true;
-        int index = action == MotionEvent.ACTION_POINTER_UP ? event.getActionIndex() : event.findPointerIndex(coinPointer);
+    private boolean onMenuPointer(MotionEvent event, int action) {
+        if (action == MotionEvent.ACTION_DOWN) menuPointer = event.getPointerId(0);
+        else if (action == MotionEvent.ACTION_POINTER_DOWN || menuPointer < 0) return true;
+        int index = action == MotionEvent.ACTION_POINTER_UP ? event.getActionIndex() : event.findPointerIndex(menuPointer);
         if (index < 0 || index >= event.getPointerCount()) return true;
         if (action == MotionEvent.ACTION_POINTER_UP) {
-            if (event.getPointerId(index) != coinPointer) return true;
+            if (event.getPointerId(index) != menuPointer) return true;
             action = MotionEvent.ACTION_UP;
         }
-        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) coinPointer = -1;
-        return onCoinsTouch(action, (int) event.getX(index), (int) event.getY(index), event.getEventTime());
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) menuPointer = -1;
+        int x = (int) event.getX(index), y = (int) event.getY(index);
+        return coinOpen ? onCoinsTouch(action, x, y, event.getEventTime()) : onBoardTouch(action, x, y, event.getEventTime());
     }
 
     private boolean onCoinsTouch(int action, int x, int y, long time) {
@@ -4702,9 +5343,6 @@ class GameView extends View implements Choreographer.FrameCallback {
         private static final float PARTY_SEC = 1.1f;
         private static final float DOUBLE_TAP_SEC = 0.6f;
         private static final float JUMP_SEC = 0.72f;
-        private static final int FLICK_POINTS = 24;
-        private static final long FLICK_WINDOW_MS = 90L;
-        private static final float GLIDE_DRAG = 3.8f;
         private final int[] scoreSamples = {42, 17, 23, 74, 25, 31, 47, 12, 54, 35};
         private static final float STAGE_LOOP_SEC = 2.8f;
         private static final float STAGE_HIT_SEC = 0.8f;
@@ -4733,9 +5371,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         private float scroll, scrollMax, velocity, goal = -1f;
         private boolean armed, sideways, caught;
         private float startX, startY, lastY;
-        private final float[] flickY = new float[FLICK_POINTS];
-        private final long[] flickTime = new long[FLICK_POINTS];
-        private int flickCount;
+        private final Flick flick = new Flick();
         private float kindAge = 99f, pickAge = 99f, flipAge = 99f, wearAge = 99f, payAge = 99f, scrollAge = 99f;
         private boolean ringPlaced, pillPlaced;
         private float stageAge;
@@ -4965,38 +5601,12 @@ class GameView extends View implements Choreographer.FrameCallback {
                     velocity = 0f;
                 }
             } else if (velocity != 0f) {
-                float fade = (float) Math.exp(-dt * GLIDE_DRAG);
-                scroll += velocity * (1f - fade) / GLIDE_DRAG;
+                float fade = (float) Math.exp(-dt * Flick.DRAG);
+                scroll += velocity * (1f - fade) / Flick.DRAG;
                 velocity *= fade;
                 scrollAge = 0f;
                 if (Math.abs(velocity) < 6f * coinUnit()) velocity = 0f;
             }
-        }
-
-        private void flickPoint(float y, long time) {
-            if (flickCount > 0 && time <= flickTime[(flickCount - 1) % FLICK_POINTS]) {
-                flickY[(flickCount - 1) % FLICK_POINTS] = y;
-                return;
-            }
-            flickY[flickCount % FLICK_POINTS] = y;
-            flickTime[flickCount % FLICK_POINTS] = time;
-            flickCount++;
-        }
-
-        private float flickSpeed(long time) {
-            if (flickCount < 2) return 0f;
-            int last = flickCount - 1;
-            long end = flickTime[last % FLICK_POINTS];
-            if (time - end > 60L) return 0f;
-            int first = last;
-            while (first > 0 && flickCount - first < FLICK_POINTS && end - flickTime[(first - 1) % FLICK_POINTS] <= FLICK_WINDOW_MS) first--;
-            long span = end - flickTime[first % FLICK_POINTS];
-            if (span < 12L) return 0f;
-            float speed = (flickY[first % FLICK_POINTS] - flickY[last % FLICK_POINTS]) * 1000f / span;
-            float unit = coinUnit();
-            if (Math.abs(speed) < 45f * unit) return 0f;
-            float limit = Math.min(1500f * unit, shelves.height() * 5f);
-            return Math.max(-limit, Math.min(limit, speed));
         }
 
         boolean onTouch(int action, int x, int y, long time) {
@@ -5012,8 +5622,8 @@ class GameView extends View implements Choreographer.FrameCallback {
                 startX = x;
                 startY = y;
                 lastY = y;
-                flickCount = 0;
-                flickPoint(y, time);
+                flick.clear();
+                flick.add(y, time);
                 if (!caught) return false;
                 coinPressAction = 0;
                 coinKeyFocus = false;
@@ -5038,7 +5648,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                     boolean away = scroll < 0f && moved < 0f || scroll > scrollMax && moved > 0f;
                     scroll += away ? moved * 0.5f * Math.max(0f, 1f - past / (60f * unit)) : moved;
                     lastY = y;
-                    flickPoint(y, time);
+                    flick.add(y, time);
                     scrollAge = 0f;
                 }
                 return true;
@@ -5046,7 +5656,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             boolean moved = dragging || sideways || caught;
             if (action == MotionEvent.ACTION_UP) {
                 if (dragging) {
-                    velocity = flickSpeed(time);
+                    velocity = flick.speed(time, 45f * coinUnit(), Math.min(1500f * coinUnit(), shelves.height() * 5f));
                 } else if (sideways && Math.abs(x - startX) > Math.max(44f * coinUnit(), shelves.width() * 0.2f) && Math.abs(x - startX) > Math.abs(y - startY) * 2f) {
                     int next = Shop.beside(coinKind, x < startX ? 1 : -1);
                     if (next >= 0) coinAction(HIT_KIND, next);
@@ -5163,6 +5773,7 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         private void drawWindow(Canvas canvas, Shop.Item item, float left, float top, float right, float bottom, float unit) {
             float px = pixelOf(unit);
+            lift(canvas, left, top, right, bottom, 8f * unit, 0.8f);
             slab(canvas, left, top, right, bottom, px, BOARD_DARK);
             float l = Math.round(left + px * 2f), t = Math.round(top + px * 2f), r = Math.round(right - px * 2f), b = Math.round(bottom - px * 2f);
             canvas.save();
@@ -5472,6 +6083,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             pillSpot.set(left + group * each, top, left + (group + 1) * each, top + tall);
             settle(groupPill, pillSpot);
             slab(canvas, groupPill.left, groupPill.top, groupPill.right, groupPill.bottom, px, BOARD_ORANGE);
+            polish(canvas, groupPill.left, groupPill.top + px, groupPill.right, groupPill.bottom - px, 0.7f);
             for (int k = 0; k < Shop.GROUPS.length; k++) {
                 float from = left + k * each;
                 float covered = clamp01((Math.min(groupPill.right, from + each) - Math.max(groupPill.left, from)) / each);
@@ -5634,6 +6246,11 @@ class GameView extends View implements Choreographer.FrameCallback {
             canvas.drawRect(left, y + face, right, y + face + front, boardPaint);
             boardPaint.setColor(faded(WOOD_DEEP));
             canvas.drawRect(left, y + face + front - px, right, y + face + front, boardPaint);
+            if (uiLit) {
+                polish(canvas, left, y + face, right, y + face + front, 0.7f);
+                gleam.under(canvas, left, y + face + front, right, y + face + front + 13f * unit, 0.62f * boardAlpha);
+                return;
+            }
             boardPaint.setColor(faded(0x40301828));
             canvas.drawRect(left, y + face + front, right, y + face + front + 3f * px, boardPaint);
         }
@@ -5843,6 +6460,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (pop != 1f) canvas.scale(pop, pop, 0f, 5f * unit);
             slab(canvas, -half, 0f, half, 11f * unit, px, BOARD_DARK);
             slab(canvas, -half + px, px, half - px, 11f * unit - px, px, paper);
+            polish(canvas, -half + px, px * 2f, half - px, 11f * unit - px * 2f, 0.4f);
             float textX = coin ? 5f * unit : 0f;
             boardText(canvas, label, textX, 8f * unit, size, ink, Paint.Align.CENTER, 0f);
             if (coin) drawSprite(canvas, SP_PCOIN, textX - text / 2f - 5.5f * unit, 5.5f * unit, 8.6f * unit, 1f);
@@ -5852,6 +6470,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         private void drawCounter(Canvas canvas, Shop.Item item, float left, float top, float right, float bottom, float unit) {
             float px = pixelOf(unit);
             boolean tall = bottom - top > 70f * unit;
+            lift(canvas, left, top, right, bottom, 9f * unit, 0.8f);
             slab(canvas, left, top, right, bottom, px, BOARD_DARK);
             slab(canvas, left + px, top + px, right - px, bottom - px, px, WOOD_FRONT);
             boardPaint.setColor(faded(0x558A4A20));
@@ -5860,6 +6479,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             slab(canvas, left + px, top + px, right - px, top + 6f * unit, px, WOOD);
             boardPaint.setColor(faded(WOOD_LIGHT));
             canvas.drawRect(left + 3f * px, top + px, right - 3f * px, top + 2f * px, boardPaint);
+            polish(canvas, left + px, top + 6f * unit, right - px, bottom - px, 0.6f);
 
             float buttonWidth = tall ? right - left - 16f * unit : 74f * unit;
             float buttonHeight = tall ? 28f * unit : 24f * unit;
@@ -6116,6 +6736,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         } else if (!twistChipRect.isEmpty()) {
             y += twistChipRect.bottom - systemBarTop;
         }
+        lift(canvas, x, y, x + width, y + height, 10f * unit, 0.9f);
         boardShape.set(x, y + 1.5f * unit, x + width, y + height + 1.5f * unit);
         boardPaint.setColor(faded(BOARD_DARK));
         pixelRound(canvas, boardShape, unit * 6f, boardPaint);
@@ -6124,6 +6745,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         boardShape.inset(unit * 2f, unit * 2f);
         boardPaint.setColor(faded(BOARD_PANEL));
         pixelRound(canvas, boardShape, unit * 4.5f, boardPaint);
+        polish(canvas, boardShape.left + unit * 2f, boardShape.top, boardShape.right - unit * 2f, boardShape.bottom, 0.45f);
         float center = x + width / 2f;
         if (toastCoin) {
             canvas.save();
@@ -6252,11 +6874,20 @@ class GameView extends View implements Choreographer.FrameCallback {
         drawCoinSprite(canvas, x, y, Math.max(1f, Math.round(radius * 2.3f / 14f)));
     }
 
+    private ColorFilter coinTone() {
+        if (coinTone == null) coinTone = new PorterDuffColorFilter(0xFFFFC83A, PorterDuff.Mode.SRC_IN);
+        return coinTone;
+    }
+
     private void drawCoinSprite(Canvas canvas, float x, float y, float pixel) {
         float size = 14f * pixel;
         float offset = (x * 0.6f + y) / Math.max(1f, screenHeight) * 0.9f;
         float t = ((coinTime - offset) % COIN_SHINE_SEC + COIN_SHINE_SEC) % COIN_SHINE_SEC;
         int frame = t < COIN_SWEEP_SEC ? (int) (t / COIN_SWEEP_SEC * Pixels.SHINE_FRAMES) : -1;
+        if (uiLit) {
+            float beat = t < 1.2f ? (float) Math.sin(t / 1.2f * Math.PI) : 0f;
+            gleam.shine(canvas, x, y, size * (0.95f + 0.25f * beat), coinTone(), (0.42f + 0.4f * beat) * boardAlpha);
+        }
         if (purseSpin && coinBump < COIN_SPIN_SEC) {
             drawArt(canvas, Pixels.spin((int) (coinBump / COIN_SPIN_SEC * Pixels.SPIN_FRAMES * 2f)), x, y, size, 1f);
             return;
@@ -8127,15 +8758,26 @@ class GameView extends View implements Choreographer.FrameCallback {
         if (!settingFixedStepEnabled || !motionValid || isPaused || settingShowHitboxes || gameState != motionState) return false;
         if (settingStepOriginal) return false;
         float amount = stepAccumulator / fixedStepSec;
-        if (!(amount > 0f) || amount >= 1f) return false;
+        if (amount >= 1f || !(amount > 0f) && Math.abs(slipY) < 0.05f && Math.abs(slipTurn) < 0.05f) {
+            shownLeadX = shownLeadY = shownLeadTurn = 0f;
+            return false;
+        }
+        amount = Math.max(0f, amount);
         keptBirdX = birdX;
         keptBirdY = birdY;
         keptBirdRotation = birdRotation;
         keptGroundX = groundX;
         keptBackgroundX = backgroundX;
-        birdX += (birdX - pastBirdX) * amount;
-        birdY += (birdY - pastBirdY) * amount;
-        birdRotation = Math.max(-90f, Math.min(90f, birdRotation + (birdRotation - pastBirdRotation) * amount));
+        keptPathClock = pathClock;
+        keptPathDistance = pathDistance;
+        if (gameState != GameState.GAME_OVER && gameState != GameState.PANEL_SLIDING) pathDistance += pipeSpeedPerSec * stepAccumulator;
+        pathClock += stepAccumulator;
+        shownLeadX = (birdX - pastBirdX) * amount + slipX;
+        shownLeadY = (birdY - pastBirdY) * amount + slipY;
+        shownLeadTurn = (birdRotation - pastBirdRotation) * amount + slipTurn;
+        birdX += shownLeadX;
+        birdY += shownLeadY;
+        birdRotation = Math.max(-90f, Math.min(90f, birdRotation + shownLeadTurn));
         groundX = blendWrapped(pastGroundX, groundX, amount, groundBitmap.getWidth());
         backgroundX = blendWrapped(pastBackgroundX, backgroundX, amount, bgDayBitmap.getWidth());
         for (int i = 0; i < pipes.size(); i++) {
@@ -8151,6 +8793,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         birdX = keptBirdX;
         birdY = keptBirdY;
         birdRotation = keptBirdRotation;
+        pathClock = keptPathClock;
+        pathDistance = keptPathDistance;
         groundX = keptGroundX;
         backgroundX = keptBackgroundX;
         for (int i = 0; i < pipes.size(); i++) {
@@ -8610,6 +9254,42 @@ class GameView extends View implements Choreographer.FrameCallback {
                 if (any) entry.look = kept;
             }
             return entry;
+        }
+    }
+
+    static final class Flick {
+        static final float DRAG = 3.8f;
+        private static final int POINTS = 24;
+        private static final long WINDOW_MS = 90L;
+        private final float[] at = new float[POINTS];
+        private final long[] when = new long[POINTS];
+        private int count;
+
+        void clear() {
+            count = 0;
+        }
+
+        void add(float value, long time) {
+            if (count > 0 && time <= when[(count - 1) % POINTS]) {
+                at[(count - 1) % POINTS] = value;
+                return;
+            }
+            at[count % POINTS] = value;
+            when[count % POINTS] = time;
+            count++;
+        }
+
+        float speed(long time, float least, float most) {
+            if (count < 2) return 0f;
+            int last = count - 1;
+            long end = when[last % POINTS];
+            if (time - end > 60L) return 0f;
+            int first = last;
+            while (first > 0 && count - first < POINTS && end - when[(first - 1) % POINTS] <= WINDOW_MS) first--;
+            long span = end - when[first % POINTS];
+            if (span < 12L) return 0f;
+            float speed = (at[first % POINTS] - at[last % POINTS]) * 1000f / span;
+            return Math.abs(speed) < least ? 0f : Math.max(-most, Math.min(most, speed));
         }
     }
 
@@ -9411,6 +10091,75 @@ class GameView extends View implements Choreographer.FrameCallback {
         invalidate();
     }
 
+    Bitmap graphicsPreview(boolean lit) {
+        try {
+            int side = 288, floor = 246;
+            Bitmap made = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
+            Canvas pen = new Canvas(made);
+            Paint plain = new Paint(), shade = new Paint(Paint.ANTI_ALIAS_FLAG);
+            float zoom = side / 288f * 288f / unscaledBgDay.getWidth();
+            float high = unscaledBgDay.getHeight() * zoom;
+            pen.drawBitmap(unscaledBgDay, null, new RectF(0f, floor - high * 0.785f, side, floor + high * 0.215f), plain);
+            if (lit) {
+                shade.setShader(new LinearGradient(0f, 0f, 0f, floor * 0.72f, 0xE01F7FD0, 0x003FA6E8, Shader.TileMode.CLAMP));
+                pen.drawRect(0f, 0f, side, floor * 0.72f, shade);
+                for (int i = 0; i < 9; i++) {
+                    double turn = 1.75 + i * 0.21;
+                    Path beam = new Path();
+                    beam.moveTo(226f, 46f);
+                    beam.lineTo(226f + (float) Math.cos(turn) * 330f, 46f + (float) Math.sin(turn) * 330f);
+                    beam.lineTo(226f + (float) Math.cos(turn + 0.1) * 330f, 46f + (float) Math.sin(turn + 0.1) * 330f);
+                    beam.close();
+                    shade.setShader(new RadialGradient(226f, 46f, 260f, 0x40FFF3CC, 0x00FFF3CC, Shader.TileMode.CLAMP));
+                    pen.drawPath(beam, shade);
+                }
+                shade.setShader(new RadialGradient(226f, 46f, 92f, new int[] {0xFFFFFBEA, 0xFFFFF6D8, 0x70FFF0C0, 0x00FFF0C0}, new float[] {0f, 0.21f, 0.25f, 1f}, Shader.TileMode.CLAMP));
+                pen.drawRect(0f, 0f, side, side, shade);
+                shade.setShader(null);
+            }
+            float left = 150f, wide = 62f;
+            Bitmap art = pipeUpBitmap;
+            Bitmap down = pipeDownBitmap;
+            float tall = wide * art.getHeight() / art.getWidth();
+            pen.drawBitmap(art, null, new RectF(left, 168f, left + wide, 168f + tall), plain);
+            pen.drawBitmap(down, null, new RectF(left, 74f - tall, left + wide, 74f), plain);
+            if (lit) {
+                shade.setShader(new LinearGradient(left, 0f, left + wide, 0f, new int[] {0x66103000, 0x10FFFFFF, 0x5AFFFFFF, 0x00FFFFFF, 0x80103000}, new float[] {0f, 0.2f, 0.36f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+                pen.drawRect(left + 3f, 0f, left + wide - 3f, 74f, shade);
+                pen.drawRect(left + 3f, 168f, left + wide - 3f, floor, shade);
+                shade.setShader(null);
+            }
+            float groundWide = side * 1.17f, groundTall = groundWide * groundBitmap.getHeight() / groundBitmap.getWidth();
+            pen.drawBitmap(groundBitmap, null, new RectF(0f, floor, groundWide, floor + groundTall), plain);
+            if (lit) {
+                Path shadow = new Path();
+                shadow.moveTo(left, floor);
+                shadow.lineTo(left + wide, floor);
+                shadow.lineTo(left + wide - 26f, side);
+                shadow.lineTo(left - 30f, side);
+                shadow.close();
+                shade.setColor(0x66202408);
+                pen.drawPath(shadow, shade);
+                shade.setShader(new LinearGradient(0f, floor, 0f, side, 0x00201800, 0x70201800, Shader.TileMode.CLAMP));
+                pen.drawRect(0f, floor, side, side, shade);
+                shade.setShader(null);
+            }
+            Bitmap bird = unscaledAllBirdBitmaps[0][1];
+            float birdWide = 62f, birdTall = birdWide * bird.getHeight() / bird.getWidth();
+            pen.save();
+            pen.rotate(-14f, 84f, 120f);
+            pen.drawBitmap(bird, null, new RectF(84f - birdWide / 2f, 120f - birdTall / 2f, 84f + birdWide / 2f, 120f + birdTall / 2f), plain);
+            pen.restore();
+            if (lit) {
+                shade.setColor(0x55202408);
+                pen.drawOval(new RectF(48f, floor + 5f, 112f, floor + 13f), shade);
+            }
+            return made;
+        } catch (OutOfMemoryError | RuntimeException e) {
+            return null;
+        }
+    }
+
     void previewBlur(boolean blur) {
         settingMenuBlur = blur;
         if (!blur) for (SoftBack back : softBack) back.release();
@@ -9423,22 +10172,11 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     void setNameOverlay(boolean open) {
         nameOverlayOpen = open;
-        if (open) chooseNameSide();
-        else postDelayed(this::syncSizeAfterKeyboard, 450);
+        if (!open) postDelayed(this::syncSizeAfterKeyboard, 450);
         boardPressed = null;
         boardDragArmed = false;
         boardDragging = false;
         invalidate();
-    }
-
-    boolean nameBeside() {
-        return nameSide && boardOpen;
-    }
-
-    private void chooseNameSide() {
-        float usableWidth = screenWidth - safeInsetLeft - safeInsetRight;
-        sideFit = usableWidth / (BOARD_PAIR_UNITS * baseBoardUnit());
-        nameSide = boardOpen && usableWidth > getPlayableHeight() && sideFit >= BOARD_SIDE_MIN_FIT;
     }
 
     private void syncSizeAfterKeyboard() {
@@ -9462,76 +10200,52 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
     }
 
-    private void releaseBoardCache() {
-        if (boardCache != null) {
-            boardCache.recycle();
-            boardCache = null;
-            boardCacheCanvas = null;
-        }
-        boardCacheKey = 0L;
-        boardCached = false;
-    }
-
     private void layoutBoard() {
         float usableWidth = screenWidth - safeInsetLeft - safeInsetRight;
         float playable = getPlayableHeight();
-        float base = baseBoardUnit();
-        float shown = nameSpring[0];
-        float hide = hideSpring[0];
-        float keyboardTarget = Math.max(imeInset, keyboardCut);
+        float unit = coinUnit();
+        boardWide = usableWidth > playable * 1.18f;
+        boolean broad = !boardWide && usableWidth > playable * 0.68f;
+        float width = Math.min(usableWidth - 8f * unit, (boardWide ? 430f : broad ? 336f : 240f) * unit);
+        float height = Math.min(playable - 8f * unit, (boardWide ? 310f : 540f) * unit);
+        float left = Math.round(safeInsetLeft + (usableWidth - width) / 2f);
+        float top = Math.round(systemBarTop + (playable - height) / 2f);
+        boardUnit = unit;
+        boardPanel.set(left, top, left + width, top + height);
+        float right = boardPanel.right, bottom = boardPanel.bottom;
+        float edge = 9f * unit;
+        float cardHeight = 38f * unit;
+        float buttonsTop = bottom - 33f * unit;
+        if (boardWide) {
+            float split = left + Math.min(176f * unit, width * 0.42f);
+            float podBottom = buttonsTop - 5f * unit - cardHeight - 4f * unit;
+            float podTop = top + 40f * unit;
+            boardPod.set(left + edge, Math.max(podTop, podBottom - 132f * unit), split - 3f * unit, podBottom);
+            boardYou.set(left + edge, buttonsTop - 5f * unit - cardHeight, split - 3f * unit, buttonsTop - 5f * unit);
+            boardButtons.set(left + edge, buttonsTop, split - 3f * unit, buttonsTop + 22f * unit);
+            boardList.set(split + 3f * unit, top + 38f * unit, right - 6f * unit, bottom - 10f * unit);
+        } else {
+            float podHeight = Math.max(95f * unit, Math.min(118f * unit, height * 0.225f));
+            float podTop = top + 67f * unit;
+            boardPod.set(left + edge, podTop, right - edge, podTop + podHeight);
+            boardYou.set(left + edge, buttonsTop - 5f * unit - cardHeight, right - edge, buttonsTop - 5f * unit);
+            boardButtons.set(left + edge, buttonsTop, right - edge, buttonsTop + 22f * unit);
+            boardList.set(left + 4f * unit, boardPod.bottom + 3f * unit, right - 4f * unit, boardYou.top - 4f * unit);
+        }
+        boardRowUnit = unit * (boardWide ? 1.08f : 1.12f);
+        if (boardHost == null || !(nameOverlayOpen || boardHost.namePanelShowing())) return;
         float floor = systemBarTop + playable;
         float bottomNow = Math.min(floor, screenHeight - keyboardSpring[0]);
-        float bottomTarget = Math.min(floor, screenHeight - keyboardTarget);
-        boolean showing = boardHost != null && (nameOverlayOpen || boardHost.namePanelShowing());
-        if (nameOverlayOpen) chooseNameSide();
-        float pairScale = nameSide ? Math.min(1f, sideFit) : 1f;
-        float panelUnit = boardOpen ? base * 0.95f * pairScale : PhysicsPanel.unitFor(usableWidth, playable, density, bigDisplay);
-        float panelHeight = 0f;
-        if (showing) {
+        float bottomTarget = Math.min(floor, screenHeight - Math.max(imeInset, keyboardCut));
+        float panelUnit = PhysicsPanel.unitFor(usableWidth, playable, density, bigDisplay);
+        float panelHeight = boardHost.namePanelHeight(panelUnit);
+        float room = bottomTarget - systemBarTop - 8f * panelUnit;
+        if (panelHeight > room && room > 0f && panelHeight > 0f) {
+            panelUnit *= room / panelHeight;
             panelHeight = boardHost.namePanelHeight(panelUnit);
-            float room = bottomTarget - systemBarTop - 8f * panelUnit;
-            if (panelHeight > room && room > 0f && panelHeight > 0f) {
-                panelUnit *= room / panelHeight;
-                panelHeight = boardHost.namePanelHeight(panelUnit);
-            }
-            if (nameOverlayOpen) {
-                sidePanelWidth = NamePanel.WIDTH_UNITS * panelUnit;
-                if (boardOpen && !nameSide) boardReserve = panelHeight + 10f * panelUnit;
-            }
         }
-        float unit, left, top;
-        if (nameSide) {
-            unit = base * (1f + (pairScale - 1f) * shown);
-            float width = BOARD_WIDTH_UNITS * unit;
-            float centered = safeInsetLeft + (usableWidth - width) / 2f;
-            float paired = safeInsetLeft + (usableWidth - (width + BOARD_SIDE_GAP * unit + sidePanelWidth)) / 2f;
-            left = centered + (paired - centered) * shown;
-            top = systemBarTop + (playable - BOARD_HEIGHT_UNITS * unit) / 2f;
-            boardSqueezed = false;
-        } else {
-            float limit = Math.min(bigDisplay ? scale * 1.6f : scale * 1.12f, usableWidth / 252f);
-            float area = Math.max(0f, playable - shown * (boardReserve + floor - bottomNow));
-            unit = Math.max(0.01f, Math.min(limit, area / (bigDisplay ? 376f : 360f)));
-            float targetArea = Math.max(0f, playable - boardReserve - (floor - bottomTarget));
-            boardSqueezed = nameOverlayOpen && boardOpen && Math.min(limit, targetArea / 360f) < base * 0.45f;
-            left = safeInsetLeft + (usableWidth - BOARD_WIDTH_UNITS * unit) / 2f;
-            top = systemBarTop + (area - BOARD_HEIGHT_UNITS * unit) / 2f;
-        }
-        boardUnit = unit;
-        boardLeft = left;
-        boardTop = top;
-        boardPanel.set(left, top, left + BOARD_WIDTH_UNITS * unit, top + BOARD_HEIGHT_UNITS * unit);
-        if (!showing) return;
-        float panelWidth = NamePanel.WIDTH_UNITS * panelUnit;
-        float middle = systemBarTop + (bottomNow - systemBarTop - panelHeight) / 2f;
-        float panelLeft = safeInsetLeft + (usableWidth - panelWidth) / 2f;
-        float panelTop = middle;
-        if (boardOpen && nameSide) {
-            panelLeft = boardPanel.right + BOARD_SIDE_GAP * unit;
-        } else if (boardOpen) {
-            float under = boardPanel.bottom + 6f * panelUnit;
-            panelTop = under + (middle - under) * hide;
-        }
+        float panelLeft = safeInsetLeft + (usableWidth - NamePanel.WIDTH_UNITS * panelUnit) / 2f;
+        float panelTop = systemBarTop + (bottomNow - systemBarTop - panelHeight) / 2f;
         panelTop = Math.max(systemBarTop, Math.min(panelTop, bottomNow - panelHeight - 4f * panelUnit));
         boardHost.placeNamePanel(Math.round(panelLeft), Math.round(panelTop), panelUnit);
     }
@@ -9628,7 +10342,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             return true;
         }
         if (!boardOpen) return false;
-        closeBoard();
+        if (boardCard != null) closeBoardCard();
+        else closeBoard();
         return true;
     }
 
@@ -9655,7 +10370,10 @@ class GameView extends View implements Choreographer.FrameCallback {
         medalAge = 0f;
         boardPressed = null;
         boardFocus = null;
-        hideBoardBubble();
+        boardViewAge = 0f;
+        boardSwitchDir = 0;
+        boardCard = null;
+        boardCursor = -1;
         if (boardHost != null) boardHost.boardVisible(true);
         showBoardView(false);
     }
@@ -9688,17 +10406,35 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
     }
 
-    private void hideBoardBubble() {
-        boardBubbleAge = 99f;
-        boardBubbleIndex = -1;
-        boardBubbleEntry = null;
-        boardTapIndex = -1;
-    }
-
     private void closeBoard() {
         if (!boardOpen || boardClosing) return;
         boardClosing = true;
         boardPressed = null;
+        boardCard = null;
+    }
+
+    private void openBoardCard(Leaderboard.Entry entry, int place) {
+        if (entry == null) return;
+        boardCard = entry;
+        boardCardPlace = place;
+        boardCardAge = 0f;
+        boardCardClosing = false;
+        long gone = Math.max(0L, Leaderboard.now() - entry.time);
+        long hours = gone / 3600000L, days = hours / 24L;
+        boardCardLines[0] = entry.time <= 0L ? "Time unknown" : hours < 1L ? "Just now" : hours == 1L ? "1 hour ago" : hours < 24L ? hours + " hours ago"
+                : days == 1L ? "Yesterday" : days < 60L ? days + " days ago" : days / 30L + " months ago";
+        boardCardLines[1] = entry.classic ? "Classic physics" : "Default physics";
+        boardCardLines[2] = entry.tv ? "On a TV, " + entry.versionLabel().toLowerCase(Locale.US) : "Game " + entry.versionLabel().toLowerCase(Locale.US);
+        boardCardLines[3] = entry.verified ? "Verified" : "Not verified yet";
+        feel(Feel.PRESS);
+        playSound(soundSwooshing);
+    }
+
+    private void closeBoardCard() {
+        if (boardCard == null || boardCardClosing) return;
+        boardCardClosing = true;
+        boardCardAge = 0f;
+        feel(Feel.BUTTON);
     }
 
     private void finishClosingBoard() {
@@ -9710,7 +10446,6 @@ class GameView extends View implements Choreographer.FrameCallback {
         boardOpen = false;
         boardClosing = false;
         boardAnim = 0f;
-        releaseBoardCache();
         if (boardHost != null) boardHost.boardVisible(false);
     }
 
@@ -9724,9 +10459,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         animateBoardStatus(glide);
         settle(keyboardSpring, Math.max(imeInset, keyboardCut), glide, 18f, 0.5f);
         settle(nameSpring, nameOverlayOpen && boardOpen ? 1f : 0f, glide, 17f, 0.002f);
-        settle(hideSpring, boardSqueezed ? 1f : 0f, glide, 20f, 0.004f);
+        settle(hideSpring, nameOverlayOpen && boardOpen ? 1f : 0f, glide, 20f, 0.004f);
         settle(dimSpring, nameOverlayOpen ? 1f : 0f, glide, 20f, 0.004f);
-        if (nameSpring[0] == 0f && boardCache != null) releaseBoardCache();
         if (boardOpen && boardOffline && !boardLoading && !boardClosing && !nameOverlayOpen) {
             boardRetrySec += step;
             if (boardRetrySec >= BOARD_RETRY_SEC) refreshBoard();
@@ -9742,23 +10476,42 @@ class GameView extends View implements Choreographer.FrameCallback {
             boardStaleMask = 0xF;
             if (boardOpen) refreshBoard();
         }
-        if (boardBubbleAge < BUBBLE_HOLD_SEC + BUBBLE_FADE_SEC) boardBubbleAge += step;
         if (boardSwitchAge < BOARD_SWITCH_SEC) boardSwitchAge += step;
         if (boardOpen || nameOverlayOpen || dimSpring[0] > 0f) layoutBoard();
         if (!boardOpen) return;
+        if (boardAnim > 0.4f && !boardClosing) boardViewAge = Math.min(99f, boardViewAge + step);
+        if (boardCard != null) {
+            boardCardAge += step;
+            if (boardCardClosing && boardCardAge >= BOARD_CARD_SEC * 0.7f) boardCard = null;
+        }
+        if (boardCursor >= 0) {
+            float pull = 1f - (float) Math.exp(-step * 24f);
+            boardCursorAt += (boardCursor - boardCursorAt) * pull;
+        }
         if (!boardDragging) {
+            float out = boardScroll < 0f ? -boardScroll : boardScroll > boardScrollMax ? boardScrollMax - boardScroll : 0f;
             if (!Float.isNaN(boardScrollTarget)) {
-                boardScroll += (boardScrollTarget - boardScroll) * Math.min(1f, step * 12f);
-                if (Math.abs(boardScrollTarget - boardScroll) < 0.5f) {
-                    boardScroll = boardScrollTarget;
+                float to = Math.max(0f, Math.min(boardScrollMax, boardScrollTarget));
+                boardScroll += (to - boardScroll) * (1f - (float) Math.exp(-step * 12f));
+                if (Math.abs(to - boardScroll) < 0.5f) {
+                    boardScroll = to;
                     boardScrollTarget = Float.NaN;
                 }
-            } else if (boardFling != 0f) {
+            } else if (out != 0f) {
+                boardFling *= (float) Math.exp(-step * 24f);
                 boardScroll += boardFling * step;
-                boardFling *= Math.max(0f, 1f - step * 4f);
-                if (Math.abs(boardFling) < boardRowStep || boardScroll <= 0f || boardScroll >= boardScrollMax) boardFling = 0f;
+                out = boardScroll < 0f ? -boardScroll : boardScroll > boardScrollMax ? boardScrollMax - boardScroll : 0f;
+                boardScroll += out * (1f - (float) Math.exp(-step * 14f));
+                if (Math.abs(out) < 0.6f) {
+                    boardScroll = Math.max(0f, Math.min(boardScrollMax, boardScroll + out));
+                    boardFling = 0f;
+                }
+            } else if (boardFling != 0f) {
+                float fade = (float) Math.exp(-step * Flick.DRAG);
+                boardScroll += boardFling * (1f - fade) / Flick.DRAG;
+                boardFling *= fade;
+                if (Math.abs(boardFling) < 6f * boardUnit) boardFling = 0f;
             }
-            boardScroll = Math.max(0f, Math.min(boardScrollMax, boardScroll));
         }
         animateBoardMotion(step);
         if (boardClosing) {
@@ -9918,9 +10671,14 @@ class GameView extends View implements Choreographer.FrameCallback {
         if (old != null && old.age > 0f && old.list == boardList(boardData, view)) settleBoardMotion(view);
         boolean shownEmpty = boardList(boardData, view).isEmpty();
         boolean entrance = boardOpen && !boardClosing && view == boardView() && shownEmpty && !boardData.loaded[view];
-        BoardMotion motion = entrance
-                ? BoardMotion.plan(null, null, 0, fresh, null, 0, true, null)
-                : BoardMotion.plan(memory.list(view), memory.mine[view], memory.rank[view], fresh, boardMineOf(board, view),
+        if (entrance) {
+            boardViewAge = 0f;
+            medalAge = 0f;
+            boardSwitchDir = 0;
+            boardMotions[view] = null;
+            return;
+        }
+        BoardMotion motion = BoardMotion.plan(memory.list(view), memory.mine[view], memory.rank[view], fresh, boardMineOf(board, view),
                         boardRankOf(board, view), false, Leaderboard.uid(prefs));
         boardMotions[view] = motion;
     }
@@ -9965,7 +10723,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (!boardClosing && boardData.loaded[view] && boardMemory != null) rememberBoardView(view);
             return;
         }
-        if (boardClosing || boardAnim < BOARD_MOTION_START) return;
+        if (boardClosing || boardAnim < BOARD_MOTION_START || boardViewAge < BOARD_SETTLE_SEC) return;
         float before = motion.age;
         motion.age += step;
         if (!motion.entrance) feelBoardMotion(motion, before);
@@ -10176,133 +10934,117 @@ class GameView extends View implements Choreographer.FrameCallback {
         boardHost.askName(Leaderboard.name(prefs), false, name -> boardRefreshPending = true);
     }
 
-    private boolean onBoardTouch(int action, int x, int y) {
+    private boolean onBoardTouch(int action, int x, int y, long time) {
         boolean ready = !boardClosing && boardAnim >= 1f && !nameOverlayOpen && nameSpring[0] < 0.02f;
+        if (boardCard != null) {
+            if (action == MotionEvent.ACTION_DOWN && ready) closeBoardCard();
+            boardPressed = null;
+            boardDragArmed = false;
+            boardDragging = false;
+            return true;
+        }
         if (action == MotionEvent.ACTION_DOWN) {
             boardFocus = null;
+            boardCursor = -1;
             menuKeys = false;
             boardPressed = !ready ? null : boardCloseRect.contains(x, y) ? boardCloseRect : boardJoinRect.contains(x, y) ? boardJoinRect
                     : boardTabAllRect.contains(x, y) ? boardTabAllRect : boardTabWeekRect.contains(x, y) ? boardTabWeekRect
                     : boardToggleRect.contains(x, y) ? boardToggleRect : boardYouRect.contains(x, y) ? boardYouRect : null;
-            boardDragArmed = ready && boardScrollMax > 0f && boardRowsRect.contains(x, y);
+            boardPressOutside = ready && !boardPanel.contains(x, y);
+            boardDragArmed = ready && boardPressed == null && boardRowsRect.contains(x, y);
             boardDragging = false;
+            boardCaught = boardDragArmed && Math.abs(boardFling) > 40f * boardUnit;
+            boardDragStartX = x;
             boardDragStartY = y;
             boardDragLastY = y;
-            boardDragLastTime = SystemClock.uptimeMillis();
+            boardFlick.clear();
+            boardFlick.add(y, time);
+            if (boardPressed != null) feel(Feel.PRESS);
             if (boardDragArmed) {
                 boardFling = 0f;
                 boardScrollTarget = Float.NaN;
             }
         } else if (action == MotionEvent.ACTION_MOVE) {
             if (boardDragArmed) {
-                if (!boardDragging && Math.abs(y - boardDragStartY) > boardRowStep * 0.4f) {
+                float slop = Math.min(5f * boardUnit, 10f * density);
+                if (!boardDragging && boardScrollMax > 0f && Math.abs(y - boardDragStartY) > slop && Math.abs(y - boardDragStartY) >= Math.abs(x - boardDragStartX) * 0.6f) {
                     boardDragging = true;
-                    boardPressed = null;
-                    boardDragLastY = y;
+                    boardDragLastY = boardDragStartY + Math.signum(y - boardDragStartY) * slop;
                 }
                 if (boardDragging) {
-                    long now = SystemClock.uptimeMillis();
-                    float moved = y - boardDragLastY;
-                    float seconds = Math.max(0.001f, (now - boardDragLastTime) / 1000f);
-                    boardScroll = Math.max(0f, Math.min(boardScrollMax, boardScroll - moved));
-                    boardFling = boardFling * 0.3f + (-moved / seconds) * 0.7f;
+                    float moved = boardDragLastY - y;
+                    float past = boardScroll < 0f ? -boardScroll : boardScroll > boardScrollMax ? boardScroll - boardScrollMax : 0f;
+                    boolean away = boardScroll < 0f && moved < 0f || boardScroll > boardScrollMax && moved > 0f;
+                    boardScroll += away ? moved * 0.5f * Math.max(0f, 1f - past / (60f * boardUnit)) : moved;
                     boardDragLastY = y;
-                    boardDragLastTime = now;
+                    boardFlick.add(y, time);
                 }
             }
         } else if (action == MotionEvent.ACTION_UP) {
             Rect pressed = boardPressed;
+            boolean dragged = boardDragging, caught = boardCaught, armed = boardDragArmed;
             boardPressed = null;
-            boolean dragged = boardDragging;
             boardDragArmed = false;
             boardDragging = false;
+            boardCaught = false;
             if (dragged) {
-                if (SystemClock.uptimeMillis() - boardDragLastTime > 80L) boardFling = 0f;
+                boardFling = boardFlick.speed(time, 45f * boardUnit, Math.min(1500f * boardUnit, boardRowsRect.height() * 5f));
                 return true;
             }
-            boardFling = 0f;
-            if (ready && boardRowsRect.contains(x, y) && (pressed == null || pressed == boardYouRect)) {
-                boardRowTapped(y);
-            } else if (ready && pressed == boardYouRect && boardYouRect.contains(x, y)) {
-                boardRowTapped(-1);
+            if (!ready || caught) return true;
+            float across = x - boardDragStartX;
+            if (pressed == null && Math.abs(across) > 50f * boardUnit && Math.abs(across) > Math.abs(y - boardDragStartY) * 2f
+                    && boardPanel.contains(boardDragStartX, boardDragStartY) && Leaderboard.configured()) {
+                int tab = across < 0f ? 0 : 1;
+                if (tab != boardTab) {
+                    playSound(soundSwooshing);
+                    switchBoard(tab, boardShowAll);
+                }
+                return true;
             }
-            if (ready && pressed != null && pressed.contains(x, y)) boardAction(pressed);
+            if (Math.abs(across) > 12f * boardUnit || Math.abs(y - boardDragStartY) > 12f * boardUnit) return true;
+            if (pressed != null) {
+                if (pressed.contains(x, y)) boardAction(pressed);
+            } else if (boardPressOutside && !boardPanel.contains(x, y)) {
+                boardAction(boardCloseRect);
+            } else {
+                int index = armed ? boardIndexAt(y) : -1;
+                for (int i = 0; i < boardPodSpots.length && index < 0; i++) if (boardPodSpots[i].contains(x, y)) index = i;
+                List<Leaderboard.Entry> entries = boardEntries();
+                if (index >= 0 && index < entries.size()) openBoardCard(entries.get(index), index + 1);
+            }
         } else if (action == MotionEvent.ACTION_CANCEL) {
             boardPressed = null;
             boardDragArmed = false;
             boardDragging = false;
+            boardCaught = false;
             boardFling = 0f;
         }
         return true;
     }
 
-    private void boardRowTapped(int y) {
-        List<Leaderboard.Entry> entries = boardEntries();
-        int index;
-        if (y < 0) {
-            index = BOARD_PINNED_ROW;
-        } else {
-            index = boardRowStep > 0f ? (int) Math.floor((y - boardRowsRect.top + boardScroll) / boardRowStep) : -1;
-            if (index < 0 || index >= entries.size()) {
-                boardTapIndex = -1;
-                return;
-            }
-        }
-        long now = SystemClock.uptimeMillis();
-        if (index == boardTapIndex && now - boardTapTime <= DOUBLE_TAP_MS) {
-            Leaderboard.Entry entry = index == BOARD_PINNED_ROW ? boardPinned : entries.get(index);
-            boardTapIndex = -1;
-            if (entry == null) return;
-            boardBubbleIndex = index;
-            boardBubbleEntry = entry;
-            boardBubbleText = entry.name + "  \u00B7  " + entry.versionLabel();
-            boardBubbleAge = 0f;
-            playSound(soundSwooshing);
-            return;
-        }
-        boardTapIndex = index;
-        boardTapTime = now;
-    }
-
-    private void drawBoardBubble(Canvas canvas, float left, float width, float rowsTop, float rowsHeight, float youTop, float unit) {
-        if (boardBubbleEntry == null || boardBubbleAge >= BUBBLE_HOLD_SEC + BUBBLE_FADE_SEC || boardBubbleText == null) return;
-        float rowTop;
-        if (boardBubbleIndex == BOARD_PINNED_ROW) {
-            if (boardPinned != boardBubbleEntry) return;
-            rowTop = youTop + 2f * unit;
-        } else {
-            List<Leaderboard.Entry> entries = boardEntries();
-            if (boardBubbleIndex < 0 || boardBubbleIndex >= entries.size() || entries.get(boardBubbleIndex) != boardBubbleEntry) return;
-            rowTop = rowsTop + boardBubbleIndex * boardRowStep - boardScroll;
-            if (rowTop < rowsTop - boardRowStep * 0.5f || rowTop > rowsTop + rowsHeight - boardRowStep * 0.5f) return;
-        }
-        float rise = Math.min(1f, boardBubbleAge / BUBBLE_FADE_IN_SEC);
-        float fall = Math.max(0f, Math.min(1f, (boardBubbleAge - BUBBLE_HOLD_SEC) / BUBBLE_FADE_SEC));
-        float alpha = rise * rise * (3f - 2f * rise) * (1f - fall * fall * (3f - 2f * fall));
-        if (alpha <= 0f) return;
-        float size = 8f * unit;
-        float pad = 6f * unit;
-        boardTextPaint.setTextSize(size);
-        boardTextPaint.setTextAlign(Paint.Align.CENTER);
-        float textWidth = Math.min(boardTextPaint.measureText(boardBubbleText), width - 30f * unit);
-        float height = size * 2.1f;
-        float centerX = left + width / 2f;
-        boolean above = rowTop - height - 2f * unit >= rowsTop - 6f * unit;
-        float centerY = above ? rowTop - height / 2f - unit + (1f - alpha) * 2f * unit
-                : rowTop + boardRowStep + height / 2f + unit - (1f - alpha) * 2f * unit;
-        boardBubbleShape.set(centerX - textWidth / 2f - pad, centerY - height / 2f, centerX + textWidth / 2f + pad, centerY + height / 2f);
-        boardPaint.setColor(faded((Math.round(Color.alpha(STATUS_PILL) * alpha) << 24) | (STATUS_PILL & 0x00FFFFFF)));
-        pixelRound(canvas, boardBubbleShape, height / 2f, boardPaint);
-        boardText(canvas, boardBubbleText, centerX, centerY + size * 0.37f, size,
-                (Math.round(255f * alpha) << 24) | 0x00FFFFFF, Paint.Align.CENTER, width - 30f * unit);
+    private int boardIndexAt(int y) {
+        if (boardRowStep <= 0f) return -1;
+        return (int) Math.floor((y - boardRowsRect.top + boardScroll) / boardRowStep) + boardPodSpots.length;
     }
 
     private void scrollBoardToMine() {
-        if (boardMineIndex < 0) return;
-        float view = BOARD_ROWS * boardRowStep;
-        float target = boardMineIndex * boardRowStep - (view - boardRowStep) / 2f;
+        if (boardMineIndex < boardPodSpots.length) return;
+        showBoardRow(boardMineIndex, true);
+    }
+
+    private void showBoardRow(int index, boolean centre) {
+        if (index < boardPodSpots.length) {
+            boardScrollTarget = 0f;
+            boardFling = 0f;
+            return;
+        }
+        float view = boardRowsRect.height();
+        float rowTop = (index - boardPodSpots.length) * boardRowStep;
+        float from = Float.isNaN(boardScrollTarget) ? boardScroll : boardScrollTarget;
+        float to = centre ? rowTop - (view - boardRowStep) / 2f : rowTop < from ? rowTop : rowTop + boardRowStep > from + view ? rowTop + boardRowStep - view : from;
         boardFling = 0f;
-        boardScrollTarget = Math.max(0f, Math.min(boardScrollMax, target));
+        boardScrollTarget = Math.max(0f, Math.min(boardScrollMax, to));
     }
 
     boolean scrollBoard(float rows) {
@@ -10326,7 +11068,17 @@ class GameView extends View implements Choreographer.FrameCallback {
             float width = boardTextPaint.measureText(text);
             if (width > maxWidth) boardTextPaint.setTextSize(size * maxWidth / width);
         }
+        if (uiLit && size > 10.5f * boardShadowUnit() && Color.alpha(color) > 200) {
+            boardTextPaint.setColor(faded(0x48201028));
+            float down = Math.max(1f, size * 0.075f);
+            canvas.drawText(text, x - down * 0.4f, y + down, boardTextPaint);
+            boardTextPaint.setColor(faded(color));
+        }
         canvas.drawText(text, x, y, boardTextPaint);
+    }
+
+    private float boardShadowUnit() {
+        return Math.max(1f, baseBoardUnit());
     }
 
     private void boardButton(Canvas canvas, Rect rect, String label, float unit) {
@@ -10544,57 +11296,77 @@ class GameView extends View implements Choreographer.FrameCallback {
     private void drawMovingRows(Canvas canvas, BoardMotion motion, List<Leaderboard.Entry> entries, float left, float width, float rowsTop,
             float rowsHeight, float unit) {
         float rowHeight = BOARD_ROW_HEIGHT * unit;
+        int skip = boardPodSpots.length;
         int count = Math.min(entries.size(), motion.from.length);
         float savedAlpha = boardAlpha;
         for (int layer = 0; layer < 3; layer++) {
-            for (int row = 0; row < count; row++) {
+            for (int row = skip; row < count; row++) {
                 if (motion.layer(row) != layer) continue;
                 float at = motion.rowAt(row);
-                float top = rowsTop + at * rowHeight - boardScroll;
+                float top = rowsTop + (at - skip) * rowHeight - boardScroll;
                 if (top >= rowsTop + rowsHeight || top + rowHeight <= rowsTop) continue;
                 float enter = motion.enter(row);
                 if (enter <= 0f) continue;
                 styleBoardRow(motion, row);
-                String rank = motion.moving(row) ? String.valueOf(Math.max(1, Math.round(at) + 1)) : String.valueOf(row + 1);
-                boardAlpha = savedAlpha * enter;
+                String rank = placeLabel(motion.moving(row) ? Math.max(1, Math.round(at) + 1) : row + 1);
                 boolean shifted = enter < 1f || boardRowLift > 0f;
+                canvas.save();
+                boardAlpha = savedAlpha * enter * enterBoardRow(canvas, row - skip, unit);
                 if (shifted) {
-                    canvas.save();
                     if (enter < 1f) canvas.translate((1f - enter) * (motion.newcomer[row] ? 18f : 10f) * unit, 0f);
                     if (boardRowLift > 0f) {
                         float grow = 1f + 0.035f * boardRowLift;
                         canvas.scale(grow, grow, left + width / 2f, top + rowHeight / 2f);
                     }
                 }
-                boardRow(canvas, entries.get(row), rank, left, width, top, unit, row == boardMineIndex);
-                if (shifted) canvas.restore();
+                if (boardAlpha > 0.004f) {
+                    boardRowCard(canvas, left, width, top, unit, row);
+                    boardRow(canvas, entries.get(row), rank, left, width, top, unit, row == boardMineIndex);
+                }
+                canvas.restore();
                 boardAlpha = savedAlpha;
                 plainBoardRow();
             }
         }
     }
 
-    private void drawBoardSkeleton(Canvas canvas, float left, float width, float rowsTop, float unit) {
+    private float enterBoardRow(Canvas canvas, int row, float unit) {
+        float seen = row - (float) Math.floor(boardScroll / Math.max(1f, boardRowStep));
+        float t = clamp01((boardViewAge - 0.1f - Math.max(0f, seen) * 0.032f) / 0.3f);
+        if (t >= 1f) return 1f;
+        float left = 1f - t;
+        float eased = 1f - left * left * left;
+        if (boardSwitchDir != 0) canvas.translate((1f - eased) * 46f * unit * boardSwitchDir, 0f);
+        else canvas.translate(0f, (1f - eased) * 15f * unit);
+        return eased;
+    }
+
+    private void boardRowCard(Canvas canvas, float left, float width, float top, float unit, int row) {
+        slab(canvas, left + 6f * unit, top + 0.75f * unit, left + width - 9f * unit, top + BOARD_ROW_HEIGHT * unit - 0.75f * unit, Math.max(1f, pixelOf(unit) * 0.5f),
+                row % 2 == 0 ? 0x90F8F0B0 : 0x40F8F0B0);
+        polish(canvas, left + 6f * unit, top + 1.5f * unit, left + width - 9f * unit, top + BOARD_ROW_HEIGHT * unit - 1.5f * unit, row % 2 == 0 ? 0.32f : 0.2f);
+    }
+
+    private void drawBoardSkeleton(Canvas canvas, float left, float width, float rowsTop, float rowsHeight, float unit) {
         float rowHeight = BOARD_ROW_HEIGHT * unit;
-        for (int row = 0; row < BOARD_ROWS; row++) {
+        int rows = (int) Math.ceil(rowsHeight / rowHeight);
+        for (int row = 0; row < rows; row++) {
             float wave = 0.5f + 0.5f * (float) Math.sin(boardShine * 5.5f - row * 0.55f);
-            float fade = 1f - row / (float) (BOARD_ROWS + 2);
+            float fade = 1f - row / (float) (rows + 2);
             int color = scaleAlpha(BOARD_DARK, (0.07f + 0.08f * wave) * fade);
-            boardPaint.setColor(faded(color));
+            float px = Math.max(1f, pixelOf(unit) * 0.5f);
             float top = rowsTop + row * rowHeight;
-            canvas.drawCircle(left + 23f * unit, top + 9.5f * unit, 5f * unit, boardPaint);
+            slab(canvas, left + 17f * unit, top + 4.5f * unit, left + 29f * unit, top + 14.5f * unit, px, color);
             float nameWidth = (58f + ((row * 37) % 5) * 11f) * unit;
-            boardShape.set(left + 37f * unit, top + 6f * unit, left + 37f * unit + nameWidth, top + 13f * unit);
-            pixelRound(canvas, boardShape, unit * 3.5f, boardPaint);
+            slab(canvas, left + 37f * unit, top + 6f * unit, left + 37f * unit + nameWidth, top + 13f * unit, px, color);
             float scoreWidth = (16f + ((row * 3) % 3) * 5f) * unit;
-            boardShape.set(left + width - 13f * unit - scoreWidth, top + 5.5f * unit, left + width - 13f * unit, top + 13.5f * unit);
-            pixelRound(canvas, boardShape, unit * 3.5f, boardPaint);
+            slab(canvas, left + width - 13f * unit - scoreWidth, top + 5.5f * unit, left + width - 13f * unit, top + 13.5f * unit, px, color);
         }
     }
 
     private void drawBoardProgress(Canvas canvas, float left, float width, float rowsTop, float unit) {
-        float trackLeft = left + 14f * unit;
-        float track = width - 28f * unit;
+        float trackLeft = left;
+        float track = width;
         float top = rowsTop - 3.4f * unit;
         float bottom = top + 1.6f * unit;
         boardPaint.setColor(faded(scaleAlpha(BOARD_DARK, 0.12f)));
@@ -10711,19 +11483,21 @@ class GameView extends View implements Choreographer.FrameCallback {
     }
 
     private void boardToggle(Canvas canvas, Rect rect, float unit) {
-        float box = 9f * unit;
-        float drop = boardPressed == rect ? unit : 0f;
-        float boxLeft = rect.left + unit;
-        float boxTop = rect.exactCenterY() - box / 2f + drop;
-        boardShape.set(boxLeft, boxTop, boxLeft + box, boxTop + box);
-        boardPaint.setColor(faded(BOARD_DARK));
-        pixelRound(canvas, boardShape, unit * 2f, boardPaint);
-        boardShape.inset(unit * 1.2f, unit * 1.2f);
-        boardPaint.setColor(faded(Color.WHITE));
-        pixelRound(canvas, boardShape, unit * 1.2f, boardPaint);
-        if (boardShowAll) drawSprite(canvas, SP_CHECK, boxLeft + box / 2f, boxTop + box / 2f - unit, 11f * unit, 1f);
-        boardText(canvas, "SHOW UNVERIFIED", boxLeft + box + 4f * unit, rect.exactCenterY() + 2.6f * unit + drop, 7f * unit, BOARD_DARK,
-                Paint.Align.LEFT, rect.right - (boxLeft + box + 4f * unit));
+        float px = pixelOf(unit);
+        boolean pressed = boardPressed == rect;
+        pixelKey(canvas, rect.left, rect.top, rect.right, rect.bottom, "", unit, pressed, false, boardShowAll ? 0xFFE3F2C0 : Color.WHITE, BOARD_DARK);
+        float drop = pressed ? 2f * px : 0f;
+        float box = 10f * unit;
+        float middle = rect.exactCenterY() - px + drop;
+        boardTextPaint.setTextSize(7.2f * unit);
+        float room = rect.width() - box - 16f * unit;
+        float text = Math.min(room, boardTextPaint.measureText("UNVERIFIED"));
+        float at = rect.exactCenterX() - (box + 5f * unit + text) / 2f;
+        float fine = Math.max(1f, px * 0.5f);
+        slab(canvas, at, middle - box / 2f, at + box, middle + box / 2f, fine, BOARD_DARK);
+        slab(canvas, at + px, middle - box / 2f + px, at + box - px, middle + box / 2f - px, fine, boardShowAll ? 0xFFBFE49A : 0xFFF4EFD2);
+        if (boardShowAll) drawSprite(canvas, SP_CHECK, at + box / 2f, middle - unit, 11f * unit, 1f);
+        boardText(canvas, "UNVERIFIED", at + box + 5f * unit, middle + 2.7f * unit, 7.2f * unit, BOARD_DARK, Paint.Align.LEFT, room);
     }
 
     private void drawBoard(Canvas canvas) {
@@ -10748,106 +11522,19 @@ class GameView extends View implements Choreographer.FrameCallback {
             eased = 1f + (back + 1f) * x * x * x + back * x * x;
             boardAlpha = Math.min(1f, t * 1.8f);
         }
-        float panelScale = 0.82f + 0.18f * eased;
+        float panelScale = 0.9f + 0.1f * eased;
 
         layoutBoard();
         drawBackdrop(canvas, boardAlpha);
         float fade = 1f - Math.max(0f, Math.min(1f, hideSpring[0]));
-        if (fade <= 0f) {
-            boardCached = false;
-            return;
-        }
-        boolean still = boardAnim >= 1f && !boardClosing;
-        boolean reshaped = nameSpring[0] > 0f && (!nameSide || sideFit < 1f);
-        boolean idle = !boardLoading && currentBoardMotion() == null && boardSwitchAge >= BOARD_SWITCH_SEC;
-        if (still && reshaped && idle && drawBoardCached(canvas, fade)) return;
-        boardCached = false;
+        if (fade <= 0f) return;
+        boardAlpha *= fade;
         canvas.save();
         canvas.scale(panelScale, panelScale, boardPanel.centerX(), boardPanel.centerY());
-        canvas.translate(0f, (1f - eased) * 24f * boardUnit);
-        drawBoardContent(canvas, boardLeft, boardTop, boardUnit);
+        canvas.translate(0f, (1f - eased) * 46f * boardUnit + (1f - fade) * 14f * boardUnit);
+        drawBoardContent(canvas);
         canvas.restore();
-    }
-
-    private Rect boardRect(int index) {
-        switch (index) {
-            case 0: return boardCloseRect;
-            case 1: return boardJoinRect;
-            case 2: return boardTabAllRect;
-            case 3: return boardTabWeekRect;
-            case 4: return boardToggleRect;
-            case 5: return boardRowsRect;
-            default: return boardYouRect;
-        }
-    }
-
-    private boolean drawBoardCached(Canvas canvas, float fade) {
-        float base = baseBoardUnit();
-        float pixels = BOARD_WIDTH_UNITS * base * BOARD_HEIGHT_UNITS * base;
-        float unit = base * Math.min(1f, (float) Math.sqrt(BOARD_CACHE_PIXELS / Math.max(1f, pixels)));
-        int margin = (int) Math.ceil(2f * unit);
-        int width = (int) Math.ceil(BOARD_WIDTH_UNITS * unit) + margin * 2;
-        int height = (int) Math.ceil(BOARD_HEIGHT_UNITS * unit) + margin * 2;
-        if (boardCache == null || boardCache.getWidth() != width || boardCache.getHeight() != height) {
-            releaseBoardCache();
-            try {
-                boardCache = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-                boardCacheCanvas = new Canvas(boardCache);
-            } catch (OutOfMemoryError | RuntimeException e) {
-                boardCache = null;
-                boardCacheCanvas = null;
-                return false;
-            }
-        }
-        long key = 17L;
-        key = key * 31L + System.identityHashCode(boardData);
-        key = key * 31L + boardDataVersion;
-        key = key * 31L + (boardBubbleAge < BUBBLE_HOLD_SEC + BUBBLE_FADE_SEC ? Float.floatToIntBits(boardBubbleAge) : 0);
-        key = key * 31L + (boardNote == null ? 0 : boardNote.hashCode());
-        key = key * 31L + (boardLoading ? 1 : 2);
-        key = key * 31L + (boardOffline ? 1 : 2);
-        key = key * 31L + boardTab;
-        key = key * 31L + (boardShowAll ? 1 : 2);
-        key = key * 31L + Float.floatToIntBits(boardScroll);
-        key = key * 31L + Float.floatToIntBits(unit);
-        key = key * 31L + Leaderboard.uid(prefs).hashCode();
-        key = key * 31L + (boardPressed == null ? 0 : System.identityHashCode(boardPressed));
-        if (key == 0L) key = 1L;
-        if (key != boardCacheKey) {
-            for (int i = 0; i < 7; i++) {
-                Rect rect = boardRect(i);
-                boardRectScratch[i * 4] = rect.left;
-                boardRectScratch[i * 4 + 1] = rect.top;
-                boardRectScratch[i * 4 + 2] = rect.right;
-                boardRectScratch[i * 4 + 3] = rect.bottom;
-            }
-            float scroll = boardScroll, scrollMax = boardScrollMax, rowStep = boardRowStep, alpha = boardAlpha;
-            boardScroll = scroll * unit / base;
-            boardAlpha = 1f;
-            boardCache.eraseColor(Color.TRANSPARENT);
-            drawBoardContent(boardCacheCanvas, margin, margin, unit);
-            boardScroll = scroll;
-            boardScrollMax = scrollMax;
-            boardRowStep = rowStep;
-            boardAlpha = alpha;
-            for (int i = 0; i < 7; i++) {
-                boardRect(i).set(boardRectScratch[i * 4], boardRectScratch[i * 4 + 1], boardRectScratch[i * 4 + 2], boardRectScratch[i * 4 + 3]);
-            }
-            boardCacheKey = key;
-            boardCacheUnit = unit;
-            boardCacheMargin = margin;
-        }
-        if (boardCachePaint == null) {
-            boardCachePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            boardCachePaint.setFilterBitmap(true);
-        }
-        float ratio = boardUnit / boardCacheUnit;
-        boardCacheDest.set(boardLeft - boardCacheMargin * ratio, boardTop - boardCacheMargin * ratio,
-                boardLeft + (width - boardCacheMargin) * ratio, boardTop + (height - boardCacheMargin) * ratio);
-        boardCachePaint.setAlpha(Math.round(255f * fade * Math.max(0f, Math.min(1f, boardAlpha))));
-        canvas.drawBitmap(boardCache, null, boardCacheDest, boardCachePaint);
-        boardCached = true;
-        return true;
+        if (boardCard != null) drawBoardCard(canvas, boardUnit);
     }
 
     private static final String[] PLACE_LABELS = new String[128];
@@ -10858,13 +11545,14 @@ class GameView extends View implements Choreographer.FrameCallback {
         return PLACE_LABELS[place];
     }
 
-    private void drawBoardBody(Canvas canvas, float left, float width, float rowsTop, float unit) {
+    private void drawBoardBody(Canvas canvas) {
+        float unit = boardRowUnit;
+        float left = boardList.left, width = boardList.width();
+        float rowsTop = boardList.top, rowsHeight = boardList.height();
         float rowHeight = BOARD_ROW_HEIGHT * unit;
+        int skip = boardPodSpots.length;
         String own = Leaderboard.uid(prefs);
         List<Leaderboard.Entry> entries = boardEntries();
-        Leaderboard.Entry mine = boardMine();
-        int rank = boardRank();
-        float rowsHeight = BOARD_ROWS * rowHeight;
         int count = entries.size();
         if (entries != boardIndexed) {
             boardIndexed = entries;
@@ -10877,124 +11565,409 @@ class GameView extends View implements Choreographer.FrameCallback {
             }
         }
         boardRowStep = rowHeight;
-        boardScrollMax = Math.max(0f, (count - BOARD_ROWS) * rowHeight);
-        boardScroll = Math.max(0f, Math.min(boardScrollMax, boardScroll));
+        boardScrollMax = Math.max(0f, (count - skip) * rowHeight - rowsHeight);
+        float loose = boardDragging || boardScroll < 0f || boardFling != 0f ? 80f * unit : 0f;
+        boardScroll = Math.max(-loose, Math.min(boardScrollMax + 80f * unit, boardScroll));
         boardRowsRect.set((int) left, (int) rowsTop, (int) (left + width), (int) (rowsTop + rowsHeight));
+        BoardMotion motion = currentBoardMotion();
+        boolean waiting = count == 0 && boardLoading && !boardOffline;
+        if (count > 0 || waiting) drawPodium(canvas, entries, motion, waiting, boardUnit);
+        else for (RectF spot : boardPodSpots) spot.set(0f, 0f, 0f, 0f);
         canvas.save();
         canvas.clipRect(left, rowsTop, left + width, rowsTop + rowsHeight);
-        BoardMotion motion = currentBoardMotion();
         if (motion == null) {
-            int first = Math.max(0, (int) (boardScroll / rowHeight));
-            int last = Math.min(count, first + BOARD_ROWS + 1);
+            float keep = boardAlpha;
+            int first = skip + Math.max(0, (int) (boardScroll / rowHeight));
+            int last = Math.min(count, first + (int) Math.ceil(rowsHeight / rowHeight) + 1);
             for (int row = first; row < last; row++) {
-                boardRow(canvas, entries.get(row), placeLabel(row + 1), left, width, rowsTop + row * rowHeight - boardScroll, unit,
-                        row == boardMineIndex);
+                float top = rowsTop + (row - skip) * rowHeight - boardScroll;
+                canvas.save();
+                boardAlpha = keep * enterBoardRow(canvas, row - skip, unit);
+                if (boardAlpha > 0.004f) {
+                    boardRowCard(canvas, left, width, top, unit, row);
+                    boardRow(canvas, entries.get(row), placeLabel(row + 1), left, width, top, unit, row == boardMineIndex);
+                }
+                canvas.restore();
+                boardAlpha = keep;
             }
         } else {
             drawMovingRows(canvas, motion, entries, left, width, rowsTop, rowsHeight, unit);
         }
-        if (count == 0 && boardLoading && !boardOffline) drawBoardSkeleton(canvas, left, width, rowsTop, unit);
+        if (waiting) drawBoardSkeleton(canvas, left, width, rowsTop, rowsHeight, unit);
+        else if (count > 0 && count <= skip && !boardLoading) {
+            float middle = rowsTop + Math.min(rowsHeight / 2f, 40f * unit);
+            boardText(canvas, "PLENTY OF ROOM HERE", left + width / 2f, middle, 9f * unit, BOARD_ORANGE, Paint.Align.CENTER, width - 24f * unit);
+            boardText(canvas, "Play a round to take the next spot", left + width / 2f, middle + 12f * unit, 7f * unit, BOARD_DARK, Paint.Align.CENTER, width - 24f * unit);
+        }
+        if (boardCursor >= skip && boardCursor < count && !boardClosing) {
+            float top = rowsTop + (Math.max(skip, boardCursorAt) - skip) * rowHeight - boardScroll;
+            float beat = (float) Math.sin(coinTime * 6f) * pixelOf(unit) * 0.5f;
+            pixelCorners(canvas, left + 5f * unit - beat, top - beat, left + width - 8f * unit + beat, top + rowHeight + beat, pixelOf(unit), BOARD_ORANGE);
+        }
+        float shade = Math.min(1f, Math.max(0f, boardScroll) / (10f * unit));
+        if (shade > 0f) {
+            boardPaint.setColor(faded(scaleAlpha(0x38543847, shade)));
+            canvas.drawRect(left + 6f * unit, rowsTop, left + width - 9f * unit, rowsTop + pixelOf(unit), boardPaint);
+        }
         canvas.restore();
-        if (boardLoading && Leaderboard.configured()) drawBoardProgress(canvas, left, width, rowsTop, unit);
         if (boardScrollMax > 0f) {
             float trackTop = rowsTop + 2f * unit;
             float track = rowsHeight - 4f * unit;
-            float thumb = Math.max(14f * unit, track * BOARD_ROWS / count);
-            float thumbTop = trackTop + (track - thumb) * (boardScroll / boardScrollMax);
-            float barRight = left + width - 5f * unit;
-            boardPaint.setColor(faded(BOARD_DIVIDER));
-            boardShape.set(barRight - 2.5f * unit, trackTop, barRight, trackTop + track);
-            pixelRound(canvas, boardShape, unit * 1.25f, boardPaint);
-            boardPaint.setColor(faded(BOARD_DARK));
-            boardShape.set(barRight - 2.5f * unit, thumbTop, barRight, thumbTop + thumb);
-            pixelRound(canvas, boardShape, unit * 1.25f, boardPaint);
+            float thumb = Math.max(14f * unit, track * rowsHeight / (rowsHeight + boardScrollMax));
+            float thumbTop = trackTop + (track - thumb) * clamp01(boardScroll / boardScrollMax);
+            float barRight = left + width - 3f * unit;
+            float px = Math.max(1f, pixelOf(unit) * 0.5f);
+            slab(canvas, barRight - 3f * unit, trackTop, barRight, trackTop + track, px, BOARD_DIVIDER);
+            slab(canvas, barRight - 3f * unit, thumbTop, barRight, thumbTop + thumb, px, boardDragging ? BOARD_ORANGE : BOARD_DARK);
         }
-        float youTop = rowsTop + rowsHeight;
-        boardYouRect.setEmpty();
-        boardPinned = null;
-        if (!boardLoading || count > 0) {
-            float mineTop = boardMineIndex * rowHeight - boardScroll;
-            boolean hidden = boardMineIndex >= 0 && (mineTop < -rowHeight * 0.5f || mineTop > rowsHeight - rowHeight * 0.5f);
-            Leaderboard.Entry pinned = null;
-            String place = null;
-            if (hidden) {
-                pinned = entries.get(boardMineIndex);
-                place = "#" + (boardMineIndex + 1);
-                boardYouRect.set((int) left, (int) youTop, (int) (left + width), (int) (youTop + rowHeight + 2f * unit));
-            } else if (boardMineIndex < 0 && mine != null && mine.score > 0) {
-                pinned = mine;
-                place = rank > 0 ? "#" + rank : "-";
-            }
-            boardPinned = pinned;
-            if (pinned != null) {
-                boardPaint.setColor(faded(BOARD_DIVIDER));
-                boardShape.set(left + 12f * unit, youTop + unit, left + width - 12f * unit, youTop + unit * 1.8f);
-                canvas.drawRect(boardShape, boardPaint);
-                float drop = boardPressed == boardYouRect ? unit : 0f;
-                if (motion != null) {
-                    if (hidden) {
-                        styleBoardRow(motion, boardMineIndex);
-                        boardRowLift = 0f;
-                    } else {
-                        if (motion.mineFromScore >= 0) {
-                            boardRowShown = motion.mineScoreAt();
-                            boardRowHot = motion.mineCountSec > 0f && motion.age < BOARD_COUNT_DELAY + motion.mineCountSec ? (motion.age >= 0f ? 1f : 0f) : 0f;
-                            boardRowGlow = BoardMotion.glowAt(motion.age, 0f, BOARD_COUNT_DELAY + motion.mineCountSec);
-                            boardRowPop = BoardMotion.popAt(motion.age, BOARD_COUNT_DELAY + motion.mineCountSec);
-                            float gain = motion.age < BOARD_COUNT_DELAY ? -1f : (motion.age - BOARD_COUNT_DELAY) / BOARD_GAIN_SEC;
-                            boardRowGainAge = gain >= 1f ? -1f : gain;
-                            boardRowGain = motion.mineScore - motion.mineFromScore;
-                        }
-                        if (motion.mineFromRank > 0) {
-                            place = "#" + motion.mineRankAt();
-                            boardRowArrow = motion.mineToRank < motion.mineFromRank ? 1 : -1;
-                            boardRowArrowAlpha = motion.arrowAlpha(true);
-                        }
-                    }
-                }
-                boardRow(canvas, pinned, place, left, width, youTop + 2f * unit + drop, unit, true);
-                plainBoardRow();
-            }
-        }
+        drawBoardMine(canvas, entries, motion, boardUnit);
+    }
 
-        drawBoardBubble(canvas, left, width, rowsTop, rowsHeight, youTop, unit);
+    private static float landing(float t) {
+        if (t <= 0f) return 0f;
+        if (t >= 1f) return 1f;
+        if (t < 0.55f) return t / 0.55f * (t / 0.55f);
+        float x = (t - 0.55f) / 0.45f;
+        return 1f - 0.2f * (float) Math.sin(x * Math.PI) * (1f - x * 0.4f);
+    }
+
+    private void drawPodium(Canvas canvas, List<Leaderboard.Entry> entries, BoardMotion motion, boolean waiting, float unit) {
+        float px = pixelOf(unit);
+        float l = boardPod.left, r = boardPod.right, floor = boardPod.bottom - 10f * unit;
+        float column = Math.min((r - l) / 3f, 84f * unit);
+        float middle = (l + r) / 2f;
+        float low = 32f * unit;
+        float high = Math.max(low + 12f * unit, boardPod.height() - 60f * unit);
+        float keep = boardAlpha;
+        for (int place : POD_PLACES) {
+            float x = Math.round(middle + (place == 0 ? 0f : place == 1 ? -column : column));
+            float half = Math.round(column / 2f - 1.5f * unit);
+            float delay = 0.04f + (2 - place) * 0.11f;
+            float age = boardViewAge - delay;
+            float rise = waiting ? 1f : backOut(clamp01(age / 0.4f), 1.3f);
+            float tall = Math.max(px * 4f, (place == 0 ? high : place == 1 ? (low + high) / 2f : low) * rise);
+            float blockTop = Math.round(floor - tall);
+            boardAlpha = keep * clamp01(age * 8f);
+            boardPodSpots[place].set(x - column / 2f, boardPod.top, x + column / 2f, boardPod.bottom);
+            Leaderboard.Entry entry = place < entries.size() ? entries.get(place) : null;
+            int face = waiting ? mixColor(BOARD_TAB_IDLE, POD_FACE[place], 0.25f + 0.2f * (float) Math.sin(boardShine * 5f - place)) : POD_FACE[place];
+            if (uiLit && place == 0 && !waiting) gleam.shine(canvas, x, blockTop - 16f * unit, 50f * unit, coinTone(), 0.5f + 0.1f * (float) Math.sin(boardShine * 2f));
+            lift(canvas, x - half, blockTop + 6f * unit, x + half, floor + px, 7f * unit, 0.7f);
+            slab(canvas, x - half, blockTop, x + half, floor + px, px, BOARD_DARK);
+            boardPaint.setColor(faded(POD_SHADE[place]));
+            canvas.drawRect(x - half + px, blockTop + 2f * px, x + half - px, floor, boardPaint);
+            boardPaint.setColor(faded(face));
+            canvas.drawRect(x - half + px * 3f, blockTop + 4f * px, x + half - px * 3f, floor, boardPaint);
+            boardPaint.setColor(faded(POD_LIGHT[place]));
+            canvas.drawRect(x - half + px * 2f, blockTop + px, x + half - px * 2f, blockTop + px * 3f, boardPaint);
+            polish(canvas, x - half + px, blockTop + px * 3f, x + half - px, floor, 0.8f);
+            if (waiting) {
+                boardAlpha = keep;
+                continue;
+            }
+            medal(canvas, place + 1, x, blockTop + 11.5f * unit, unit);
+            if (entry == null) {
+                boardText(canvas, "OPEN SPOT", x, blockTop - 6f * unit, 7f * unit, BOARD_DARK, Paint.Align.CENTER, column - 6f * unit);
+                boardAlpha = keep;
+                continue;
+            }
+            float drop = landing(clamp01((age - 0.24f) / 0.38f));
+            float seen = clamp01((age - 0.22f) / 0.1f);
+            boolean moving = motion != null && place < motion.from.length;
+            if (moving) {
+                styleBoardRow(motion, place);
+                if (!Float.isNaN(motion.from[place]) || motion.newcomer[place]) {
+                    float again = clamp01(motion.age / 0.5f);
+                    drop = Math.min(drop, landing(again));
+                    seen = Math.min(seen, clamp01(motion.age / 0.12f));
+                }
+            }
+            Shop.Item[] look = lookOf(entry);
+            Shop.Item hat = look == null ? null : look[Shop.HAT];
+            float pixel = Math.max(1f, Math.round((place == 0 ? 1.5f : 1.3f) * unit));
+            float phase = (boardShine + place * 0.9f) % 2.7f;
+            float hop = phase < 0.42f && drop >= 1f ? (float) Math.sin(phase / 0.42f * Math.PI) * 4f * unit : 0f;
+            boolean flap = drop < 1f || phase < 0.42f;
+            float birdY = blockTop - BirdArt.TALL * pixel / 2f + pixel - hop - (1f - drop) * 34f * unit;
+            boardAlpha = keep * seen;
+            boardPaint.setColor(faded(scaleAlpha(0x40301828, 0.4f + 0.6f * drop)));
+            canvas.drawRect(x - 6f * pixel, blockTop, x + 6f * pixel, blockTop + px, boardPaint);
+            plainBird = entry.uid == null ? 0 : (entry.uid.hashCode() & 0x7FFFFFFF) % unscaledAllBirdBitmaps.length;
+            drawStyledBird(canvas, look == null ? null : look[Shop.SKIN], hat, x, birdY, pixel, flap ? (int) (boardShine * 14f) % 3 : 1, 0f, 1f, boardShine);
+            plainBird = -1;
+
+            boolean mine = place == boardMineIndex;
+            float shown = clamp01((age - 0.34f) / 0.2f);
+            float grow = Math.max(0.05f, backOut(shown, 1.8f));
+            float plateBottom = blockTop - BirdArt.TALL * pixel - (hat == null ? 1.5f : 8f) * unit;
+            float plateTop = plateBottom - 13.5f * unit;
+            boardAlpha = keep * clamp01(shown * 3f);
+            canvas.save();
+            canvas.scale(grow, grow, x, plateBottom);
+            float pl = x - column / 2f + unit, pr = x + column / 2f - unit;
+            slab(canvas, pl, plateTop, pr, plateBottom, px, mine ? BOARD_ORANGE : BOARD_DARK);
+            slab(canvas, pl + px, plateTop + px, pr - px, plateBottom - px, px, BOARD_PANEL_EDGE);
+            int seed = entry.uid == null ? 0 : entry.uid.hashCode();
+            boolean dark = false;
+            if (look != null) {
+                dark = look[Shop.ROW] != null && look[Shop.ROW].dark();
+                lookBackground(canvas, look[Shop.ROW], pl + px, plateTop + px, pr - px, plateBottom - px, unit, seed);
+                lookGlow(canvas, look[Shop.GLOW], pl + px, plateTop + px, pr - px, plateBottom - px, unit);
+            }
+            float nameX = x, room = pr - pl - 7f * unit, base = plateBottom - 4f * unit;
+            if (look != null && look[Shop.BADGE] != null) {
+                drawBadge(canvas, look[Shop.BADGE].effect, pl + 7f * unit, (plateTop + plateBottom) / 2f, unit * 0.8f);
+                nameX += 4.5f * unit;
+                room -= 10f * unit;
+            }
+            if (look != null && look[Shop.NAME] != null) {
+                lookText(canvas, look[Shop.NAME], entry.name, nameX, base, 8.6f * unit, Paint.Align.CENTER, room, seed);
+            } else {
+                boardText(canvas, entry.name, nameX, base, 8.6f * unit, dark ? Color.WHITE : BOARD_DARK, Paint.Align.CENTER, room);
+            }
+            if (look != null && look[Shop.MOTION] != null) {
+                canvas.save();
+                canvas.clipRect(pl + px, plateTop + px, pr - px, plateBottom - px);
+                lookMotion(canvas, look[Shop.MOTION], pl + px, plateTop + px, pr - px, plateBottom - px, unit, seed);
+                canvas.restore();
+            }
+            canvas.restore();
+
+            boardAlpha = keep * clamp01((age - 0.2f) / 0.2f);
+            int value = moving && boardRowShown >= 0 ? boardRowShown : entry.score;
+            String score = placeLabel(value);
+            float size = 11.5f * unit;
+            boardTextPaint.setTextSize(size);
+            float wide = boardTextPaint.measureText(score);
+            float scoreX = x + (entry.verified ? 6f * unit : 0f);
+            float scoreBase = blockTop + 29.5f * unit;
+            float pop = 1f + 0.3f * boardRowPop;
+            canvas.save();
+            canvas.scale(pop, pop, scoreX, scoreBase - 4f * unit);
+            boardText(canvas, score, scoreX, scoreBase, size, BOARD_DARK, Paint.Align.CENTER, 0f);
+            canvas.restore();
+            if (entry.verified) verifiedBadge(canvas, scoreX - wide / 2f - 7f * unit, scoreBase - 4f * unit, unit);
+            float tags = (entry.classic ? 30f : 0f) + (entry.tv ? 14f : 0f) + (entry.classic && entry.tv ? 2f : 0f);
+            float at = x - tags * unit / 2f;
+            float tagTop = floor + 2.5f * unit;
+            if (entry.classic) {
+                slab(canvas, at, tagTop, at + 30f * unit, tagTop + 7.5f * unit, Math.max(1f, px * 0.5f), BOARD_ORANGE);
+                boardText(canvas, "CLASSIC", at + 15f * unit, tagTop + 5.8f * unit, 5.6f * unit, Color.WHITE, Paint.Align.CENTER, 27f * unit);
+                at += 32f * unit;
+            }
+            if (entry.tv) {
+                slab(canvas, at, tagTop, at + 14f * unit, tagTop + 7.5f * unit, Math.max(1f, px * 0.5f), BOARD_TV);
+                boardText(canvas, "TV", at + 7f * unit, tagTop + 5.8f * unit, 5.6f * unit, Color.WHITE, Paint.Align.CENTER, 12f * unit);
+            }
+            plainBoardRow();
+            boardAlpha = keep;
+            if (place == boardCursor && !boardClosing) {
+                float beat = (float) Math.sin(coinTime * 6f) * px * 0.5f;
+                pixelCorners(canvas, x - column / 2f - beat, Math.max(boardPod.top, plateTop - 2f * unit) - beat, x + column / 2f + beat, floor + unit + beat, px, BOARD_ORANGE);
+            }
+        }
+        boardAlpha = keep;
+        boardPaint.setColor(faded(BOARD_DARK));
+        canvas.drawRect(middle - column * 1.5f - 3f * unit, floor, middle + column * 1.5f + 3f * unit, floor + px, boardPaint);
+    }
+
+    private void boardGoal(List<Leaderboard.Entry> entries, Leaderboard.Entry mine) {
+        if (mine == boardGoalMine && entries == boardGoalList && boardMineIndex == boardGoalRank) return;
+        boardGoalMine = mine;
+        boardGoalList = entries;
+        boardGoalRank = boardMineIndex;
+        boardGoalShare = -1f;
+        if (mine == null || mine.score <= 0) {
+            boardGoalText = "Score " + BOARD_MIN_SCORE + " or more to get on the board";
+            return;
+        }
+        if (boardMineIndex == 0) {
+            boardGoalText = "You're in first place!";
+            boardGoalShare = 1f;
+            return;
+        }
+        Leaderboard.Entry next = boardMineIndex > 0 ? entries.get(boardMineIndex - 1) : entries.isEmpty() ? null : entries.get(entries.size() - 1);
+        if (next == null) {
+            boardGoalText = "";
+            return;
+        }
+        int need = Math.max(1, next.score - mine.score + 1);
+        boardGoalText = boardMineIndex > 0 ? need + " more to pass " + next.name : need + " more to reach the top " + entries.size();
+        boardGoalShare = mine.score / (float) (next.score + 1);
+    }
+
+    private void drawBoardMine(Canvas canvas, List<Leaderboard.Entry> entries, BoardMotion motion, float unit) {
+        boardYouRect.setEmpty();
+        if (boardOffline && entries.isEmpty()) return;
+        float px = pixelOf(unit);
+        Leaderboard.Entry mine = boardMineIndex >= 0 ? entries.get(boardMineIndex) : boardMine();
+        if (mine != null && mine.score <= 0) mine = null;
+        boardGoal(entries, mine);
+        float t = clamp01((boardViewAge - 0.18f) / 0.34f);
+        float eased = 1f - (1f - t) * (1f - t) * (1f - t);
+        float keep = boardAlpha;
+        boardAlpha = keep * eased;
+        boolean canJump = boardMineIndex >= 0;
+        float drop = (1f - eased) * 16f * unit + (boardPressed == boardYouRect && canJump ? px : 0f);
+        float l = boardYou.left, r = boardYou.right, top = Math.round(boardYou.top + drop), bottom = Math.round(boardYou.bottom + drop);
+        slab(canvas, l, top, r, bottom, px, BOARD_DARK);
+        slab(canvas, l + px, top + px, r - px, bottom - px, px, 0xFFFFD9A0);
+        slab(canvas, l + px, top + px, r - px, bottom - px * 3f, px, 0xFFFFF0C4);
+        polish(canvas, l + px, top + px * 2f, r - px, bottom - px * 3f, 0.45f);
+        if (canJump) boardYouRect.set((int) l, (int) top, (int) r, (int) bottom);
+        if (mine == null) {
+            boolean named = !Leaderboard.name(prefs).isEmpty();
+            boardText(canvas, named ? "YOU'RE NOT ON THIS BOARD YET" : "WANT TO JOIN IN?", (l + r) / 2f, top + 16.5f * unit, 8.5f * unit, BOARD_ORANGE, Paint.Align.CENTER, r - l - 14f * unit);
+            boardText(canvas, named ? boardGoalText : "Pick a name to post your scores", (l + r) / 2f, top + 28f * unit, 7f * unit, BOARD_DARK, Paint.Align.CENTER, r - l - 14f * unit);
+            boardAlpha = keep;
+            return;
+        }
+        int rank = boardMineIndex >= 0 ? boardMineIndex + 1 : boardRank();
+        String place = rank > 0 ? "#" + rank : "-";
+        if (motion != null) {
+            if (boardMineIndex >= 0 && boardMineIndex < motion.from.length) {
+                styleBoardRow(motion, boardMineIndex);
+                boardRowLift = 0f;
+            } else {
+                if (motion.mineFromScore >= 0) {
+                    boardRowShown = motion.mineScoreAt();
+                    boardRowHot = motion.mineCountSec > 0f && motion.age < BOARD_COUNT_DELAY + motion.mineCountSec ? (motion.age >= 0f ? 1f : 0f) : 0f;
+                    boardRowGlow = BoardMotion.glowAt(motion.age, 0f, BOARD_COUNT_DELAY + motion.mineCountSec);
+                    boardRowPop = BoardMotion.popAt(motion.age, BOARD_COUNT_DELAY + motion.mineCountSec);
+                    float gain = motion.age < BOARD_COUNT_DELAY ? -1f : (motion.age - BOARD_COUNT_DELAY) / BOARD_GAIN_SEC;
+                    boardRowGainAge = gain >= 1f ? -1f : gain;
+                    boardRowGain = motion.mineScore - motion.mineFromScore;
+                }
+                if (motion.mineFromRank > 0) {
+                    place = "#" + motion.mineRankAt();
+                    boardRowArrow = motion.mineToRank < motion.mineFromRank ? 1 : -1;
+                    boardRowArrowAlpha = motion.arrowAlpha(true);
+                }
+            }
+        }
+        float rowUnit = Math.min(boardRowUnit, unit * 1.08f);
+        boardRow(canvas, mine, place, l - 1.5f * unit, r - l + 6f * unit, top + 2.5f * unit, rowUnit, false);
+        plainBoardRow();
+        float line = top + 32f * unit;
+        if (boardGoalShare >= 0f) {
+            float barLeft = l + 8f * unit, barRight = barLeft + (r - l) * 0.28f;
+            float fill = boardGoalShare * clamp01((boardViewAge - 0.45f) / 0.6f);
+            meter(canvas, barLeft, line - 5.8f * unit, barRight, line + 0.4f * unit, fill, boardGoalShare >= 1f ? 0xFFFFC632 : BOARD_ORANGE, Math.max(1f, px * 0.75f));
+            boardText(canvas, boardGoalText, barRight + 5f * unit, line - 0.2f * unit, 6.8f * unit, BOARD_DARK, Paint.Align.LEFT, r - barRight - 12f * unit);
+        } else {
+            boardText(canvas, boardGoalText, (l + r) / 2f, line, 6.8f * unit, BOARD_DARK, Paint.Align.CENTER, r - l - 16f * unit);
+        }
+        boardAlpha = keep;
+    }
+
+    private void drawBoardCard(Canvas canvas, float unit) {
+        float t = clamp01(boardCardAge / (boardCardClosing ? BOARD_CARD_SEC * 0.7f : BOARD_CARD_SEC));
+        float show = boardCardClosing ? 1f - t : t;
+        float keep = boardAlpha;
+        boardAlpha = keep * show;
+        float px = pixelOf(unit);
+        Leaderboard.Entry entry = boardCard;
+        boardPaint.setColor(faded(0x9A101820));
+        canvas.drawRect(0f, 0f, screenWidth, screenHeight, boardPaint);
+        float width = Math.min(214f * unit, boardPanel.width() - 12f * unit);
+        float height = 170f * unit;
+        float x = boardPanel.centerX(), l = Math.round(x - width / 2f), r = Math.round(x + width / 2f);
+        float top = Math.round(boardPanel.centerY() - height / 2f), bottom = top + height;
+        float grow = boardCardClosing ? 0.94f + 0.06f * show : 0.8f + 0.2f * backOut(show, 1.9f);
+        canvas.save();
+        canvas.scale(grow, grow, x, boardPanel.centerY());
+        lift(canvas, l, top, r, bottom, 18f * unit, 1f);
+        slab(canvas, l, top, r, bottom, px, BOARD_DARK);
+        slab(canvas, l + px, top + px, r - px, bottom - px, px, BOARD_PANEL_EDGE);
+        slab(canvas, l + 2f * px, top + 2f * px, r - 2f * px, bottom - 2f * px, px, BOARD_PANEL);
+        if (uiLit) gleam.light(canvas, l + 2f * px, top + 3f * px, r - 2f * px, bottom - 3f * px, 0.62f * boardAlpha);
+        Shop.Item[] look = lookOf(entry);
+        int seed = entry.uid == null ? 0 : entry.uid.hashCode();
+        float sl = l + 7f * unit, sr = r - 7f * unit, st = top + 7f * unit, sb = st + 72f * unit;
+        slab(canvas, sl, st, sr, sb, px, BOARD_DARK);
+        canvas.save();
+        canvas.clipRect(sl + px, st + px, sr - px, sb - px);
+        boardPaint.setColor(faded(0xFF4EC0CA));
+        canvas.drawRect(sl + px, st + px, sr - px, sb - px, boardPaint);
+        float ground = sb - 9f * unit;
+        bandTiles(canvas, unscaledBgDay, 310, 400, sl + px, ground - 36f * unit, sr - px, ground, coinTime * 4f * unit);
+        bandTiles(canvas, unscaledLand, 1, 12, sl + px, ground, sr - px, ground + 5f * unit, coinTime * 22f * unit);
+        boardPaint.setColor(faded(BOARD_PANEL));
+        canvas.drawRect(sl + px, ground + 5f * unit, sr - px, sb, boardPaint);
+        float pixel = Math.max(1f, Math.round(2.3f * unit));
+        plainBird = (seed & 0x7FFFFFFF) % unscaledAllBirdBitmaps.length;
+        float birdY = st + 37f * unit + demoSway(coinTime) * 4f * unit;
+        if (look != null && look[Shop.TRAIL] != null) demoTrail(canvas, look[Shop.TRAIL], x, st + 37f * unit, 4f * unit, 62f * pixel, pixel, coinTime + 6f);
+        styledHatLift = demoHatLift(coinTime);
+        drawStyledBird(canvas, look == null ? null : look[Shop.SKIN], look == null ? null : look[Shop.HAT], x, birdY, pixel, demoWing(coinTime), demoTilt(coinTime), 1f, coinTime);
+        styledHatLift = 0f;
+        plainBird = -1;
+        canvas.restore();
+        float nameTop = sb + 5f * unit, nameBottom = nameTop + 21f * unit;
+        boolean dark = false;
+        slab(canvas, sl, nameTop, sr, nameBottom, px, BOARD_DARK);
+        slab(canvas, sl + px, nameTop + px, sr - px, nameBottom - px, px, BOARD_PANEL_EDGE);
+        if (look != null) {
+            dark = look[Shop.ROW] != null && look[Shop.ROW].dark();
+            lookBackground(canvas, look[Shop.ROW], sl + px, nameTop + px, sr - px, nameBottom - px, unit, seed);
+            lookGlow(canvas, look[Shop.GLOW], sl + px, nameTop + px, sr - px, nameBottom - px, unit);
+        }
+        float room = sr - sl - 16f * unit, nameX = x, base = nameBottom - 6.3f * unit;
+        if (look != null && look[Shop.BADGE] != null) {
+            drawBadge(canvas, look[Shop.BADGE].effect, sl + 12f * unit, (nameTop + nameBottom) / 2f, unit * 1.1f);
+            room -= 24f * unit;
+        }
+        if (look != null && look[Shop.NAME] != null) lookText(canvas, look[Shop.NAME], entry.name, nameX, base, 12f * unit, Paint.Align.CENTER, room, seed);
+        else boardText(canvas, entry.name, nameX, base, 12f * unit, dark ? Color.WHITE : BOARD_DARK, Paint.Align.CENTER, room);
+        if (look != null && look[Shop.MOTION] != null) {
+            canvas.save();
+            canvas.clipRect(sl + px, nameTop + px, sr - px, nameBottom - px);
+            lookMotion(canvas, look[Shop.MOTION], sl + px, nameTop + px, sr - px, nameBottom - px, unit, seed);
+            canvas.restore();
+        }
+        float rowTop = nameBottom + 5f * unit;
+        float split = l + width * 0.4f;
+        float scoreX = (sl + split) / 2f;
+        int counted = Math.round(entry.score * (1f - (1f - clamp01((boardCardAge - 0.08f) / 0.45f)) * (1f - clamp01((boardCardAge - 0.08f) / 0.45f))));
+        outlinedText(canvas, placeLabel(boardCardClosing ? entry.score : counted), scoreX, rowTop + 25f * unit, 22f * unit, Color.WHITE, Paint.Align.CENTER, split - sl - 6f * unit);
+        if (boardCardPlace > 0 && boardCardPlace <= 3) medal(canvas, boardCardPlace, scoreX - 18f * unit, rowTop + 39f * unit, unit);
+        if (boardCardPlace > 0) boardText(canvas, "PLACE " + boardCardPlace, scoreX + (boardCardPlace <= 3 ? 9f * unit : 0f), rowTop + 42f * unit, 7f * unit, BOARD_ORANGE, Paint.Align.CENTER, split - sl - (boardCardPlace <= 3 ? 26f : 6f) * unit);
+        for (int i = 0; i < boardCardLines.length; i++) {
+            float y = rowTop + (10f + i * 11.5f) * unit;
+            boolean check = i == 3 && entry.verified;
+            if (check) verifiedBadge(canvas, split + 9f * unit, y - 2.6f * unit, unit);
+            else {
+                boardPaint.setColor(faded(BOARD_ORANGE));
+                canvas.drawRect(snap(split + 7.5f * unit), snap(y - 4f * unit), snap(split + 10.5f * unit), snap(y - unit), boardPaint);
+            }
+            boardText(canvas, boardCardLines[i], split + 17f * unit, y, 7.4f * unit, BOARD_DARK, Paint.Align.LEFT, sr - split - 18f * unit);
+        }
+        canvas.restore();
+        boardAlpha = keep;
     }
 
     private boolean boardSwitching() {
-        return boardSwitchAge < BOARD_SWITCH_SEC && (boardSwitchFromTab != boardTab || boardSwitchFromAll != boardShowAll);
+        return boardSwitchAge < BOARD_LEAVE_SEC && (boardSwitchFromTab != boardTab || boardSwitchFromAll != boardShowAll);
     }
 
-    private void drawBoardSwitch(Canvas canvas, float left, float width, float rowsTop, float unit) {
-        float t = Math.max(0f, Math.min(1f, boardSwitchAge / BOARD_SWITCH_SEC));
-        float x = 1f - t;
-        float eased = 1f - x * x * x;
-        float baseAlpha = boardAlpha;
+    private void drawBoardLeaving(Canvas canvas, float unit) {
+        float t = clamp01(boardSwitchAge / BOARD_LEAVE_SEC);
+        float baseAlpha = boardAlpha, scroll = boardScroll, age = boardViewAge;
         int tab = boardTab;
         boolean showAll = boardShowAll;
-        float scroll = boardScroll;
-        float shift = (boardSwitchDir == 0 ? 0f : 34f * unit) * boardSwitchDir;
-        float rise = boardSwitchDir == 0 ? 8f * unit : 0f;
-        float bottom = rowsTop + (BOARD_ROWS + 1) * BOARD_ROW_HEIGHT * unit + 3f * unit;
         canvas.save();
-        canvas.clipRect(left + 3.5f * unit, rowsTop - unit, left + width - 3.5f * unit, bottom);
+        canvas.clipRect(boardPanel.left + 4f * unit, boardPanel.top, boardPanel.right - 4f * unit, boardPanel.bottom);
+        canvas.translate(-boardSwitchDir * 30f * unit * t * t, boardSwitchDir == 0 ? 8f * unit * t * t : 0f);
         boardTab = boardSwitchFromTab;
         boardShowAll = boardSwitchFromAll;
         boardScroll = boardSwitchScroll;
-        boardAlpha = baseAlpha * Math.max(0f, 1f - eased * 1.35f);
-        if (boardAlpha > 0.003f) {
-            canvas.save();
-            canvas.translate(-shift * eased, -rise * eased);
-            drawBoardBody(canvas, left, width, rowsTop, unit);
-            canvas.restore();
-        }
+        boardViewAge = 99f;
+        boardAlpha = baseAlpha * (1f - t);
+        drawBoardBody(canvas);
         boardTab = tab;
         boardShowAll = showAll;
         boardScroll = scroll;
-        boardAlpha = baseAlpha * Math.max(0f, Math.min(1f, (eased - 0.12f) / 0.88f));
-        canvas.save();
-        canvas.translate(shift * (1f - eased), rise * (1f - eased));
-        drawBoardBody(canvas, left, width, rowsTop, unit);
-        canvas.restore();
+        boardViewAge = age;
         boardAlpha = baseAlpha;
         canvas.restore();
     }
@@ -11011,7 +11984,9 @@ class GameView extends View implements Choreographer.FrameCallback {
         boardTab = tab;
         boardShowAll = showAll;
         resetBoardScroll();
-        hideBoardBubble();
+        boardViewAge = -BOARD_LEAVE_SEC * 0.6f;
+        medalAge = -0.2f;
+        if (boardCursor >= 0) boardCursor = 0;
         feel(Feel.TICK);
         showBoardView(false);
     }
@@ -11031,9 +12006,8 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private void drawBoardTabs(Canvas canvas, float unit) {
         for (int i = 0; i < 2; i++) {
-            boardShape.set(i == 0 ? boardTabWeekRect : boardTabAllRect);
-            boardPaint.setColor(faded(BOARD_TAB_IDLE));
-            pixelRound(canvas, boardShape, unit * 3f, boardPaint);
+            Rect tab = i == 0 ? boardTabWeekRect : boardTabAllRect;
+            slab(canvas, tab.left, tab.top, tab.right, tab.bottom, pixelOf(unit), BOARD_TAB_IDLE);
         }
         float pos = boardPillPosition();
         float moving = boardSwitchAge < BOARD_PILL_SEC ? (float) Math.sin(Math.PI * Math.max(0f, Math.min(1f, boardSwitchAge / BOARD_PILL_SEC))) : 0f;
@@ -11052,78 +12026,67 @@ class GameView extends View implements Choreographer.FrameCallback {
                 mixColor(BOARD_DARK, Color.WHITE, Math.max(0f, Math.min(1f, covered))), Paint.Align.CENTER, rect.width() - unit * 6f);
     }
 
-    private void drawBoardContent(Canvas canvas, float left, float top, float unit) {
-        float rowHeight = BOARD_ROW_HEIGHT * unit;
-        float width = BOARD_WIDTH_UNITS * unit;
-        float height = BOARD_HEIGHT_UNITS * unit;
+    private void drawBoardContent(Canvas canvas) {
+        float unit = boardUnit, px = pixelOf(unit);
+        float left = boardPanel.left, top = boardPanel.top, right = boardPanel.right, bottom = boardPanel.bottom;
+        lift(canvas, left, top, right, bottom, 20f * unit, 1f);
+        slab(canvas, left - px, top + 2f * px, right + px, bottom + 3f * px, px, 0x50101820);
+        slab(canvas, left, top, right, bottom, px, BOARD_DARK);
+        slab(canvas, left + px, top + px, right - px, bottom - px, px, BOARD_PANEL_EDGE);
+        slab(canvas, left + 3f * px, top + 3f * px, right - 3f * px, bottom - 3f * px, px, BOARD_PANEL);
+        if (uiLit) gleam.light(canvas, left + 3f * px, top + 4f * px, right - 3f * px, bottom - 4f * px, 0.62f * boardAlpha);
 
-        boardShape.set(left, top, left + width, top + height);
-        boardPaint.setColor(faded(BOARD_DARK));
-        pixelRound(canvas, boardShape, unit * 5f, boardPaint);
-        boardShape.inset(unit * 2f, unit * 2f);
-        boardPaint.setColor(faded(BOARD_PANEL_EDGE));
-        pixelRound(canvas, boardShape, unit * 4f, boardPaint);
-        boardShape.inset(unit * 1.5f, unit * 1.5f);
-        boardPaint.setColor(faded(BOARD_PANEL));
-        pixelRound(canvas, boardShape, unit * 3f, boardPaint);
+        float headLeft = boardWide ? boardPod.left : left + 32f * unit, headRight = boardWide ? boardPod.right : right - 32f * unit;
+        boardText(canvas, "LEADERBOARD", (headLeft + headRight) / 2f, top + 24f * unit, 15f * unit, BOARD_ORANGE, Paint.Align.CENTER, headRight - headLeft);
+        float closeSide = 21f * unit;
+        float closeRight = right - 9f * unit, closeTop = top + 8f * unit;
+        boardCloseRect.set((int) (closeRight - closeSide), (int) closeTop, (int) closeRight, (int) (closeTop + 19f * unit));
+        pixelKey(canvas, boardCloseRect.left, boardCloseRect.top, boardCloseRect.right, boardCloseRect.bottom, "", unit, boardPressed == boardCloseRect, false, Color.WHITE, BOARD_ORANGE);
+        drawCross(canvas, boardCloseRect.exactCenterX(), boardCloseRect.exactCenterY() - px + (boardPressed == boardCloseRect ? 2f * px : 0f), Math.max(1f, Math.round(unit)));
 
-        boardText(canvas, "LEADERBOARD", left + width / 2f, top + 24f * unit, 15f * unit, BOARD_ORANGE, Paint.Align.CENTER, width - 24f * unit);
-
-        float tabTop = top + 32f * unit;
-        float tabWidth = 96f * unit;
-        float tabGap = 6f * unit;
-        float tabsLeft = left + (width - tabWidth * 2f - tabGap) / 2f;
-        boardTabWeekRect.set((int) tabsLeft, (int) tabTop, (int) (tabsLeft + tabWidth), (int) (tabTop + 18f * unit));
-        boardTabAllRect.set((int) (tabsLeft + tabWidth + tabGap), (int) tabTop, (int) (tabsLeft + tabWidth * 2f + tabGap), (int) (tabTop + 18f * unit));
+        boolean online = Leaderboard.configured();
+        float tabTop = top + (boardWide ? 9f : 33f) * unit, tabBottom = tabTop + (boardWide ? 19f : 20f) * unit;
+        float tabsLeft = boardWide ? boardList.left + 6f * unit : left + 9f * unit;
+        float tabsRight = boardWide ? boardCloseRect.left - 7f * unit : right - 9f * unit;
+        float tabWidth = (tabsRight - tabsLeft - 5f * unit) / 2f;
+        boardTabWeekRect.set((int) tabsLeft, (int) tabTop, (int) (tabsLeft + tabWidth), (int) tabBottom);
+        boardTabAllRect.set((int) (tabsRight - tabWidth), (int) tabTop, (int) tabsRight, (int) tabBottom);
         drawBoardTabs(canvas, unit);
 
-        float rowsTop = tabTop + 24f * unit;
-        float rowsHeight = BOARD_ROWS * rowHeight;
-        if (boardSwitching()) drawBoardSwitch(canvas, left, width, rowsTop, unit);
-        else drawBoardBody(canvas, left, width, rowsTop, unit);
-        float youTop = rowsTop + rowsHeight;
-        int count = boardEntries().size();
-        float footerTop = youTop + rowHeight;
-        boolean offline = boardOffline;
-        if (offline && count == 0) {
-            float middle = rowsTop + rowsHeight / 2f;
-            boardText(canvas, "NO INTERNET", left + width / 2f, middle - 4f * unit, 13f * unit, BOARD_ORANGE, Paint.Align.CENTER, width - 30f * unit);
-            boardText(canvas, "Connect to see the leaderboard", left + width / 2f, middle + 10f * unit, 7.5f * unit, BOARD_DARK,
-                    Paint.Align.CENTER, width - 30f * unit);
-            boardText(canvas, "Trying again every few seconds", left + width / 2f, middle + 21f * unit, 6.5f * unit, BOARD_DARK,
-                    Paint.Align.CENTER, width - 30f * unit);
-        }
+        float noteX = boardWide ? boardPod.centerX() : (left + right) / 2f;
+        float noteRoom = boardWide ? boardPod.width() : right - left - 24f * unit;
+        if (boardLoading && online) drawBoardProgress(canvas, noteX - noteRoom / 2f, noteRoom, (boardWide ? top + 32f * unit : tabBottom + 6.8f * unit), unit);
         if (!boardNote.isEmpty()) {
-            boardText(canvas, boardNote, left + width / 2f, footerTop + 15f * unit, 8f * unit, offline ? BOARD_ORANGE : BOARD_DARK,
-                    Paint.Align.CENTER, width - 20f * unit);
+            boardText(canvas, boardNote, noteX, boardWide ? top + 37f * unit : tabBottom + 11.5f * unit, 7.2f * unit, boardOffline ? BOARD_ORANGE : BOARD_DARK,
+                    Paint.Align.CENTER, noteRoom);
         }
-        float buttonTop = footerTop + 24f * unit;
-        float buttonWidth = 84f * unit;
-        float buttonHeight = 26f * unit;
-        float gap = 16f * unit;
-        boolean canName = Leaderboard.configured();
-        float buttonsLeft = left + (width - (canName ? buttonWidth * 2f + gap : buttonWidth)) / 2f;
-        if (canName) {
-            boardJoinRect.set((int) buttonsLeft, (int) buttonTop, (int) (buttonsLeft + buttonWidth), (int) (buttonTop + buttonHeight));
-            boardButton(canvas, boardJoinRect, "NAME", unit);
-            buttonsLeft += buttonWidth + gap;
-        } else {
+
+        if (boardSwitching()) drawBoardLeaving(canvas, unit);
+        drawBoardBody(canvas);
+        if (boardEntries().isEmpty() && (boardOffline || !boardLoading)) {
+            float x = boardWide ? boardList.centerX() : (left + right) / 2f;
+            float middle = boardWide ? boardList.centerY() : (boardPod.top + boardList.bottom) / 2f;
+            float bob = demoSway(coinTime) * 2.5f * unit;
+            styledHatLift = 0f;
+            drawStyledBird(canvas, null, null, x, middle - 30f * unit + bob, Math.max(1f, Math.round(2f * unit)), demoWing(coinTime), demoTilt(coinTime), 1f, coinTime);
+            boardText(canvas, boardOffline ? "NO INTERNET" : "NO SCORES YET", x, middle + 2f * unit, 13f * unit, BOARD_ORANGE, Paint.Align.CENTER, boardList.width() - 24f * unit);
+            boardText(canvas, boardOffline ? "Connect to see the leaderboard" : "Play a round and be the first!", x, middle + 15f * unit, 7.5f * unit, BOARD_DARK,
+                    Paint.Align.CENTER, boardList.width() - 24f * unit);
+            if (boardOffline) boardText(canvas, "Trying again every few seconds", x, middle + 26f * unit, 6.5f * unit, BOARD_DARK, Paint.Align.CENTER, boardList.width() - 24f * unit);
+        }
+
+        if (!online) {
             boardJoinRect.setEmpty();
-        }
-        boardCloseRect.set((int) buttonsLeft, (int) buttonTop, (int) (buttonsLeft + buttonWidth), (int) (buttonTop + buttonHeight));
-        boardButton(canvas, boardCloseRect, "OK", unit);
-        if (canName) {
-            float toggleWidth = 92f * unit;
-            float toggleTop = buttonTop + buttonHeight + 2f * unit;
-            float toggleLeft = left + (width - toggleWidth) / 2f;
-            boardToggleRect.set((int) toggleLeft, (int) toggleTop, (int) (toggleLeft + toggleWidth), (int) (toggleTop + 22f * unit));
-            boardToggle(canvas, boardToggleRect, unit);
-        }
-        if (!canName) {
             boardTabAllRect.setEmpty();
             boardTabWeekRect.setEmpty();
             boardToggleRect.setEmpty();
+            return;
         }
+        float half = boardButtons.width() * (boardWide ? 0.38f : 0.42f);
+        boardJoinRect.set((int) boardButtons.left, (int) boardButtons.top, (int) (boardButtons.left + half), (int) boardButtons.bottom);
+        boardButton(canvas, boardJoinRect, "NAME", unit);
+        boardToggleRect.set((int) (boardButtons.left + half + 6f * unit), (int) boardButtons.top, (int) boardButtons.right, (int) boardButtons.bottom);
+        boardToggle(canvas, boardToggleRect, unit);
     }
 
     private void startCinematicStrikeSequence(boolean mega) {
@@ -11178,14 +12141,14 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private void triggerLightning() {
         weatherSystem.triggerLightning(screenWidth, getPlayableHeight() + systemBarTop);
-        playSound(soundThunder);
+        playThunder(0.55f + 0.45f * (float) Math.random(), 0.84f + 0.28f * (float) Math.random());
         triggerThunderHaptic();
         triggerShake(7.0f, 0.5f);
     }
 
     private void triggerDirectLightningOnBird() {
         weatherSystem.triggerTargetedLightning(birdX, birdY);
-        playSound(soundThunder);
+        playThunder(1f, 1.06f);
         triggerThunderHaptic();
         triggerShake(15.0f, 0.8f);
         isBirdBurnt = true;
@@ -11195,8 +12158,7 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private void triggerMegaStrike() {
         weatherSystem.triggerMultiDirectionalBolts(birdX, birdY, screenWidth, getPlayableHeight() + systemBarTop);
-        playSound(soundThunder);
-        playSound(soundThunder);
+        playThunder(1f, 0.94f);
         triggerThunderHaptic();
         triggerShake(25.0f, 1.5f);
         isBirdBurnt = true;
@@ -11236,6 +12198,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         if (!isReady) return;
+        drawnFrames++;
         boolean blended = blendMotion();
         try {
             drawFrame(canvas);
@@ -11247,6 +12210,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     private void drawFrame(Canvas canvas) {
         drawRandom.setSeed(Double.doubleToLongBits(clock) * 0x9E3779B97F4A7C15L);
         boolean covered = coinsCover();
+        lookLit();
         if (!covered) drawScene(canvas);
         if (coinOpen) drawCoins(canvas);
         if (!filmMode) drawToast(canvas);
@@ -11260,6 +12224,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             flashPaint.setAlpha(Math.max(0, Math.min(255, (int) flashAlpha)));
             canvas.drawRect(0, 0, screenWidth, screenHeight, flashPaint);
         }
+        if (settingShowFps && !filmMode) drawFps(canvas);
     }
 
     private void drawScene(Canvas canvas) {
@@ -11273,25 +12238,265 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (coinOpen) all = Math.max(all, clamp01(coinAnim * 2f));
         }
         blurShown = Math.max(behind, all);
-        boolean soft = all > 0.01f && softBack[1].ready(this);
-        if (!soft || all < 1f) {
+        boolean lit = drawLit(canvas, shaking);
+        if (!lit && light != null && !filmMode && light.usable() && SystemClock.uptimeMillis() - lightSince < LIGHT_WAIT_MS) {
+            canvas.drawColor(Color.BLACK);
+            litFade = 1f;
+            return;
+        }
+        boolean soft = lit ? all > 0.01f : all > 0.01f && softBack[1].ready(this);
+        if (lit) {
+            if (all < 1f) {
+                if (soft) canvas.saveLayerAlpha(null, Math.round(255f * (1f - all)));
+                drawHud(canvas);
+                if (soft) canvas.restore();
+            }
+        } else if (!soft || all < 1f) {
             boolean back = behind > 0.01f && softBack[0].ready(this);
             if (!back || behind < 1f) drawView(canvas, shaking);
             if (back) softBack[0].draw(canvas, this, false, shaking, behind);
             drawHud(canvas);
         }
-        if (soft) softBack[1].draw(canvas, this, true, shaking, all);
-        if (settingShowFps && !filmMode) drawFps(canvas);
+        if (soft && !lit) softBack[1].draw(canvas, this, true, shaking, all);
         if (isPaused) drawPauseOverlay(canvas);
         if (boardStatusAlpha > 0f && boardStatusPlace() && !soft) drawBoardStatus(canvas);
         if (boardOpen) drawBoard(canvas);
         if (!boardOpen && (nameOverlayOpen || dimSpring[0] > 0f)) drawNameBackdrop(canvas);
         if (menuRingAlpha > 0.01f && !coinOpen && !nameOverlayOpen && (!boardOpen || boardFocus != null)) drawMenuFocus(canvas);
+        if (litFade > 0f) {
+            hudPlatePaint.setAlpha(Math.round(255f * litFade));
+            canvas.drawRect(0f, 0f, screenWidth, screenHeight, hudPlatePaint);
+        }
+    }
+
+    void setLight(WorldLight light) {
+        this.light = light;
+        lightSince = SystemClock.uptimeMillis();
+        lightFirst = true;
+        invalidate();
+    }
+
+    private boolean drawLit(Canvas canvas, boolean shaking) {
+        if (light == null || filmMode || !light.usable()) return false;
+        long seed = Double.doubleToLongBits(clock) * 0x9E3779B97F4A7C15L;
+        Canvas pen = light.begin(screenWidth, screenHeight);
+        if (pen != null) {
+            try {
+                inkLit = true;
+                drawRandom.setSeed(seed);
+                pen.save();
+                aimCamera(pen, shaking);
+                drawActors(pen, shaking);
+                pen.restore();
+                inkLit = false;
+                if (drawnFrames <= 1) prepareLight();
+                drawRandom.setSeed(seed);
+                describeLight(light.scene(), shaking);
+            } finally {
+                inkLit = false;
+                light.end(screenWidth, screenHeight);
+            }
+        }
+        drawRandom.setSeed(seed);
+        return light.lit();
+    }
+
+    private void prepareLight() {
+        if (gameState == GameState.PLAYING) return;
+        light.prepare(unscaledPipeGreen);
+        light.prepare(unscaledPipeDown);
+        light.prepare(unscaledLand);
+        for (Bitmap[] color : scaledAllBirdBitmaps) for (Bitmap frame : color) light.prepare(frame);
+        light.prepare(smokeBitmap);
+        if (wornPipe != null) {
+            int phase = Scenery.pipePhase(wornPipe.effect, pathClock);
+            light.prepare(Scenery.pipe(wornPipe.effect, true, phase));
+            light.prepare(Scenery.pipe(wornPipe.effect, false, phase));
+        }
+    }
+
+    private void describeLight(LightScene scene, boolean shaking) {
+        float shiftX = 0f, shiftY = 0f;
+        if (shaking) {
+            float magnitude = currentShakeMagnitude * (shakeTimer / 0.5f);
+            shiftX = (drawRandom.nextFloat() - 0.5f) * 2 * magnitude;
+            shiftY = (drawRandom.nextFloat() - 0.5f) * 2 * magnitude;
+        }
+        float zoom = Math.max(1f, cameraZoom);
+        float flip = settingUpsideDownEnabled ? -1f : 1f;
+        float baseX = birdX - birdX * zoom + shiftX;
+        float baseY = birdY - birdY * zoom + shiftY + (flip < 0f ? screenHeight * zoom : 0f);
+        float alongY = flip * zoom;
+        Arrays.fill(scene.pipes, 0f);
+        boolean pipesHidden = gameState == GameState.HOME || (gameState == GameState.TRANSITION_TO_WAITING && isFadingOut);
+        int count = 0;
+        for (int i = 0; i < pipes.size() && !pipesHidden && count < LightScene.PIPES; i++) {
+            Pipe pipe = pipes.get(i);
+            float half = pipe.width * settingPipeWidth / 2f;
+            float middle = pipe.x + pipe.width / 2f;
+            if (middle + half * 4f < 0f || middle - half * 4f > screenWidth) continue;
+            float gapTop = (pipe.getTopPipeY() + pipe.height) * alongY + baseY, gapBottom = pipe.getBottomPipeY(pipeGap) * alongY + baseY;
+            scene.pipes[count * 4] = middle * zoom + baseX;
+            scene.pipes[count * 4 + 1] = half * zoom;
+            scene.pipes[count * 4 + 2] = Math.min(gapTop, gapBottom);
+            scene.pipes[count * 4 + 3] = Math.max(gapTop, gapBottom);
+            count++;
+        }
+        scene.headTall = pipeKit.headHeight * zoom;
+        scene.bodyShare = pipeKit.bodyWidth / Math.max(1f, pipeKit.headWidth);
+        scene.birdX = birdX * zoom + baseX;
+        scene.birdY = birdY * alongY + baseY;
+        scene.birdSize = birdBitmaps[1].getWidth() * Math.abs(settingBirdSize) * 0.5f * zoom;
+        scene.groundY = groundTopY() * alongY + baseY;
+        scene.groundSide = flip;
+        scene.unit = Math.max(0.5f, scale);
+        long now = lastFrameTimeNanos == 0L ? lightAt : lastFrameTimeNanos / 1000L;
+        scene.time = (float) (now % 3600000000L / 1000L) / 1000f;
+        float step = Math.min(0.1f, Math.max(0f, (now - lightAt) / 1000000f));
+        lightAt = now;
+        float tile = bgDayBitmap.getWidth();
+        float moved = lightBackX - backgroundX;
+        if (moved < -tile * 0.5f) moved += tile;
+        else if (moved > tile * 0.5f) moved -= tile;
+        lightScroll = (lightScroll + moved) % (tile * 400f);
+        lightBackX = backgroundX;
+        float strip = groundBitmap.getWidth(), slid = lightGroundX - groundX;
+        if (slid < -strip * 0.5f) slid += strip;
+        else if (slid > strip * 0.5f) slid -= strip;
+        lightGround = (lightGround + slid) % (strip * 400f);
+        lightGroundX = groundX;
+        float gaze = Math.max(-1f, Math.min(1f, (birdY - screenHeight * 0.42f) / (screenHeight * 0.36f)));
+        if (gameState == GameState.HOME) gaze = 0.35f * (float) Math.sin(scene.time * 0.5f);
+        lookSpeed += ((gaze - lightLook) * 2.6f - lookSpeed * 3.2f) * Math.min(0.05f, step);
+        lightLook += lookSpeed * Math.min(0.05f, step);
+        scene.tile = tile;
+        scene.scroll = lightScroll;
+        scene.groundScroll = lightGround;
+        scene.look = lightLook;
+
+        boolean rainy = settingWeatherEffect == WEATHER_RAIN || settingWeatherEffect == WEATHER_STORM;
+        float ease = 1f - (float) Math.exp(-step * 1.8f);
+        if (lightFirst) ease = 1f;
+        lightFirst = false;
+        lightWet += ((rainy ? 1f : 0f) - lightWet) * ease;
+        lightStorm += ((settingWeatherEffect == WEATHER_STORM ? 1f : 0f) - lightStorm) * ease;
+        scene.wet = lightWet < 0.02f ? 0f : lightWet;
+        scene.storm = lightStorm < 0.02f ? 0f : lightStorm;
+        scene.snow = settingWeatherEffect == WEATHER_SNOW ? 1f : 0f;
+        scene.wind = -0.10f - 0.13f * scene.storm - 0.03f * (float) Math.sin(scene.time * 0.7f);
+        scene.heavy = weatherSystem.heavyRain;
+        weatherSystem.describeBolts(scene, zoom, baseX, alongY, baseY);
+
+        float night = nightBackground ? 1f : 0f, strength = 1f;
+        if (wornSky != null) {
+            readSky();
+            night = clamp01((0.52f - skyBright) / 0.2f);
+            scene.style = wornSky.effect;
+            scene.phase = Skies.phase(wornSky.effect, pathClock);
+            scene.plain = 0f;
+        } else {
+            skyFor = null;
+            skyTint[0] = skyTint[1] = skyTint[2] = 1f;
+            if (settingDynamicDayNightEnabled) {
+                float amount = (float) (1 - Math.cos(dayNightCycleProgress * 2 * Math.PI)) / 2f;
+                strength = clamp01(Math.abs(amount - 0.5f) * 5f);
+                night = amount;
+            }
+            scene.style = -1;
+            scene.phase = 0;
+            scene.plain = 1f;
+        }
+        boolean moon = night > 0.5f;
+        scene.nightArt = moon;
+        scene.plainArt = moon ? unscaledBgNight : unscaledBgDay;
+        scene.night = night;
+        lightNight = night;
+        scene.dim = wornSky != null ? night * 0.25f : moon ? 0.35f + 0.65f * strength : 0.55f * (1f - strength);
+        scene.blur = blurShown;
+        scene.placeSun(moon);
+        if (flip < 0f) scene.sunY = 1f - scene.sunY;
+        float dry = 1f - Math.max(scene.storm, 0.75f * scene.wet);
+        scene.disk *= strength * (settingWeatherEffect == WEATHER_SNOW ? 0.25f : 1f) * clamp01(dry * 1.4f - 0.3f);
+        scene.power = strength * (moon ? 0.80f : 1f) * (0.12f + 0.88f * dry) * (scene.snow > 0f ? 0.6f : 1f);
+        boolean low = scene.style >= 0 && scene.sunSideY() > 0.4f;
+        float red = moon ? 0.70f : 1f, green = moon ? 0.83f : low ? 0.76f : 0.88f, blue = moon ? 1f : low ? 0.46f : 0.62f;
+        if (scene.style == 12) {
+            red = 1f;
+            green = 0.55f;
+            blue = 0.22f;
+        } else if (scene.style == 13) {
+            green = 0.62f;
+            blue = 0.72f;
+        }
+        for (int i = 0; i < 3; i++) scene.warm[i] = (i == 0 ? red : i == 1 ? green : blue) * (0.65f + 0.35f * skyTint[i]);
+        if (scene.style >= 0) {
+            System.arraycopy(skyLow, 0, scene.fog, 0, 3);
+            System.arraycopy(skyHigh, 0, scene.top, 0, 3);
+        } else {
+            for (int i = 0; i < 3; i++) {
+                scene.fog[i] = DAY_FOG[i] + (NIGHT_FOG[i] - DAY_FOG[i]) * night;
+                scene.top[i] = DAY_TOP[i] + (NIGHT_TOP[i] - DAY_TOP[i]) * night;
+            }
+        }
+        scene.quality = lightQuality;
+        scene.bare = smokeCount == 0 && sparkCount == 0 && wornTrail == null && wornFlap == null && (wornCrash == null || crashAge >= 98f)
+                && (!settingBirdTrailEnabled || trailCount == 0) && pipeElectrificationTimer <= 0 && !hatLoose && !settingShowHitboxes;
+        scene.rays = lightRays;
+        scene.glow = lightGlow * (0.4f + 0.6f * lightPower);
+        scene.power *= lightPower;
+        scene.lamp = 0.9f + 0.1f * lightPower;
+        scene.shadows = lightShadows;
+        scene.depth = Math.min(1.6f, lightDepth);
+        scene.reflect = lightReflect;
+        scene.flashSize = lightFlash;
+        scene.clouds = scene.style == 2 || scene.style == 3 || scene.style == 17 || scene.style == 18 ? scene.storm : Math.max(scene.storm, lightClouds ? scene.style == 14 ? 0.5f : 1f : 0f);
+        scene.dust = lightDust ? 1f : 0f;
+        scene.lens = lightDrops && scene.wet > 0.3f;
+        System.arraycopy(LIGHT_GRADES[lightColor], 0, scene.grade, 0, 4);
+    }
+
+    private void readSky() {
+        if (skyFor == wornSky) return;
+        Bitmap art = Skies.far(wornSky.effect, 0);
+        if (art == null || art.isRecycled()) return;
+        skyFor = wornSky;
+        float red = 0f, green = 0f, blue = 0f;
+        for (int i = 0; i < 64; i++) {
+            int color = art.getPixel((i % 8 * 2 + 1) * art.getWidth() / 16, (i / 8 * 2 + 1) * art.getHeight() / 24);
+            red += Color.red(color) / 255f;
+            green += Color.green(color) / 255f;
+            blue += Color.blue(color) / 255f;
+        }
+        float most = Math.max(0.01f, Math.max(red, Math.max(green, blue)));
+        skyBright = (red * 0.3f + green * 0.59f + blue * 0.11f) / 64f;
+        for (int band = 0; band < 2; band++) {
+            float[] into = band == 0 ? skyHigh : skyLow;
+            int y = art.getHeight() * (band == 0 ? 6 : 148) / 256;
+            float r = 0f, g = 0f, b = 0f;
+            for (int i = 0; i < 12; i++) {
+                int color = art.getPixel((i * 2 + 1) * art.getWidth() / 24, y);
+                r += Color.red(color) / 3060f;
+                g += Color.green(color) / 3060f;
+                b += Color.blue(color) / 3060f;
+            }
+            into[0] = r;
+            into[1] = g;
+            into[2] = b;
+        }
+        skyTint[0] = red / most;
+        skyTint[1] = green / most;
+        skyTint[2] = blue / most;
     }
 
     private void drawView(Canvas canvas, boolean shaking) {
         if (shaking) canvas.drawColor(Color.BLACK);
         canvas.save();
+        aimCamera(canvas, shaking);
+        drawWorld(canvas, shaking);
+        canvas.restore();
+    }
+
+    private void aimCamera(Canvas canvas, boolean shaking) {
         if (shaking) {
             float magnitude = currentShakeMagnitude * (shakeTimer / 0.5f);
             float xOffset = (drawRandom.nextFloat() - 0.5f) * 2 * magnitude;
@@ -11304,8 +12509,6 @@ class GameView extends View implements Choreographer.FrameCallback {
         if (settingUpsideDownEnabled) {
             canvas.scale(1, -1, screenWidth / 2f, screenHeight / 2f);
         }
-        drawWorld(canvas, shaking);
-        canvas.restore();
     }
 
     private static final class SoftBack {
@@ -11420,12 +12623,23 @@ class GameView extends View implements Choreographer.FrameCallback {
         drawBackground(canvas);
 
         if (settingWeatherEffect > 0) weatherSystem.drawBack(canvas);
+        drawActors(canvas, shaking);
+        if (settingWeatherEffect > 0) drawWeatherFront(canvas);
+    }
 
+    private void drawWeatherFront(Canvas canvas) {
+        weatherSystem.drawFront(canvas);
+        weatherSystem.drawLightingOverlay(canvas);
+    }
+
+    private void drawActors(Canvas canvas, boolean shaking) {
         boolean pipesHidden = gameState == GameState.HOME
                 || (gameState == GameState.TRANSITION_TO_WAITING && isFadingOut);
         if (!pipesHidden) drawPipes(canvas, shaking);
 
+        if (inkLit) light.steady(true);
         drawGround(canvas);
+        if (inkLit) light.steady(false);
 
         for (int i = 0; i < smokeCount; i++) {
             SmokeParticle particle = smokeParticles[i];
@@ -11444,11 +12658,6 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         for (int i = 0; i < sparkCount; i++) {
             sparkParticles[i].draw(canvas, sparkPaint);
-        }
-
-        if (settingWeatherEffect > 0) {
-            weatherSystem.drawFront(canvas);
-            weatherSystem.drawLightingOverlay(canvas);
         }
     }
 
@@ -11479,7 +12688,25 @@ class GameView extends View implements Choreographer.FrameCallback {
         float digitWidth = smallNumberBitmaps[0].getWidth() * FPS_DIGIT_SCALE;
         float right = safeInsetLeft + cornerMargin + digitWidth * 3f;
         float bottom = systemBarTop + cornerMargin + digitHeight;
+        if (gameState == GameState.HOME && !coinOpen && !boardOpen && !coinButtonRect.isEmpty()) {
+            bottom += Math.max(coinButtonRect.bottom, twistChipRect.isEmpty() ? 0 : twistChipRect.bottom) - systemBarTop;
+        }
         drawDigitsRightAligned(canvas, shownFps, right, bottom, smallNumberBitmaps, FPS_DIGIT_SCALE, fpsPaint);
+    }
+
+    private void countFrames(long now) {
+        long spent = now - fpsSince;
+        if (fpsSince != 0L && spent >= 0L && spent < (long) (FPS_REFRESH_SEC * 1e9f)) return;
+        int painted = light != null && light.lit() ? light.frames() : -1;
+        if (fpsSince != 0L && spent > 0L) {
+            int seen = drawnFrames;
+            if (painted >= 0 && fpsLightStart >= 0 && !coinsCover()) seen = Math.min(seen, painted - fpsLightStart);
+            shownFps = Math.max(0, Math.min(999, Math.round(seen * 1e9f / spent)));
+            if (settingShowFps) updateFpsColor();
+        }
+        fpsSince = now;
+        fpsLightStart = painted;
+        drawnFrames = 0;
     }
 
     private float displayRefreshRate() {
@@ -11565,6 +12792,22 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
     }
 
+    private void goldStripes(Canvas canvas, float left, float right, float top, float bottom) {
+        if (bottom <= top) return;
+        float period = goldenShinePeriod / 2f, wide = period / 14f;
+        lookPaint.setShader(null);
+        lookPaint.setStyle(Paint.Style.FILL);
+        lookPaint.setXfermode(goldenPipePaint.getXfermode());
+        for (float x = left; x < right; x += wide) {
+            float end = Math.min(right, x + wide), at = ((x + end) / 2f - goldenShineOffset) % period / period;
+            if (at < 0f) at += 1f;
+            float shine = 1f - Math.abs(at * 2f - 1f);
+            lookPaint.setColor(Color.argb((int) (150f * shine), 255, 215 + (int) (40f * shine), (int) (100f * shine)));
+            canvas.drawRect(x, top, end, bottom, lookPaint);
+        }
+        lookPaint.setXfermode(null);
+    }
+
     private void drawPipes(Canvas canvas, boolean shaking) {
         float margin = shaking ? Math.abs(currentShakeMagnitude) * 3f : 0f;
         float worldTop = -margin - 1f;
@@ -11610,10 +12853,15 @@ class GameView extends View implements Choreographer.FrameCallback {
                     goldenPipeShader.setLocalMatrix(gradientMatrix);
                     shineReady = true;
                 }
-                pipeDestRect.set(left - reach, topY, right + reach, topY + pipe.height);
-                canvas.drawRect(pipeDestRect, goldenPipePaint);
-                pipeDestRect.set(left - reach, bottomY, right + reach, bottomY + pipe.height);
-                canvas.drawRect(pipeDestRect, goldenPipePaint);
+                if (inkLit) {
+                    goldStripes(canvas, left - reach, right + reach, Math.max(worldTop, topY), topY + pipe.height);
+                    goldStripes(canvas, left - reach, right + reach, bottomY, Math.min(groundTop, bottomY + pipe.height));
+                } else {
+                    pipeDestRect.set(left - reach, topY, right + reach, topY + pipe.height);
+                    canvas.drawRect(pipeDestRect, goldenPipePaint);
+                    pipeDestRect.set(left - reach, bottomY, right + reach, bottomY + pipe.height);
+                    canvas.drawRect(pipeDestRect, goldenPipePaint);
+                }
             }
         }
 
@@ -11647,23 +12895,24 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private void drawPipePair(Canvas canvas, Paint paint, float left, float right, float topY, float bottomY,
                               float height, float worldTop, float groundTop) {
-        int bitmapWidth = pipeUpBitmap.getWidth();
-        int bitmapHeight = pipeUpBitmap.getHeight();
+        Bitmap up = inkLit ? unscaledPipeGreen : pipeUpBitmap, down = inkLit ? unscaledPipeDown : pipeDownBitmap;
+        int bitmapWidth = up.getWidth();
+        int bitmapHeight = up.getHeight();
 
         pipeDestRect.set(left, topY, right, topY + height);
-        canvas.drawBitmap(pipeDownBitmap, null, pipeDestRect, paint);
+        canvas.drawBitmap(down, null, pipeDestRect, paint);
         if (topY > worldTop) {
             pipeEdgeSrcRect.set(0, 0, bitmapWidth, 1);
             pipeDestRect.set(left, worldTop, right, topY);
-            canvas.drawBitmap(pipeDownBitmap, pipeEdgeSrcRect, pipeDestRect, paint);
+            canvas.drawBitmap(down, pipeEdgeSrcRect, pipeDestRect, paint);
         }
 
         pipeDestRect.set(left, bottomY, right, bottomY + height);
-        canvas.drawBitmap(pipeUpBitmap, null, pipeDestRect, paint);
+        canvas.drawBitmap(up, null, pipeDestRect, paint);
         if (bottomY + height < groundTop) {
             pipeEdgeSrcRect.set(0, bitmapHeight - 1, bitmapWidth, bitmapHeight);
             pipeDestRect.set(left, bottomY + height, right, groundTop + 1f);
-            canvas.drawBitmap(pipeUpBitmap, pipeEdgeSrcRect, pipeDestRect, paint);
+            canvas.drawBitmap(up, pipeEdgeSrcRect, pipeDestRect, paint);
         }
     }
 
@@ -11696,7 +12945,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         float groundTop = groundTopY();
         int samples = motionSamples(groundBlurLength);
         Bitmap land = wornLand == null ? null : Scenery.land(wornLand.effect, Scenery.landPhase(wornLand.effect, pathClock));
-        if (land == null) land = groundBitmap;
+        if (land == null) land = inkLit ? unscaledLand : groundBitmap;
 
         for (int sample = 0; sample < samples; sample++) {
             float startGroundX = (groundX + samplePosition(sample, samples) * groundBlurLength) % groundDrawWidth;
@@ -11717,7 +12966,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         ColorFilter filter = hueFilters[index];
         if (filter == null) {
             colorMatrix.setRotate(2, index * (360f / HUE_FILTER_STEPS));
-            filter = new ColorMatrixColorFilter(colorMatrix);
+            filter = LightScene.teach(new ColorMatrixColorFilter(colorMatrix), colorMatrix.getArray());
             hueFilters[index] = filter;
         }
         return filter;
@@ -11767,7 +13016,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             spritePaint = new Paint();
             spritePaint.setFilterBitmap(false);
         }
-        Bitmap art = skin == null ? unscaledAllBirdBitmaps[currentBirdColor][frame] : BirdArt.skin(skin.effect, frame, BirdArt.phase(skin.effect, time));
+        Bitmap art = skin == null ? unscaledAllBirdBitmaps[plainBird >= 0 ? plainBird : currentBirdColor][frame] : BirdArt.skin(skin.effect, frame, BirdArt.phase(skin.effect, time));
         if (art == null) return;
         spritePaint.setAlpha(Math.round(255f * clamp01(boardAlpha * alpha)));
         float left = snap(x - BirdArt.WIDE * pixel / 2f), top = snap(y - BirdArt.TALL * pixel / 2f);
@@ -12635,6 +13884,7 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         if (unscaledButtonResume != null) {
             pixelPaint.setAlpha(alpha);
+            if (uiLit) gleam.shadow(canvas, resumeDestRect.left, resumeDestRect.top, resumeDestRect.right, resumeDestRect.bottom, 9f * scale, fade);
             canvas.drawBitmap(unscaledButtonResume, null, resumeDestRect, pixelPaint);
             pixelPaint.setAlpha(255);
             return;
@@ -12666,10 +13916,11 @@ class GameView extends View implements Choreographer.FrameCallback {
 
             float originalTop = destRect.top;
             destRect.top += offset;
-            canvas.drawBitmap(bitmap, buttonSrcRect, destRect, paint);
+            picture(canvas, bitmap, buttonSrcRect, destRect, paint, 0.6f);
             destRect.top = originalTop;
         } else {
-            canvas.drawBitmap(bitmap, null, destRect, paint);
+            picture(canvas, bitmap, null, destRect, paint, 1.5f);
+            if (bitmap == playButtonBitmap) sweep(canvas, bitmap, destRect, 6.5f, 2.2f, 0.7f);
         }
     }
 
@@ -12686,7 +13937,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         float width = bitmap.getWidth() * fit;
         float left = (screenWidth - width) / 2f;
         centeredBitmapDestRect.set(left, top, left + width, top + bitmap.getHeight() * fit);
-        canvas.drawBitmap(bitmap, null, centeredBitmapDestRect, pixelPaint);
+        picture(canvas, bitmap, null, centeredBitmapDestRect, pixelPaint, bitmap == copyrightBitmap ? 0f : 1.6f);
+        if (bitmap == titleBitmap) sweep(canvas, bitmap, centeredBitmapDestRect, 6.5f, 4.5f, 0.85f);
     }
 
     private void drawHomeScreen(Canvas canvas) {
@@ -12753,6 +14005,7 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private void drawPill(Canvas canvas, float left, float top, float right, float bottom, float unit, float drop) {
         float radius = (bottom - top) / 2f;
+        lift(canvas, left + radius * 0.3f, top + drop, right - radius * 0.3f, bottom + 2f * unit, 6f * unit, 0.8f);
         boardPaint.setColor(BOARD_DARK);
         boardShape.set(left, top + 2f * unit, right, bottom + 2f * unit);
         pixelRound(canvas, boardShape, radius, boardPaint);
@@ -12761,6 +14014,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         boardShape.inset(2f * unit, 2f * unit);
         boardPaint.setColor(Color.WHITE);
         pixelRound(canvas, boardShape, radius - 2f * unit, boardPaint);
+        polish(canvas, left + radius * 0.6f, top + drop + 2f * unit, right - radius * 0.6f, bottom + drop - 2f * unit, 0.5f);
     }
 
     private void refreshUpdateState() {
@@ -12835,7 +14089,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         float gameOverTextX = (screenWidth - gameOverTextWidth) / 2f;
         float gameOverTextY = gameOverElementsY;
         gameOverDestRect.set(gameOverTextX, gameOverTextY, gameOverTextX + gameOverTextWidth, gameOverTextY + gameOverTextHeight);
-        canvas.drawBitmap(gameOverBitmap, null, gameOverDestRect, pixelPaint);
+        picture(canvas, gameOverBitmap, null, gameOverDestRect, pixelPaint, 1.6f);
+        sweep(canvas, gameOverBitmap, gameOverDestRect, 7f, 1f, 0.7f);
 
         float panelWidth = scorePanelBitmap.getWidth() * scaleCorrection;
         float panelHeight = scorePanelBitmap.getHeight() * scaleCorrection;
@@ -12843,7 +14098,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         float panelX = (screenWidth - panelWidth) / 2f;
         float panelY = gameOverTextY + gameOverTextHeight + gap;
         panelDestRect.set(panelX, panelY, panelX + panelWidth, panelY + panelHeight);
-        canvas.drawBitmap(scorePanelBitmap, null, panelDestRect, pixelPaint);
+        picture(canvas, scorePanelBitmap, null, panelDestRect, pixelPaint, 2.2f);
 
         float panelRightEdge = panelX + panelWidth - (22 * scale * scaleCorrection);
         float scoreY = panelY + (SCORE_PANEL_CURRENT_SCORE_Y_OFFSET * scale * scaleCorrection);
@@ -12858,7 +14113,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             float labelY = panelY + SCORE_PANEL_NEW_Y_OFFSET * scale * scaleCorrection;
             newLabelDestRect.set(labelX, labelY, labelX + newLabelBitmap.getWidth() * scaleCorrection,
                     labelY + newLabelBitmap.getHeight() * scaleCorrection);
-            canvas.drawBitmap(newLabelBitmap, null, newLabelDestRect, pixelPaint);
+            picture(canvas, newLabelBitmap, null, newLabelDestRect, pixelPaint, 0f);
         }
 
         if (currentMedal != MEDAL_NONE && countUpFinished) {
@@ -12877,7 +14132,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             }
 
             medalDestRect.set(medalX, medalY, medalX + medalWidth, medalY + medalHeight);
-            canvas.drawBitmap(medalBitmap, null, medalDestRect, pixelPaint);
+            picture(canvas, medalBitmap, null, medalDestRect, pixelPaint, 0.9f);
+            sweep(canvas, medalBitmap, medalDestRect, 3.2f, 0.4f, 1f);
 
             if (isSparkleAnimating) {
                 float shineSize = 30 * scale * scaleCorrection * sparkleScaleCurrent;
@@ -12952,7 +14208,10 @@ class GameView extends View implements Choreographer.FrameCallback {
         for (int i = count - 1; i >= 0; i--) {
             Bitmap digitBitmap = numberBitmaps[digitBuffer[i]];
             Bitmap styled = wornScore == null ? null : Scenery.digit(wornScore.effect, digitBuffer[i], Scenery.digitPhase(wornScore.effect, pathClock), unscaledNumberBitmaps[digitBuffer[i]]);
-            if (styled == null) {
+            if (styled == null && uiLit) {
+                hudRect.set(currentX, y - digitBitmap.getHeight() / 2f, currentX + digitBitmap.getWidth(), y + digitBitmap.getHeight() / 2f);
+                picture(canvas, digitBitmap, null, hudRect, paint, 0.8f);
+            } else if (styled == null) {
                 canvas.drawBitmap(digitBitmap, currentX, y - (digitBitmap.getHeight() / 2f), paint);
             } else {
                 float hop = scorePop < 0.24f ? (float) Math.sin(scorePop / 0.24f * Math.PI) * digitBitmap.getHeight() * 0.16f : 0f;
@@ -12977,7 +14236,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             float digitHeight = digitBitmap.getHeight() * scaleCorrection;
             currentX -= digitWidth;
             scoreDigitDestRect.set(currentX, bottomY - digitHeight, currentX + digitWidth, bottomY);
-            canvas.drawBitmap(digitBitmap, null, scoreDigitDestRect, pixelPaint);
+            picture(canvas, digitBitmap, null, scoreDigitDestRect, pixelPaint, 0f);
             currentX -= gap;
         }
     }
@@ -13028,10 +14287,10 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
         top = Math.round(top);
         readyDestRect.set(left, top, left + width, top + height);
-        if (settingShowGetReady) canvas.drawBitmap(getReadyBitmap, null, readyDestRect, readyPaint);
+        if (settingShowGetReady) picture(canvas, getReadyBitmap, null, readyDestRect, readyPaint, 1.5f);
         if (guide && settingShowTapGuide) {
             readyDestRect.set(tutorialLeft, tutorialTop, tutorialLeft + tutorialWidth, tutorialTop + tutorialHeight);
-            canvas.drawBitmap(tutorialBitmap, null, readyDestRect, readyPaint);
+            picture(canvas, tutorialBitmap, null, readyDestRect, readyPaint, 0f);
         }
         if (gameState != GameState.PLAYING && settingShowScore) {
             drawScoreWithImages(canvas, 0, screenWidth / 2, (int) scoreCenterY, readyPaint);
@@ -13078,9 +14337,9 @@ class GameView extends View implements Choreographer.FrameCallback {
                 if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) secondaryClickHeld = false;
                 return true;
             }
-            return onCoinsPointer(event, action);
+            return onMenuPointer(event, action);
         }
-        if (boardOpen) return onBoardTouch(action, touchX, touchY);
+        if (boardOpen) return onMenuPointer(event, action);
         if (action == MotionEvent.ACTION_DOWN && isSecondaryClick(event)) {
             secondaryClickHeld = true;
             if (settingRightClickPauses) togglePause();
@@ -13237,6 +14496,10 @@ class GameView extends View implements Choreographer.FrameCallback {
         boolean handled = arrow || selects || escape || tabs || rows != 0f || swallow;
         if (!down || !handled) return handled;
         boolean fresh = event.getRepeatCount() == 0;
+        if (boardCard != null) {
+            if (fresh && (escape || selects)) closeBoardCard();
+            return true;
+        }
         if (escape) {
             if (fresh) closeBoard();
             return true;
@@ -13251,7 +14514,10 @@ class GameView extends View implements Choreographer.FrameCallback {
         if (selects) {
             if (!fresh || !ready) return true;
             if (boardFocus == null) {
-                closeBoard();
+                List<Leaderboard.Entry> entries = boardEntries();
+                if (boardCursor >= 0 && boardCursor < entries.size()) openBoardCard(entries.get(boardCursor), boardCursor + 1);
+                else if (entries.isEmpty()) focusBoard(boardCloseRect);
+                else moveBoardCursor(Math.max(0, boardMineIndex));
             } else {
                 menuPop = 1f;
                 boardAction(boardFocus);
@@ -13269,31 +14535,53 @@ class GameView extends View implements Choreographer.FrameCallback {
             return true;
         }
         if (!ready || count == 0) return true;
+        int people = boardEntries().size(), skip = boardPodSpots.length;
         if (boardFocus == null) {
-            float at = Float.isNaN(boardScrollTarget) ? boardScroll : boardScrollTarget;
-            if (dx != 0) {
-                if (fresh && Leaderboard.configured()) {
+            if (boardCursor >= people) boardCursor = people - 1;
+            if (people == 0) {
+                if (fresh) focusBoard(dy < 0 || boardJoinRect.isEmpty() ? boardCloseRect : boardJoinRect);
+            } else if (boardCursor < 0) {
+                moveBoardCursor(0);
+            } else if (boardCursor < skip) {
+                int at = boardCursor == 0 ? 1 : boardCursor == 1 ? 0 : 2;
+                if (dx != 0) {
+                    int next = at + dx;
+                    if (next >= 0 && next < POD_KEYS.length && POD_KEYS[next] < people) moveBoardCursor(POD_KEYS[next]);
+                    else if (boardWide && dx > 0 && people > skip) moveBoardCursor(firstBoardRow());
+                } else if (dy < 0) {
+                    leaveBoardRows(boardTab == 0 ? boardTabAllRect : boardTabWeekRect);
+                } else if (boardWide || people <= skip) {
+                    leaveBoardRows(boardJoinRect);
+                } else {
+                    moveBoardCursor(skip);
+                }
+            } else if (dx != 0) {
+                if (boardWide && dx < 0) {
+                    moveBoardCursor(0);
+                } else if (!boardWide && fresh && Leaderboard.configured()) {
                     int tab = dx < 0 ? 1 : 0;
                     if (tab != boardTab) {
                         playSound(soundSwooshing);
                         switchBoard(tab, boardShowAll);
                     }
                 }
-            } else if (dy < 0 && at <= 0.5f) {
-                if (fresh) focusBoard(!boardTabAllRect.isEmpty() ? (boardTab == 0 ? boardTabAllRect : boardTabWeekRect) : boardCloseRect);
-            } else if (dy > 0 && at >= boardScrollMax - 0.5f) {
-                if (fresh) focusBoard(boardCloseRect);
-            } else {
-                scrollBoard(dy);
+            } else if (dy < 0) {
+                if (boardCursor > skip) moveBoardCursor(boardCursor - 1);
+                else if (boardWide) leaveBoardRows(boardTab == 0 ? boardTabAllRect : boardTabWeekRect);
+                else moveBoardCursor(0);
+            } else if (boardCursor + 1 < people) {
+                moveBoardCursor(boardCursor + 1);
+            } else if (fresh) {
+                leaveBoardRows(boardJoinRect);
             }
             return true;
         }
         boolean onTabs = boardFocus == boardTabAllRect || boardFocus == boardTabWeekRect;
-        boolean onButtons = boardFocus == boardCloseRect || boardFocus == boardJoinRect;
-        if ((onTabs && dy > 0) || (onButtons && dy < 0)) {
+        boolean onButtons = boardFocus == boardToggleRect || boardFocus == boardJoinRect;
+        if (people > 0 && ((onTabs && dy > 0) || (onButtons && dy < 0))) {
             boardFocus = null;
-            feel(Feel.TICK);
-            invalidate();
+            moveBoardCursor(boardWide ? (onTabs && people > skip ? firstBoardRow() : 0) : onTabs || people <= skip ? 0
+                    : Math.min(people - 1, skip + (int) ((boardScroll + boardRowsRect.height()) / Math.max(1f, boardRowStep)) - 1));
             return true;
         }
         Rect next = nearestMenuTarget(boardFocus, dx, dy, count);
@@ -13306,6 +14594,23 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
         invalidate();
         return true;
+    }
+
+    private int firstBoardRow() {
+        return Math.min(boardEntries().size() - 1, boardPodSpots.length + Math.max(0, Math.round(boardScroll / Math.max(1f, boardRowStep))));
+    }
+
+    private void moveBoardCursor(int index) {
+        if (boardCursor < boardPodSpots.length || Math.abs(index - boardCursor) > 3) boardCursorAt = index;
+        boardCursor = index;
+        showBoardRow(index, false);
+        feel(Feel.TICK);
+        invalidate();
+    }
+
+    private void leaveBoardRows(Rect to) {
+        boardCursor = -1;
+        focusBoard(to.isEmpty() ? boardCloseRect : to);
     }
 
     private void focusBoard(Rect rect) {
@@ -13329,7 +14634,13 @@ class GameView extends View implements Choreographer.FrameCallback {
         playSound(soundSwooshing);
         if (pressed == boardCloseRect) closeBoard();
         else if (pressed == boardJoinRect) askBoardName();
-        else if (pressed == boardYouRect) scrollBoardToMine();
+        else if (pressed == boardYouRect) {
+            List<Leaderboard.Entry> entries = boardEntries();
+            float rowTop = (boardMineIndex - boardPodSpots.length) * boardRowStep - boardScroll;
+            boolean away = boardMineIndex >= boardPodSpots.length && (rowTop < 0f || rowTop + boardRowStep > boardRowsRect.height() + 1f);
+            if (away) scrollBoardToMine();
+            else if (boardMineIndex >= 0 && boardMineIndex < entries.size()) openBoardCard(entries.get(boardMineIndex), boardMineIndex + 1);
+        }
         else if (pressed == boardToggleRect) {
             switchBoard(boardTab, !boardShowAll);
             prefs.edit().putBoolean(BOARD_SHOW_ALL_KEY, boardShowAll).apply();
@@ -13788,8 +15099,14 @@ class GameView extends View implements Choreographer.FrameCallback {
         markFlap();
         roundFlaps++;
         kickTilt();
+        if (motionValid && !filmMode) {
+            float most = birdBitmaps[1].getHeight() * 0.5f;
+            slipX = Math.max(-most, Math.min(most, shownLeadX));
+            slipY = Math.max(-most, Math.min(most, shownLeadY));
+            slipTurn = Math.max(-30f, Math.min(30f, shownLeadTurn));
+        }
         pastBirdX = birdX;
-        pastBirdY = birdY;
+        pastBirdY = settingFixedStepEnabled && motionValid ? birdY - flapVelocityPerSec * fixedStepSec : birdY;
         pastBirdRotation = birdRotation;
         playSound(soundWing);
         feel(Feel.FLAP);
@@ -13851,16 +15168,41 @@ class GameView extends View implements Choreographer.FrameCallback {
             filmSink.loop(R.raw.storm_backtrack, audible && settingWeatherEffect == WEATHER_STORM, filmTime, level);
             return;
         }
-        boolean rain = audible && (settingWeatherEffect == WEATHER_RAIN || settingWeatherEffect == WEATHER_STORM);
-        boolean storm = audible && settingWeatherEffect == WEATHER_STORM;
-        float volume = Math.max(0, Math.min(100, settingWeatherVolume)) / 100f;
+        boolean heard = settingSoundEnabled && (filmMode ? audible : hostResumed) && !isPaused;
+        float volume = Math.max(0, Math.min(100, settingWeatherVolume)) / 100f * (inRound ? 1f : 0.4f);
+        rainGoal = heard && (settingWeatherEffect == WEATHER_RAIN || settingWeatherEffect == WEATHER_STORM) ? volume * (settingWeatherEffect == WEATHER_STORM ? 1f : 0.85f) : 0f;
+        stormGoal = heard && settingWeatherEffect == WEATHER_STORM ? volume : 0f;
+        if (filmMode) {
+            rainLevel = rainGoal;
+            stormLevel = stormGoal;
+            applyWeatherLevels();
+        }
+    }
+
+    private void easeWeatherSounds(float dt) {
+        int place = gameState == GameState.PLAYING || gameState == GameState.WAITING ? 1 : 0;
+        if (place != weatherPlace) {
+            weatherPlace = place;
+            updateWeatherSounds();
+        }
+        if (rainLevel == rainGoal && stormLevel == stormGoal) return;
+        rainLevel = toward(rainLevel, rainGoal, dt * 1.6f);
+        stormLevel = toward(stormLevel, stormGoal, dt * 1.6f);
+        applyWeatherLevels();
+    }
+
+    private static float toward(float from, float to, float most) {
+        return Math.abs(to - from) <= most ? to : from + Math.signum(to - from) * most;
+    }
+
+    private void applyWeatherLevels() {
         try {
-            if (rain && rainSoundPlayer != null) rainSoundPlayer.setVolume(volume, volume);
-            if (storm && stormSoundPlayer != null) stormSoundPlayer.setVolume(volume, volume);
-            setLoopPlaying(rainSoundPlayer, rain);
-            setLoopPlaying(stormSoundPlayer, storm);
+            if (rainSoundPlayer != null) rainSoundPlayer.setVolume(rainLevel, rainLevel);
+            if (stormSoundPlayer != null) stormSoundPlayer.setVolume(stormLevel, stormLevel);
+            setLoopPlaying(rainSoundPlayer, rainLevel > 0f);
+            setLoopPlaying(stormSoundPlayer, stormLevel > 0f);
         } catch (IllegalStateException e) {
-            Log.e(TAG, "MediaPlayer state error in updateWeatherSounds", e);
+            Log.e(TAG, "MediaPlayer state error in weather sounds", e);
             logProblem("Weather sound error: " + e);
         }
     }
@@ -13871,13 +15213,10 @@ class GameView extends View implements Choreographer.FrameCallback {
             filmSink.loop(R.raw.storm_backtrack, false, filmTime, 0f);
             return;
         }
-        try {
-            setLoopPlaying(rainSoundPlayer, false);
-            setLoopPlaying(stormSoundPlayer, false);
-        } catch (IllegalStateException e) {
-            Log.e(TAG, "MediaPlayer state error in stopWeatherSounds", e);
-            logProblem("Weather sound error while stopping: " + e);
-        }
+        rainGoal = stormGoal = 0f;
+        if (!filmMode && hostResumed && isRunning) return;
+        rainLevel = stormLevel = 0f;
+        applyWeatherLevels();
     }
 
     private int rawSound(int soundId) {
@@ -13889,6 +15228,22 @@ class GameView extends View implements Choreographer.FrameCallback {
         if (soundId == soundSwooshing) return R.raw.swooshing;
         if (soundId == soundThunder) return R.raw.thunder;
         return 0;
+    }
+
+    private void playThunder(final float near, final float pitch) {
+        if (filmMode) {
+            playSound(soundThunder);
+            return;
+        }
+        final SoundPool pool = soundPool;
+        final ExecutorService executor = soundExecutor;
+        if (!settingSoundEnabled || !hostResumed || soundThunder == 0 || pool == null || executor == null || executor.isShutdown()) return;
+        final float volume = Math.max(0, Math.min(100, Math.max(settingWeatherVolume, settingSoundVolume))) / 100f * near;
+        if (volume <= 0f) return;
+        float side = Math.max(-1f, Math.min(1f, weatherSystem.strikeX() / Math.max(1f, screenWidth) * 2f - 1f));
+        final float left = volume * (side > 0f ? 1f - 0.55f * side : 1f), right = volume * (side < 0f ? 1f + 0.55f * side : 1f);
+        final int sound = soundThunder;
+        executor.execute(() -> pool.play(sound, left, right, 1, 0, pitch));
     }
 
     private void playSound(final int soundId) {
@@ -13955,6 +15310,9 @@ class GameView extends View implements Choreographer.FrameCallback {
         trackPause();
         lastFrameTimeNanos = 0;
         stepAccumulator = 0f;
+        fpsSince = 0L;
+        weatherPlace = -1;
+        lightSince = SystemClock.uptimeMillis();
         choreographer().postFrameCallback(this);
     }
 
@@ -13967,6 +15325,8 @@ class GameView extends View implements Choreographer.FrameCallback {
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        if (gleam != null) gleam.stop();
+        gleam = null;
         stopLoop();
         removeCallbacks(playDieSound);
         releaseSounds();
@@ -13998,8 +15358,12 @@ class GameView extends View implements Choreographer.FrameCallback {
         float deltaTime = (frameTimeNanos - lastFrameTimeNanos) / 1_000_000_000.0f;
         lastFrameTimeNanos = frameTimeNanos;
         if (deltaTime <= 0) return;
-        fpsFrames++;
-        fpsTimer += deltaTime;
+        litFade = light != null && light.lit() ? Math.max(0f, litFade - deltaTime * 4f) : litFade;
+        if (light == null) litFade = 0f;
+        float settle = (float) Math.exp(-deltaTime * 26f);
+        slipX *= settle;
+        slipY *= settle;
+        slipTurn *= settle;
         animateBoard(deltaTime);
         if (!filmMode) animateCoins(deltaTime);
         if (gameState == GameState.PLAYING && !isPaused) {
@@ -14014,12 +15378,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (deltaTime > roundWorstFrame) roundWorstFrame = deltaTime;
             if (deltaTime > roundSlowFrameLimit) roundSlowFrames++;
         }
-        if (fpsTimer >= FPS_REFRESH_SEC) {
-            shownFps = Math.min(999, Math.round(fpsFrames / fpsTimer));
-            fpsFrames = 0;
-            fpsTimer = 0f;
-            if (settingShowFps) updateFpsColor();
-        }
+        countFrames(frameTimeNanos);
+        if (!filmMode) easeWeatherSounds(deltaTime);
         if (hasMouse) {
             cursorIdleSec += deltaTime;
             updateCursor();
@@ -14193,6 +15553,7 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         private int weatherType = 0;
         private float lightningIntensity = 0f;
+        private int boltSerial;
         private boolean heavyRain = false;
         private int width, height;
         private float fx = 1.0f;
@@ -14288,7 +15649,15 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
 
         private void strike() {
+            boltSerial++;
+            for (int i = 0; i < bolts.size(); i++) if (bolts.get(i).serial == 0) bolts.get(i).serial = boltSerial;
             lightningIntensity = 1.0f;
+        }
+
+        float strikeX() {
+            if (bolts.isEmpty()) return width / 2f;
+            LightningBolt bolt = bolts.get(bolts.size() - 1);
+            return bolt.pointCount == 0 ? width / 2f : bolt.points[0] + (bolt.aimed ? 0f : bolt.inward(width));
         }
 
         void triggerLightning(int width, int height) {
@@ -14327,6 +15696,24 @@ class GameView extends View implements Choreographer.FrameCallback {
 
             if (lightningIntensity > 0) {
                 lightningIntensity = Math.max(0f, lightningIntensity - LIGHTNING_DECAY_PER_SEC * deltaTime);
+            }
+        }
+
+        void describeBolts(LightScene scene, float zoom, float baseX, float alongY, float baseY) {
+            scene.boltCount = 0;
+            if (bolts.isEmpty()) return;
+            scene.boltSerial = boltSerial;
+            for (int i = 0; i < bolts.size(); i++) {
+                LightningBolt bolt = bolts.get(i);
+                if (bolt.serial != boltSerial) continue;
+                float shift = bolt.aimed ? 0f : bolt.inward(width);
+                for (int k = 0; k + 3 < bolt.pointCount && scene.boltCount < LightScene.BOLTS; k += 4) {
+                    int at = scene.boltCount++ * 4;
+                    scene.bolts[at] = (bolt.points[k] + shift) * zoom + baseX;
+                    scene.bolts[at + 1] = bolt.points[k + 1] * alongY + baseY;
+                    scene.bolts[at + 2] = (bolt.points[k + 2] + shift) * zoom + baseX;
+                    scene.bolts[at + 3] = bolt.points[k + 3] * alongY + baseY;
+                }
             }
         }
 
@@ -14402,8 +15789,27 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         private final Path path = new Path();
         private float life = LIFE_SEC;
+        private int serial, pointCount;
+        private boolean aimed;
+        private float[] points = new float[96];
 
         private LightningBolt() {
+        }
+
+        private void keep(float x1, float y1, float x2, float y2) {
+            if (pointCount + 4 > points.length) points = Arrays.copyOf(points, points.length * 2);
+            points[pointCount++] = x1;
+            points[pointCount++] = y1;
+            points[pointCount++] = x2;
+            points[pointCount++] = y2;
+        }
+
+        private float inward(int width) {
+            if (pointCount == 0) return 0f;
+            float sum = 0f;
+            for (int i = 0; i < pointCount; i += 4) sum += points[i];
+            float middle = sum / (pointCount / 4);
+            return Math.max(width * 0.18f, Math.min(width * 0.82f, middle)) - middle;
         }
 
         static LightningBolt falling(Random r, float fx, float x, float y, float targetHeight) {
@@ -14412,13 +15818,16 @@ class GameView extends View implements Choreographer.FrameCallback {
             float currentX = x;
             float currentY = y;
             while (currentY < targetHeight) {
+                float fromX = currentX, fromY = currentY;
                 currentY += (30 + r.nextFloat() * 50) * fx;
                 currentX += (r.nextFloat() - 0.5f) * 80 * fx;
                 bolt.path.lineTo(currentX, currentY);
+                bolt.keep(fromX, fromY, currentX, currentY);
                 if (r.nextBoolean()) {
                     float branchX = currentX + (r.nextFloat() - 0.5f) * 100 * fx;
                     float branchY = currentY + (50 + r.nextFloat() * 50) * fx;
                     bolt.path.lineTo(branchX, branchY);
+                    bolt.keep(currentX, currentY, branchX, branchY);
                     bolt.path.moveTo(currentX, currentY);
                 }
             }
@@ -14427,12 +15836,14 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         static LightningBolt targeted(Random r, float fx, float startX, float startY, float endX, float endY) {
             LightningBolt bolt = new LightningBolt();
+            bolt.aimed = true;
             bolt.path.moveTo(startX, startY);
             float stepX = (endX - startX) / TARGETED_SEGMENTS;
             float stepY = (endY - startY) / TARGETED_SEGMENTS;
             float currentX = startX;
             float currentY = startY;
             for (int i = 0; i < TARGETED_SEGMENTS; i++) {
+                float fromX = currentX, fromY = currentY;
                 currentX += stepX;
                 currentY += stepY;
                 if (i == TARGETED_SEGMENTS - 1) {
@@ -14443,6 +15854,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                     currentY += (r.nextFloat() - 0.5f) * 50 * fx;
                 }
                 bolt.path.lineTo(currentX, currentY);
+                bolt.keep(fromX, fromY, currentX, currentY);
             }
             return bolt;
         }
@@ -14723,6 +16135,7 @@ final class PhysicsPanel extends FrameLayout {
     private final LinearLayout choices;
     private final TextView badge;
     private final TextView blank;
+    private final ImageView[] shots = new ImageView[2];
     private final boolean bigDisplay;
     private Listener listener;
     private Listener watcher;
@@ -14759,6 +16172,16 @@ final class PhysicsPanel extends FrameLayout {
         choices.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         choices.addView(option(context, badge, standard, standardNote), new LinearLayout.LayoutParams(1, LayoutParams.WRAP_CONTENT));
         choices.addView(option(context, blank, classic, classicNote), new LinearLayout.LayoutParams(1, LayoutParams.WRAP_CONTENT));
+        for (int i = 0; i < 2; i++) {
+            final boolean second = i == 1;
+            shots[i] = new ImageView(context);
+            shots[i].setScaleType(ImageView.ScaleType.FIT_XY);
+            shots[i].setBackgroundColor(NamePanel.DARK);
+            shots[i].setVisibility(GONE);
+            shots[i].setOnClickListener(v -> choose(second));
+            shots[i].setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            ((LinearLayout) choices.getChildAt(i)).addView(shots[i], 0, new LinearLayout.LayoutParams(1, 1));
+        }
         card.addView(title, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         card.addView(message, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         card.addView(choices, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
@@ -14854,6 +16277,14 @@ final class PhysicsPanel extends FrameLayout {
             button.setLayoutParams(params);
             button.invalidate();
         }
+        for (ImageView shot : shots) {
+            LinearLayout.LayoutParams params = params(shot);
+            params.width = Math.round(80f * unit);
+            params.height = Math.round(80f * unit);
+            shot.setLayoutParams(params);
+            int edge = Math.max(1, Math.round(unit * 1.5f));
+            shot.setPadding(edge, edge, edge, edge);
+        }
         badge.setTextSize(TypedValue.COMPLEX_UNIT_PX, 6.5f * unit);
         blank.setTextSize(TypedValue.COMPLEX_UNIT_PX, 6.5f * unit);
         for (TextView note : new TextView[] {standardNote, classicNote}) {
@@ -14874,6 +16305,7 @@ final class PhysicsPanel extends FrameLayout {
         classic.setLabel(second);
         classicNote.setText(secondNote);
         unit = -1f;
+        for (ImageView shot : shots) shot.setVisibility(GONE);
         this.listener = listener;
         watcher = null;
         recommended = recommend;
@@ -14900,6 +16332,16 @@ final class PhysicsPanel extends FrameLayout {
         card.animate().scaleX(1f).scaleY(1f).translationY(0f).setStartDelay(40).setDuration(280)
                 .setInterpolator(new DecelerateInterpolator(1.8f)).withLayer().start();
         mark(bigDisplay ? 0 : -1);
+    }
+
+    void pictures(Bitmap first, Bitmap second) {
+        shots[0].setImageBitmap(first);
+        shots[1].setImageBitmap(second);
+        for (ImageView shot : shots) shot.setVisibility(first != null && second != null ? VISIBLE : GONE);
+        unit = -1f;
+        View parent = (View) getParent();
+        if (parent != null && parent.getWidth() > 0 && parent.getHeight() > 0) fit(parent.getWidth(), parent.getHeight());
+        requestLayout();
     }
 
     void watch(Listener watcher) {
@@ -17262,6 +18704,8 @@ final class Skies {
     private static final Bitmap[] NEAR = new Bitmap[COUNT];
     private static final boolean[] NEAR_DONE = new boolean[COUNT];
     private static int[] page;
+    private static int[][] cuts;
+    private static int level;
     private static volatile boolean stocking;
 
     private Skies() {
@@ -17339,13 +18783,39 @@ final class Skies {
         return NEAR[style];
     }
 
+    static synchronized Bitmap split(int style, int phase) {
+        if (style < 0 || style >= COUNT) return null;
+        int sheet = WIDE * LightScene.LAYERS;
+        int[] whole = new int[sheet * TALL];
+        try {
+            cuts = new int[LightScene.LAYERS][WIDE * TALL];
+            page = cuts[0];
+            level = 0;
+            paintFar(style, phase);
+            level = 5;
+            paintNear(style);
+            for (int k = 0; k < cuts.length; k++) {
+                for (int y = 0; y < TALL; y++) System.arraycopy(cuts[k], y * WIDE, whole, y * sheet + k * WIDE, WIDE);
+            }
+        } finally {
+            cuts = null;
+            level = 0;
+            page = null;
+        }
+        return Pixels.make(whole, sheet, TALL);
+    }
+
+    private static void depth(int next) {
+        level = cuts == null ? 0 : next;
+    }
+
     private static int wrap(int value, int span) {
         return (value % span + span) % span;
     }
 
     private static void dot(int x, int y, int color) {
         if (y < 0 || y >= TALL) return;
-        page[y * WIDE + ((x % WIDE) + WIDE) % WIDE] = color;
+        (level > 0 ? cuts[level] : page)[y * WIDE + ((x % WIDE) + WIDE) % WIDE] = color;
     }
 
     private static void box(int x, int y, int w, int h, int color) {
@@ -17443,17 +18913,22 @@ final class Skies {
         switch (style) {
             case 0:
                 sky(0xFF4A2A6E, 0xFF9A4080, 0xFFE8706A, 0xFFFFB45C, 0xFFFFD88A);
+                depth(1);
                 disc(96, 150, 20, 0xFFFFE9A0);
                 disc(96, 150, 16, 0xFFFFF6CC);
+                depth(2);
                 cloud(30, 60, 12, 0xFFC86A8A, 0xFFA8507E);
                 cloud(84, 92, 9, 0xFFF08A7A, 0xFFD06878);
+                depth(3);
                 towers(192, 14, 44, 3, 0xFF8A4070, 0xFFA85078, 0xFFFFC46A, 22);
                 break;
             case 1:
                 sky(0xFF0A1030, 0xFF13204E, 0xFF1E3470, 0xFF2E4E92, 0xFF4668A8);
                 stars(150, 70, phase, 0xFFDCE8FF);
+                depth(1);
                 disc(108, 48, 12, 0xFFFFF4C8);
-                disc(113, 44, 10, BirdArt.mix(0xFF13204E, 0xFF0A1030, 0.4f));
+                disc(113, 44, 10, cuts != null ? 0 : BirdArt.mix(0xFF13204E, 0xFF0A1030, 0.4f));
+                depth(3);
                 hills(172, 12, 3, 0xFF2A4884, 0xFF223C72);
                 break;
             case 2: {
@@ -17466,6 +18941,7 @@ final class Skies {
                     }
                 }
                 stars(TALL, 110, phase, 0xFFE8E0FF);
+                depth(1);
                 disc(104, 70, 17, 0xFFE08A5A);
                 for (int y = -17; y <= 17; y++) for (int x = -17; x <= 17; x++) {
                     if (x * x + y * y > 300) continue;
@@ -17491,7 +18967,9 @@ final class Skies {
                         }
                     }
                 }
+                depth(3);
                 hills(186, 9, 5, 0xFF1C6C9C, 0xFF165684);
+                depth(4);
                 for (int k = 0; k < 7; k++) {
                     int x = BirdArt.noise(k, 1, 31) * WIDE / 100, y = 50 + BirdArt.noise(k, 2, 32);
                     int tone = k % 3 == 0 ? 0xFFFFB04A : k % 3 == 1 ? 0xFFFF7A8A : 0xFFFFE27A;
@@ -17503,6 +18981,7 @@ final class Skies {
                 break;
             case 4:
                 sky(0xFF8CC4F0, 0xFFA8D4F6, 0xFFC4E4FA, 0xFFE0F2FC);
+                depth(2);
                 for (int x = 0; x < WIDE; x++) {
                     double u = x * Math.PI * 2.0 / WIDE;
                     int peak = (int) (112 + 34 * Math.abs(Math.sin(u * 1.5)) + 7 * Math.sin(u * 9) + 4 * Math.sin(u * 17));
@@ -17510,11 +18989,14 @@ final class Skies {
                     boolean lit = Math.sin(u * 3) > 0;
                     for (int y = peak; y < TALL; y++) dot(x, y, y < cap ? lit ? 0xFFFFFFFF : 0xFFDCEAF8 : lit ? 0xFF8CA4C8 : 0xFF748CB4);
                 }
+                depth(3);
                 hills(180, 6, 2, 0xFFFFFFFF, 0xFFDCECF8);
                 break;
             case 5:
                 sky(0xFF7CC8E8, 0xFFB8DCE0, 0xFFFFE8B8, 0xFFFFD08A);
+                depth(1);
                 disc(34, 60, 11, 0xFFFFF6D0);
+                depth(3);
                 for (int k = 0; k < 4; k++) {
                     int x = k * 37 + BirdArt.noise(k, 4, 41) % 12, wide = 18 + BirdArt.noise(k, 5, 42) * 12 / 100, top = 120 + BirdArt.noise(k, 6, 43) * 30 / 100;
                     for (int y = top; y < TALL; y++) {
@@ -17524,32 +19006,42 @@ final class Skies {
                         box(x + wide + grow - 4, y, 4, 1, 0xFFA85030);
                     }
                 }
+                depth(4);
                 hills(188, 6, 4, 0xFFF4B870, 0xFFE8A45C);
                 break;
             case 6:
                 sky(0xFF9CE0C0, 0xFFB8ECC8, 0xFFD4F4D0, 0xFFC0E8B8);
+                depth(2);
                 hills(128, 14, 3, 0xFF8CCCA0, 0xFF7CBC92);
+                depth(3);
                 hills(152, 12, 6, 0xFF5CAC7C, 0xFF4C9A6C);
+                depth(4);
                 hills(178, 9, 9, 0xFF348654, 0xFF2C7448);
                 break;
             case 7:
                 sky(0xFFB8E4FF, 0xFFD8E0FF, 0xFFFFDCF0, 0xFFFFECF6);
+                depth(2);
                 cloud(28, 52, 12, 0xFFFFFFFF, 0xFFFFD0E8);
                 cloud(104, 84, 10, 0xFFFFFFFF, 0xFFFFD0E8);
+                depth(3);
                 hills(158, 13, 4, 0xFFFFF4FA, 0xFFFFC4E0);
+                depth(4);
                 hills(182, 8, 7, 0xFFC8F4DC, 0xFF9CE4C4);
                 break;
             case 8:
                 sky(0xFFFFC4DA, 0xFFFFD6E4, 0xFFFFE8EE, 0xFFFFF4F0);
+                depth(2);
                 for (int y = 108; y < TALL; y++) {
                     int half = 9 + (y - 108) * 8 / 10;
                     for (int x = -half; x <= half; x++) dot(76 + x, y, y < 124 + Math.abs(x % 7) ? 0xFFFFFFFF : x > half / 3 ? 0xFF9C8CC0 : 0xFFB0A0D0);
                 }
+                depth(4);
                 hills(184, 6, 3, 0xFFC8E0A0, 0xFFA8CC84);
                 break;
             case 9:
                 sky(0xFF0C0820, 0xFF1C0E3C, 0xFF341458, 0xFF5A1C70, 0xFF8A2A80);
                 stars(100, 26, phase, 0xFFFFD8F8);
+                depth(3);
                 towers(190, 40, 92, 5, 0xFF1C1040, 0xFF46F0FF, 0xFF46D8FF, 14);
                 for (int k = 0; k < 5; k++) {
                     int x = k * 29 + 6, y = 118 + BirdArt.noise(k, 3, 55) * 50 / 100;
@@ -17565,7 +19057,9 @@ final class Skies {
                 break;
             case 10:
                 sky(0xFFFFC890, 0xFFFFD8A8, 0xFFFFE8C4, 0xFFFFF0D8);
+                depth(3);
                 hills(142, 12, 4, 0xFFE8A070, 0xFFDC9264);
+                depth(4);
                 for (int k = 0; k < 15; k++) {
                     int x = k * 10 + BirdArt.noise(k, 3, 61) % 5, y = 164 + BirdArt.noise(k, 4, 62) * 14 / 100;
                     int tone = k % 3 == 0 ? 0xFFD8602E : k % 3 == 1 ? 0xFFE88A34 : 0xFFC84828;
@@ -17576,15 +19070,19 @@ final class Skies {
                 break;
             case 11:
                 sky(0xFF4AB8F0, 0xFF7CD0F8, 0xFFB0E6FC, 0xFFE0F8FF);
+                depth(1);
                 disc(112, 46, 12, 0xFFFFF4B0);
+                depth(2);
                 cloud(36, 70, 12, 0xFFFFFFFF, 0xFFC8E8F8);
                 cloud(92, 102, 8, 0xFFFFFFFF, 0xFFC8E8F8);
+                depth(3);
                 box(0, 158, WIDE, TALL - 158, 0xFF2AA0D8);
                 for (int k = 0; k < 40; k++) box(BirdArt.noise(k, 1, 65) * WIDE / 100, 160 + BirdArt.noise(k, 2, 66) * 34 / 100, 5, 1, k % 2 == 0 ? 0xFF7CD8F4 : 0xFF1C88C0);
                 for (int x = -16; x <= 16; x++) for (int y = 0; y < 9 - x * x / 30; y++) dot(40 + x, 158 - y, y > 6 - x * x / 30 ? 0xFF6CC060 : 0xFF4A9C54);
                 break;
             case 12:
                 sky(0xFF1C0A14, 0xFF3A101A, 0xFF681C1C, 0xFFA83A20, 0xFFE06A2A);
+                depth(3);
                 for (int y = 96; y < TALL; y++) {
                     int half = 8 + (y - 96) * 7 / 10;
                     for (int x = -half; x <= half; x++) {
@@ -17597,17 +19095,20 @@ final class Skies {
                     int rise = (BirdArt.noise(k, 2, 67) + phase * 12) % 90;
                     dot(72 + (BirdArt.noise(k, 1, 68) - 50) * rise / 90, 94 - rise, k % 2 == 0 ? 0xFFFFC04A : 0xFFFF7A2A);
                 }
+                depth(2);
                 cloud(54, 60, 13, 0xFF4A2028, 0xFF361820);
                 cloud(94, 48, 11, 0xFF4A2028, 0xFF361820);
                 break;
             case 13:
                 sky(0xFF120630, 0xFF2C0C52, 0xFF5A1470, 0xFF9C2480, 0xFFE8487A);
                 stars(110, 40, phase, 0xFFFFC8F0);
+                depth(1);
                 for (int y = -30; y <= 30; y++) {
                     if (y > 2 && (y - 2) % 7 < 1 + (y - 2) / 9) continue;
                     int half = (int) Math.round(Math.sqrt(900 - y * y));
                     for (int x = -half; x <= half; x++) dot(72 + x, 146 + y, BirdArt.mix(0xFFFFE45C, 0xFFFF4A9A, (y + 30) / 60f));
                 }
+                depth(3);
                 for (int x = 0; x < WIDE; x++) {
                     int peak = 164 + Math.abs(wrap(x, 36) - 18) * 14 / 18 - (x / 36 % 2) * 6;
                     for (int y = peak; y < TALL; y++) dot(x, y, y == peak ? 0xFF46F0FF : 0xFF1C0A40);
@@ -17615,40 +19116,50 @@ final class Skies {
                 break;
             case 14:
                 sky(0xFF3A8CE0, 0xFF5CA8F0, 0xFF8CC8F8, 0xFFC0E4FC);
+                depth(2);
                 for (int k = 0; k < 6; k++) cloud(k * 26 + BirdArt.noise(k, 1, 81) % 9, 60 + BirdArt.noise(k, 2, 82) * 70 / 100, 7 + k % 3 * 3, 0xFFF4FAFF, 0xFFC4DCF4);
+                depth(3);
                 for (int k = 0; k < 9; k++) cloud(k * 17, 176 + k % 3 * 5, 13, 0xFFE4F0FC, 0xFFBCD6F0);
                 box(0, 184, WIDE, TALL - 184, 0xFFE4F0FC);
                 break;
             case 15:
                 sky(0xFF6CC4F4, 0xFF94D6F8, 0xFFBCE8FC, 0xFFE4F8FF);
+                depth(2);
                 for (int x = 0; x < WIDE; x++) {
                     double lift = Math.sin(x * Math.PI / WIDE);
                     int top = (int) Math.round(170 - 104 * lift);
                     int[] tones = {0xFFFF6A6A, 0xFFFFA84A, 0xFFFFE45C, 0xFF7CDC5C, 0xFF5AB4FF, 0xFFB07CFF};
                     for (int i = 0; i < 6; i++) box(x, top + i * 4, 1, 4, BirdArt.mix(tones[i], 0xFFFFFFFF, 0.18f));
                 }
+                depth(3);
                 cloud(4, 172, 16, 0xFFFFFFFF, 0xFFD0EAF8);
+                depth(4);
                 hills(184, 7, 5, 0xFFA8E08C, 0xFF84CC70);
                 break;
             case 16:
                 sky(0xFF7CD0F4, 0xFFA4E0F8, 0xFFD0F2FC, 0xFFF0FCF4);
+                depth(2);
                 cloud(100, 58, 12, 0xFFFFFFFF, 0xFFD0ECF8);
+                depth(3);
                 hills(148, 12, 4, 0xFFB4E08C, 0xFF9CD078);
                 box(98, 128, 18, 16, 0xFFD8483A);
                 for (int i = 0; i < 8; i++) box(97 + i, 127 - i, 20 - i * 2, 1, 0xFFF4F0E8);
                 box(104, 134, 6, 10, 0xFFF4F0E8);
                 box(106, 134, 2, 10, 0xFFA83028);
+                depth(4);
                 hills(176, 9, 7, 0xFF88CC58, 0xFF70B848);
                 for (int k = 0; k < 24; k++) dot(BirdArt.noise(k, 1, 83) * WIDE / 100, 180 + BirdArt.noise(k, 2, 84) * 18 / 100, k % 3 == 0 ? 0xFFFFFFFF : k % 3 == 1 ? 0xFFFFE45C : 0xFFFF8CB8);
                 break;
             case 17:
                 sky(0xFF04050F, 0xFF080A1C, 0xFF0E1228, 0xFF161A34);
                 stars(150, 80, phase, 0xFFE8F0FF);
+                depth(1);
                 disc(104, 58, 15, 0xFF3A8CE0);
                 box(94, 52, 9, 5, 0xFF6ACB6A);
                 box(98, 57, 6, 6, 0xFF6ACB6A);
                 box(107, 62, 7, 4, 0xFF6ACB6A);
                 box(103, 46, 8, 2, 0xFFFFFFFF);
+                depth(3);
                 hills(168, 9, 3, 0xFFA0A4B8, 0xFF888CA4);
                 for (int k = 0; k < 8; k++) {
                     int x = BirdArt.noise(k, 1, 85) * WIDE / 100, y = 178 + BirdArt.noise(k, 2, 86) * 16 / 100;
@@ -17660,6 +19171,7 @@ final class Skies {
                 for (int y = 0; y < TALL; y++) for (int x = 0; x < WIDE; x++) {
                     page[y * WIDE + x] = y % 12 == 5 ? 0xFFB8D4EC : BirdArt.noise(x, y, 87) < 4 ? 0xFFF4ECD8 : 0xFFFCF6E6;
                 }
+                depth(3);
                 for (int x = 0; x < WIDE; x++) {
                     for (int layer = 0; layer < 2; layer++) {
                         int y = crest(x, 150 + layer * 26, 13 - layer * 4, 3 + layer * 4);
@@ -17667,6 +19179,7 @@ final class Skies {
                         for (int j = Math.min(y, next); j <= Math.max(y, next); j++) dot(x, j, 0xFF5A6A8C);
                     }
                 }
+                depth(1);
                 for (int k = 0; k < 40; k++) {
                     double a = k * Math.PI / 20.0;
                     dot(108 + (int) Math.round(Math.cos(a) * 11), 56 + (int) Math.round(Math.sin(a) * 11), 0xFFE8883A);
@@ -17688,6 +19201,7 @@ final class Skies {
                         }
                     }
                 }
+                depth(3);
                 hills(176, 10, 5, 0xFF16304C, 0xFF10263E);
                 break;
         }

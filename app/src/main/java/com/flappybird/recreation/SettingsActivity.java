@@ -277,6 +277,19 @@ public class SettingsActivity extends AppCompatActivity {
     public static final String PREF_DAILY_CHALLENGES = "pref_daily_challenges";
     public static final String PREF_BOARD_STYLES = "pref_board_styles";
     public static final String PREF_MENU_BLUR = "pref_menu_blur";
+    public static final String PREF_LIGHTS = "pref_enhanced_graphics";
+    public static final String PREF_LIGHT_QUALITY = "pref_light_quality";
+    public static final String PREF_LIGHT_COLOR = "pref_light_color";
+    public static final String PREF_LIGHT_POWER = "pref_light_power";
+    public static final String PREF_LIGHT_RAYS = "pref_light_rays";
+    public static final String PREF_LIGHT_GLOW = "pref_light_glow";
+    public static final String PREF_LIGHT_SHADOWS = "pref_light_shadows";
+    public static final String PREF_LIGHT_DEPTH = "pref_light_depth";
+    public static final String PREF_LIGHT_REFLECT = "pref_light_reflect";
+    public static final String PREF_LIGHT_FLASH = "pref_light_flash";
+    public static final String PREF_LIGHT_CLOUDS = "pref_light_clouds";
+    public static final String PREF_LIGHT_DUST = "pref_light_dust";
+    public static final String PREF_LIGHT_DROPS = "pref_light_drops";
     public static final String PREF_BOARD_SHOW_STATUS = "pref_board_show_status";
     public static final String PREF_BOARD_OPEN_ON_BEST = "pref_board_open_on_best";
     public static final String PREF_BOARD_TAB = "pref_board_tab";
@@ -412,12 +425,13 @@ public class SettingsActivity extends AppCompatActivity {
     public static final boolean DEFAULT_BOARD_AUTO_POST = true;
     public static final boolean DEFAULT_SHOW_COINS = true;
     public static final boolean DEFAULT_MENU_BLUR = false;
+    public static final boolean DEFAULT_LIGHTS = false;
     public static final boolean DEFAULT_DAILY_CHALLENGES = true;
     public static final boolean DEFAULT_BOARD_STYLES = true;
     public static final boolean DEFAULT_BOARD_SHOW_STATUS = true;
     public static final boolean DEFAULT_BOARD_OPEN_ON_BEST = false;
     public static final int DEFAULT_BOARD_TAB = 1;
-    public static final int DEFAULT_BOARD_SIZE = 0;
+    public static final int DEFAULT_BOARD_SIZE = 1;
     static final int[] BOARD_SIZES = {10, 25, 50, 100};
     public static final boolean DEFAULT_REPLAY_ENABLED = true;
     public static final int DEFAULT_REPLAY_KEEP = 3;
@@ -1926,12 +1940,10 @@ public class SettingsActivity extends AppCompatActivity {
                 if (existing == null) throw new IOException("Entry was not saved");
             } else if (!name.equals(string(existing.opt("n")))) {
                 existing = copyWithName(existing, name);
-                request("PUT", path("scores", user, token), existing.toString(), JSON_TYPE);
+                request("PUT", path("scores", user, token).replace(".json?", "/n.json?"), JSONObject.quote(name), JSON_TYPE);
                 JSONObject weekly = parse(request("GET", path("weekly", user, token), null, null));
-                if (weekly != null && number(weekly.opt("w")) == week(now()) && !name.equals(string(weekly.opt("n")))) {
-                    request("PUT", path("weekly", user, token), copyWithName(weekly, name).toString(), JSON_TYPE);
-                }
-                for (String branch : new String[] {"vscores", "vweekly"}) {
+                for (String branch : new String[] {"weekly", "vscores", "vweekly"}) {
+                    if (branch.equals("weekly") && weekly == null) continue;
                     try {
                         request("PUT", base() + "/" + branch + "/" + URLEncoder.encode(user, "UTF-8") + "/n.json?auth="
                                 + URLEncoder.encode(token, "UTF-8"), JSONObject.quote(name), JSON_TYPE);
@@ -1996,7 +2008,12 @@ public class SettingsActivity extends AppCompatActivity {
             }
             worker().execute(() -> {
                 try {
-                    ensureEntry(app, store, token(store, false), name);
+                    try {
+                        ensureEntry(app, store, token(store, false), name);
+                    } catch (HttpError e) {
+                        if (e.code != 401 && e.code != 403) throw e;
+                        ensureEntry(app, store, token(store, true), name);
+                    }
                     store.edit().putBoolean(KEY_ASKED, true).apply();
                     log(app, "Leaderboard name set to \"" + name + "\"");
                     finish(poster, callback, CURRENT, null);
@@ -2626,10 +2643,12 @@ public class SettingsActivity extends AppCompatActivity {
                 String user = uid(store);
                 JSONObject raw = parse(request("GET", path("wallet", user, token).replace(".json?", "/y.json?"), null, null));
                 if (raw == null || raw.length() == 0) return;
+                JSONObject look = boardStyle(raw);
+                if (look.length() == 0) return;
                 String auth = "auth=" + URLEncoder.encode(token, "UTF-8");
                 for (String branch : new String[] {"scores", "weekly"}) {
                     try {
-                        request("PUT", base() + "/" + branch + "/" + URLEncoder.encode(user, "UTF-8") + "/y.json?print=silent&" + auth, raw.toString(), JSON_TYPE);
+                        request("PUT", base() + "/" + branch + "/" + URLEncoder.encode(user, "UTF-8") + "/y.json?print=silent&" + auth, look.toString(), JSON_TYPE);
                     } catch (HttpError ignored) {
                     }
                 }
@@ -2724,6 +2743,17 @@ public class SettingsActivity extends AppCompatActivity {
             return entries;
         }
 
+        static void confirm(List<Entry> entries, List<Entry> checked, int size) {
+            if (checked == null) return;
+            Map<String, Integer> best = new HashMap<>();
+            int lowest = checked.size() >= size && !checked.isEmpty() ? checked.get(checked.size() - 1).score : 0;
+            for (Entry entry : checked) best.put(entry.uid, entry.score);
+            for (Entry entry : entries) {
+                Integer proved = best.get(entry.uid);
+                entry.verified = proved != null ? proved >= entry.score : entry.verified && entry.score <= lowest;
+            }
+        }
+
         private static boolean listed(List<Entry> entries, String user) {
             for (Entry entry : entries) if (entry.uid.equals(user)) return true;
             return false;
@@ -2813,6 +2843,7 @@ public class SettingsActivity extends AppCompatActivity {
                     String range = weeklyView ? "?orderBy=%22k%22&startAt=" + first + "&endAt=" + last + "&limitToLast=" + size
                             : "?orderBy=%22s%22&startAt=1&limitToLast=" + size;
                     Future<String> top = later(base() + "/" + branch + ".json" + range);
+                    Future<String> proof = verifiedView ? null : later(base() + "/" + (weeklyView ? "vweekly" : "vscores") + ".json" + range);
                     board.weekEnds = weekEnds(thisWeek);
                     String user = uid(store);
                     Future<String> mine = null, otherMine = null, verdict = null, pending = null, verifiedAll = null, verifiedWeek = null;
@@ -2852,6 +2883,15 @@ public class SettingsActivity extends AppCompatActivity {
                     }
                     if (raw != null && (!weeklyView || number(raw.opt("w")) == thisWeek)) own = entry(user, raw, verifiedView);
                     if (!verifiedView && !weeklyView && mine != null && raw == null && ownKnown) board.mineMissing = true;
+                    if (proof != null) {
+                        List<Entry> checked = null;
+                        try {
+                            checked = list(result(proof), true);
+                        } catch (IOException | JSONException | RuntimeException ignored) {
+                        }
+                        confirm(entries, checked, size);
+                        if (own != null) confirm(java.util.Collections.singletonList(own), checked, size);
+                    }
                     Future<String> above = null;
                     if (own != null && own.score > 0 && !listed(entries, user)) above = countsAbove(branch, thisWeek, own.score);
                     Entry otherOwn = null;
@@ -3910,7 +3950,8 @@ public class SettingsActivity extends AppCompatActivity {
     public static ColorFilter pipeColorFilter(int index) {
         if (index <= 0 || index >= PIPE_TINTS.length) return null;
         int[] tint = PIPE_TINTS[index];
-        return new ColorMatrixColorFilter(new ColorMatrix(pipeTintMatrix(tint[0], tint[1], tint[2])));
+        float[] matrix = pipeTintMatrix(tint[0], tint[1], tint[2]);
+        return LightScene.teach(new ColorMatrixColorFilter(new ColorMatrix(matrix)), matrix);
     }
 
     static float[] pipeTintMatrix(int light, int dark, int outline) {
@@ -4384,6 +4425,22 @@ public class SettingsActivity extends AppCompatActivity {
 
         page = addPage(4);
         pageIntro(page, "Effects, what shows on screen during a round, and smoothness");
+        group = addGroup(page, "Graphics");
+        toggleRow(group, "row_enhanced_graphics", "Enhanced graphics", lightsFit(this)
+                ? "3D backgrounds, real lighting and shadows, realistic weather and polished menus. Uses more battery. See it when you go back to the game"
+                : "Needs Android 6 or newer and a graphics chip with OpenGL ES 2");
+        choiceRow(group, "row_light_quality", "Quality", "Auto", "High", "Medium", "Low");
+        choiceRow(group, "row_light_color", "Color style", "Natural", "Vivid", "Movie", "Golden");
+        sliderRow(group, "row_light_depth", "3D depth", "How far apart the background layers feel", "1x");
+        sliderRow(group, "row_light_power", "Light intensity", "How strong the sun and moon shine on everything", "1x");
+        sliderRow(group, "row_light_rays", "Light rays", null, "1x");
+        sliderRow(group, "row_light_glow", "Glow", "Bloom around bright things", "1x");
+        sliderRow(group, "row_light_shadows", "Shadows", null, "1x");
+        sliderRow(group, "row_light_reflect", "Reflections", "On the ground and the sides of pipes", "1x");
+        toggleRow(group, "row_light_clouds", "Moving clouds", "Soft clouds that catch the light");
+        toggleRow(group, "row_light_dust", "Floating dust", "Sparkles by day, fireflies at night");
+        toggleRow(group, "row_light_drops", "Raindrops on the screen", "Water that runs down the glass and pipes when it rains");
+        sliderRow(group, "row_light_flash", "Lightning brightness", "Turn this down if bright flashes bother you", "1x");
         group = addGroup(page, "Effects");
         toggleRow(group, "row_screen_shake", "Screen shake", "Rattles the screen on crashes and thunder");
         sliderRow(group, "row_screen_shake_strength", "Shake strength", null, "1x");
@@ -4533,6 +4590,12 @@ public class SettingsActivity extends AppCompatActivity {
                         + "and is not affiliated with, endorsed by or connected to the original creator or the owner of the Flappy Bird name.\n\n"
                         + "If the creator or the owner of the name or assets has any concern, the project will be taken down, "
                         + "or handed over in full if they ask.", false, COLOR_ON);
+
+        group = addGroup(page, "Weather sounds");
+        LinearLayout sounds = addRow(group, "about_sounds", false, 16, 16);
+        addTexts(sounds, "about_sounds", "Real recordings",
+                "Rain by alex36917 (freesound.org/s/524605) and thunderstorm by digifishmusic (freesound.org/s/41739). "
+                        + "Both are shared under a Creative Commons Attribution license and were edited for this game.", false, COLOR_ON);
 
         group = addGroup(page, "This app");
         actionRow(group, "about_version", "Version", appVersion(this), COLOR_ON);
@@ -4885,6 +4948,28 @@ public class SettingsActivity extends AppCompatActivity {
         ToggleSetting menuBlur = toggle(PREF_MENU_BLUR, DEFAULT_MENU_BLUR, rowView("row_menu_blur"));
         menuBlur.note = "used in the game";
         menuBlur.randomizable = false;
+        ToggleSetting lights = toggle(PREF_LIGHTS, DEFAULT_LIGHTS, rowView("row_enhanced_graphics"));
+        lights.note = "used in the game";
+        lights.randomizable = false;
+        ChoiceSetting lightQuality = new ChoiceSetting(PREF_LIGHT_QUALITY, 0, rowView("row_light_quality"),
+                new int[]{0, 1, 2, 3}, new int[]{COLOR_PRIMARY, COLOR_SKY, 0xFF9C8CFF, 0xFF9BE15D}, null);
+        ChoiceSetting lightColor = new ChoiceSetting(PREF_LIGHT_COLOR, 0, rowView("row_light_color"),
+                new int[]{0, 1, 2, 3}, new int[]{COLOR_SKY, 0xFF9BE15D, 0xFF9C8CFF, COLOR_PRIMARY}, null);
+        Setting[] lightRows = {lightQuality, lightColor,
+                times(PREF_LIGHT_DEPTH, 1f, 0f, 1.6f, 0f, 1.6f, rowView("row_light_depth")),
+                times(PREF_LIGHT_POWER, 1f, 0.2f, 1.8f, 0.2f, 1.8f, rowView("row_light_power")),
+                times(PREF_LIGHT_RAYS, 1f, 0f, 2f, 0f, 2f, rowView("row_light_rays")),
+                times(PREF_LIGHT_GLOW, 1f, 0f, 2f, 0f, 2f, rowView("row_light_glow")),
+                times(PREF_LIGHT_SHADOWS, 1f, 0f, 1.6f, 0f, 1.6f, rowView("row_light_shadows")),
+                times(PREF_LIGHT_REFLECT, 1f, 0f, 2f, 0f, 2f, rowView("row_light_reflect")),
+                times(PREF_LIGHT_FLASH, 1f, 0f, 1.5f, 0f, 1.5f, rowView("row_light_flash")),
+                toggle(PREF_LIGHT_CLOUDS, true, rowView("row_light_clouds")),
+                toggle(PREF_LIGHT_DUST, true, rowView("row_light_dust")),
+                toggle(PREF_LIGHT_DROPS, true, rowView("row_light_drops"))};
+        for (Setting lightRow : lightRows) {
+            lightRow.note = "used in the game";
+            lightRow.randomizable = false;
+        }
         ToggleSetting dailyChallenges = toggle(PREF_DAILY_CHALLENGES, DEFAULT_DAILY_CHALLENGES, rowView("row_daily_challenges"));
         dailyChallenges.note = "used in the game";
         dailyChallenges.randomizable = false;
@@ -5109,7 +5194,7 @@ public class SettingsActivity extends AppCompatActivity {
                 + "Pausing is fine. Rounds played offline stay on this phone and are not posted later.\n\n"
                 + "Verified scores: when you post a new best, a recording of your taps is sent too. A checker replays it with the "
                 + "real game rules, and if it plays out to the same score, the score gets a purple check mark. The leaderboard "
-                + "shows verified scores first; tap SHOW UNVERIFIED to see every posted score. Checking usually takes a few "
+                + "shows verified scores first; tap UNVERIFIED to see every posted score. Checking usually takes a few "
                 + "minutes. Turning or resizing the screen during a round, or changing settings mid-round, means that round "
                 + "can't be checked.\n\n"
                 + "Right now: " + leaderboardStatus() + ".";
@@ -5354,7 +5439,10 @@ public class SettingsActivity extends AppCompatActivity {
                 rowOf(PREF_KEY_FLAP), rowOf(PREF_KEY_FLAP_ALT), rowOf(PREF_KEY_PAUSE),
                 rowOf(PREF_KEY_PLAY), rowOf(PREF_KEY_SETTINGS),
                 rowOf(PREF_GOD_FALL_ENABLED), rowOf(PREF_GOD_FALL_SECONDS),
-                rowOf(PREF_REPLAY_MODE), rowOf(PREF_REPLAY_KEEP)};
+                rowOf(PREF_REPLAY_MODE), rowOf(PREF_REPLAY_KEEP),
+                rowOf(PREF_LIGHT_QUALITY), rowOf(PREF_LIGHT_COLOR), rowOf(PREF_LIGHT_POWER), rowOf(PREF_LIGHT_DEPTH), rowOf(PREF_LIGHT_RAYS), rowOf(PREF_LIGHT_GLOW),
+                rowOf(PREF_LIGHT_SHADOWS), rowOf(PREF_LIGHT_REFLECT), rowOf(PREF_LIGHT_CLOUDS), rowOf(PREF_LIGHT_DUST),
+                rowOf(PREF_LIGHT_DROPS), rowOf(PREF_LIGHT_FLASH)};
         boolean[] shown = {
                 wingAnimation.value,
                 storm, storm,
@@ -5373,7 +5461,11 @@ public class SettingsActivity extends AppCompatActivity {
                 keyboard.value, keyboard.value, keyboard.value,
                 keyboard.value, keyboard.value,
                 flag(PREF_NO_CLIP_ENABLED), flag(PREF_NO_CLIP_ENABLED) && flag(PREF_GOD_FALL_ENABLED),
-                flag(PREF_REPLAY_ENABLED), flag(PREF_REPLAY_ENABLED) && option(PREF_REPLAY_MODE) == REPLAY_MODE_RECENT};
+                flag(PREF_REPLAY_ENABLED), flag(PREF_REPLAY_ENABLED) && option(PREF_REPLAY_MODE) == REPLAY_MODE_RECENT,
+                flag(PREF_LIGHTS), flag(PREF_LIGHTS), flag(PREF_LIGHTS), flag(PREF_LIGHTS), flag(PREF_LIGHTS), flag(PREF_LIGHTS),
+                flag(PREF_LIGHTS), flag(PREF_LIGHTS), flag(PREF_LIGHTS), flag(PREF_LIGHTS), flag(PREF_LIGHTS), flag(PREF_LIGHTS)};
+
+        if (shown.length != rows.length) shown = Arrays.copyOf(shown, rows.length);
 
         if (!twins.isEmpty()) {
             List<View> allRows = new ArrayList<>(Arrays.asList(rows));
@@ -5733,7 +5825,7 @@ public class SettingsActivity extends AppCompatActivity {
                 || key.equals(PREF_HIDE_SETTINGS_ICON) || key.equals(PREF_PAUSE_BUTTON_ENABLED)
                 || key.equals(PREF_SHOW_TAP_GUIDE) || key.equals(PREF_SHOW_GET_READY) || key.equals(PREF_SHOW_SCORE)
                 || key.equals(PREF_AUTO_PAUSE_ENABLED) || key.equals(PREF_SOUND_VOLUME)
-                || key.equals(PREF_WEATHER_VOLUME) || key.equals(PREF_SHOW_FPS) || key.equals(PREF_MENU_BLUR) || key.equals(PREF_SHOW_HITBOXES)
+                || key.equals(PREF_WEATHER_VOLUME) || key.equals(PREF_SHOW_FPS) || key.equals(PREF_MENU_BLUR) || key.equals(PREF_LIGHTS) || key.startsWith("pref_light_") || key.equals(PREF_SHOW_HITBOXES)
                 || key.equals(PREF_CLASSIC_MENU_ENABLED) || key.equals(PREF_KEYBOARD_ENABLED)
                 || key.equals(PREF_RIGHT_CLICK_PAUSES) || key.equals(PREF_HIDE_CURSOR) || key.startsWith("pref_replay_")
                 || setting instanceof KeySetting;
@@ -5785,6 +5877,18 @@ public class SettingsActivity extends AppCompatActivity {
 
     private static final Set<String> CLASSIC_WHOLE = new HashSet<>(Arrays.asList(PREF_BIRD_POSITION, PREF_START_HEIGHT,
             PREF_MAX_TILT_UP, PREF_MAX_TILT_DOWN, PREF_CRASH_FLASH_LENGTH, PREF_GAMEOVER_OPACITY));
+
+    static boolean lightsFit(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false;
+        ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+        return manager == null || manager.getDeviceConfigurationInfo() == null || manager.getDeviceConfigurationInfo().reqGlEsVersion >= 0x20000;
+    }
+
+    static boolean lightsOn(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        Object on = prefs.getAll().get(PREF_LIGHTS);
+        return (on instanceof Boolean ? (Boolean) on : DEFAULT_LIGHTS) && lightsFit(context);
+    }
 
     static void writeClassicFeel(SharedPreferences.Editor editor) {
         for (Object[] entry : CLASSIC_VALUES) {

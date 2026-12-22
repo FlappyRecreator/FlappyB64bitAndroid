@@ -1,5 +1,18 @@
 package com.flappybird.recreation;
 
+import java.nio.ShortBuffer;
+import java.util.Random;
+import java.util.HashSet;
+import android.opengl.GLUtils;
+import javax.microedition.khronos.opengles.GL10;
+import javax.microedition.khronos.egl.EGLConfig;
+import java.nio.FloatBuffer;
+import android.content.Context;
+import android.util.Log;
+import android.os.HandlerThread;
+import android.os.Handler;
+import android.opengl.GLSurfaceView;
+import android.opengl.GLES20;
 import android.Manifest;
 import android.animation.TimeInterpolator;
 import android.animation.ValueAnimator;
@@ -91,6 +104,7 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
@@ -3501,5 +3515,2108 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
                 }
             }
         }
+    }
+}
+
+final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, WorldLight {
+
+    private static final int[] RAY_STEPS = {22, 14, 9};
+    private static final float[] SHARE = {1f, 1f, 0.75f};
+    private static final int CHECK_FRAMES = 150;
+    private static final int IDLE_FRAMES = 3600;
+    private static final int DROPS = 900;
+    private static final int BOLT_POINTS = 6000;
+    private static final String[] SPRITE_PARTS = {"aUv", "aStep", "aBox", "aRim", "aTint"};
+    private static final int[] SPRITE_SIZES = {2, 2, 4, 4, 4};
+    private static int rememberedTier;
+
+    private static final int BACK = 0, GLOW = 1, GLOW_SWAP = 2, HAZE = 3, HAZE_SWAP = 4, WIDE = 5, WIDE_SWAP = 6, RAYS = 7, RAYS_SWAP = 8, VEIL = 9, VEIL_SWAP = 10, FRONT_PAGE = 11, SKY = 12, LAYER = 13;
+    private static final int PAGES = 14;
+    private static final int[] SHRINK = {1, 4, 4, 8, 8, 16, 16, 8, 8, 4, 4, 1, 4, 1};
+
+    private static final String PRECISE = "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+            + "precision highp float;\n"
+            + "#else\n"
+            + "precision mediump float;\n"
+            + "#endif\n"
+            + "float fall(float high, float low, float x) { return 1.0 - smoothstep(low, high, x); }\n";
+
+    private static final String VERTEX = "attribute vec2 aAt;\n"
+            + "varying vec2 v;\n"
+            + "void main() {\n"
+            + "  v = vec2(aAt.x * 0.5 + 0.5, 0.5 - aAt.y * 0.5);\n"
+            + "  gl_Position = vec4(aAt, 0.0, 1.0);\n"
+            + "}\n";
+
+    private static final String FRONT = PRECISE
+            + "varying vec2 v;\n"
+            + "uniform sampler2D uFront;\n"
+            + "vec4 front(vec2 p) { return texture2D(uFront, vec2(p.x, 1.0 - p.y)); }\n";
+
+    private static final String SPRITE_V = "attribute vec2 aAt;\n"
+            + "attribute vec2 aUv;\n"
+            + "attribute vec2 aStep;\n"
+            + "attribute vec4 aBox;\n"
+            + "attribute vec4 aRim;\n"
+            + "attribute vec4 aTint;\n"
+            + "uniform vec2 uSize;\n"
+            + "varying vec2 vUv;\n"
+            + "varying vec2 vStep;\n"
+            + "varying vec4 vBox;\n"
+            + "varying vec4 vRim;\n"
+            + "varying vec4 vTint;\n"
+            + "void main() {\n"
+            + "  vUv = aUv;\n"
+            + "  vStep = aStep;\n"
+            + "  vBox = aBox;\n"
+            + "  vRim = aRim;\n"
+            + "  vTint = aTint;\n"
+            + "  gl_Position = vec4(aAt.x / uSize.x * 2.0 - 1.0, 1.0 - aAt.y / uSize.y * 2.0, 0.0, 1.0);\n"
+            + "}\n";
+
+    private static final String SPRITE_F = PRECISE
+            + "varying vec2 vUv;\n"
+            + "varying vec2 vStep;\n"
+            + "varying vec4 vBox;\n"
+            + "varying vec4 vRim;\n"
+            + "varying vec4 vTint;\n"
+            + "uniform sampler2D uArt;\n"
+            + "uniform vec2 uArtSize;\n"
+            + "uniform float uTinted;\n"
+            + "uniform mat4 uTurn;\n"
+            + "uniform vec4 uLift;\n"
+            + "void main() {\n"
+            + "  vec2 s = floor(vUv + 0.5);\n"
+            + "  vec2 t = clamp(s + clamp((vUv - s) / vStep, -0.5, 0.5), vBox.xy, vBox.zw);\n"
+            + "  vec4 c = texture2D(uArt, t / uArtSize);\n"
+            + "  if (uTinted > 0.5) {\n"
+            + "    vec4 plain = vec4(c.rgb / max(c.a, 0.004), c.a);\n"
+            + "    plain = clamp(uTurn * plain + uLift, 0.0, 1.0);\n"
+            + "    c = vec4(plain.rgb * plain.a, plain.a);\n"
+            + "  }\n"
+            + "  vec2 inside = clamp(vRim.zw - abs(vRim.xy) + 0.5, 0.0, 1.0);\n"
+            + "  gl_FragColor = c * vTint * inside.x * inside.y;\n"
+            + "}\n";
+
+    private static final String PLAIN = PRECISE
+            + "varying vec2 v;\n"
+            + "uniform sampler2D uArt;\n"
+            + "vec4 art(vec2 p) { return texture2D(uArt, vec2(p.x, 1.0 - p.y)); }\n";
+
+    private static final String BACKDROP = PRECISE
+            + "varying vec2 v;\n"
+            + "uniform sampler2D uArt;\n"
+            + "uniform sampler2D uSky;\n"
+            + "uniform vec2 uSize;\n"
+            + "uniform vec2 uGrid;\n"
+            + "uniform vec2 uFine;\n"
+            + "uniform float uCrest;\n"
+            + "uniform float uTile;\n"
+            + "uniform float uScroll;\n"
+            + "uniform float uDepth;\n"
+            + "uniform float uLook;\n"
+            + "uniform vec2 uSun;\n"
+            + "uniform vec2 uSunArt;\n"
+            + "uniform float uDisk;\n"
+            + "uniform vec3 uWarm;\n"
+            + "uniform vec3 uFog;\n"
+            + "uniform vec3 uTop;\n"
+            + "uniform float uFlat;\n"
+            + "uniform float uPower;\n"
+            + "uniform float uNight;\n"
+            + "uniform float uDim;\n"
+            + "uniform float uStorm;\n"
+            + "uniform float uWet;\n"
+            + "uniform float uFlash;\n"
+            + "uniform vec2 uStrike;\n"
+            + "uniform float uTime;\n"
+            + "uniform float uClouds;\n"
+            + "uniform vec2 uGround;\n"
+            + "const vec3 SPARK = vec3(0.74, 0.84, 1.0);\n"
+            + "vec4 layer(float k, vec2 a) {\n"
+            + "  vec2 t = vec2(mod(a.x, uGrid.x), clamp(a.y, 0.5, uGrid.y - 0.5));\n"
+            + "  vec2 s = floor(t + 0.5);\n"
+            + "  t = s + clamp((t - s) / uFine, -0.5, 0.5);\n"
+            + "  float wide = uGrid.x + 2.0;\n"
+            + "  return texture2D(uArt, vec2((k * wide + 1.0 + t.x) / (wide * 6.0), t.y / uGrid.y));\n"
+            + "}\n"
+            + "float light(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\n"
+            + "vec2 place(vec2 q, float k) {\n"
+            + "  float speed = k < 2.5 ? 0.42 : k < 3.5 ? 0.85 : k < 4.5 ? 1.35 : 2.1;\n"
+            + "  float rise = k < 2.5 ? 1.2 : k < 3.5 ? 2.6 : k < 4.5 ? 4.4 : 7.2;\n"
+            + "  float drift = k < 2.5 ? uTime * uTile * 0.006 : 0.0;\n"
+            + "  float x = (q.x + uScroll * mix(k > 4.5 ? 2.0 : 1.0, speed, uDepth) + drift) / uTile * uGrid.x;\n"
+            + "  float y = q.y / uSize.y * uGrid.y + (uLook * rise + (k - 3.0) * 0.6) * uDepth * uGrid.y / 256.0;\n"
+            + "  return vec2(x, y);\n"
+            + "}\n"
+            + "void main() {\n"
+            + "  vec2 p = v * uSize;\n"
+            + "  if (uGround.y < 0.0) p.y = uSize.y - p.y;\n"
+            + "  vec2 sun = uSun * uSize;\n"
+            + "  float cell = uSize.y / uGrid.y;\n"
+            + "  vec2 sunward = sun - p;\n"
+            + "  float fromSun = length(sunward) / uSize.y;\n"
+            + "  vec2 toSun = sunward / max(length(sunward), 1.0);\n"
+            + "  float high = clamp(p.y / (uSize.y * 0.78), 0.0, 1.0);\n"
+            + "  float aura = exp(-fromSun * 3.2) * uPower;\n"
+            + "  vec3 base = layer(0.0, vec2(p.x / uTile * uGrid.x + uScroll * 0.05 / uTile * uGrid.x, p.y / cell)).rgb;\n"
+            + "  vec3 open = mix(uTop, uFog, high * sqrt(high));\n"
+            + "  vec3 sky = mix(base, open, uFlat);\n"
+            + "  if (uNight > 0.01) {\n"
+            + "    float spark = (light(base) - light(uFog) * 0.8) * (1.0 - uFlat) * uNight;\n"
+            + "    sky *= 1.0 + max(spark, 0.0) * (0.5 + 0.5 * sin(uTime * 2.3 + p.x * 0.31 + p.y * 0.17));\n"
+            + "    sky += base.r * uFlat * uNight * vec3(0.85, 0.95, 1.0) * (0.55 + 0.45 * sin(uTime * 1.7 + p.x * 0.23 + p.y * 0.41));\n"
+            + "  }\n"
+            + "  sky *= mix(vec3(1.0), vec3(0.50, 0.56, 0.74), uDim);\n"
+            + "  sky = mix(sky, vec3(light(sky)) * vec3(0.27, 0.33, 0.42) + sky * 0.07, uStorm);\n"
+            + "  sky = mix(sky, vec3(light(sky)) * vec3(0.86, 0.95, 1.02), uWet * 0.78 * (1.0 - uStorm));\n"
+            + "  float calm = 1.0 - uWet * 0.8;\n"
+            + "  float clear = 1.0;\n"
+            + "  vec4 orb = vec4(0.0);\n"
+            + "  vec2 near_ = vec2((p.x - sun.x) / uTile * uGrid.x, (p.y - sun.y) / cell) + uSunArt;\n"
+            + "  if (near_.x > 0.0 && near_.x < uGrid.x && near_.y > 0.0) orb = layer(1.0, near_);\n"
+            + "  sky = mix(sky, orb.rgb * (0.94 + mix(0.12, 0.45, uNight) * uPower) * mix(vec3(1.0), vec3(0.4), uStorm), orb.a);\n"
+            + "  float disk = fall(0.0375, 0.0345, fromSun) * uDisk * (1.0 - uWet * 0.92);\n"
+            + "  sky = mix(sky, mix(uWarm, vec3(1.0), 0.45) * mix(1.02, 1.35, uNight), disk);\n"
+            + "  vec4 puff = texture2D(uSky, vec2(v.x, 1.0 - v.y));\n"
+            + "  float hide = 1.0 - orb.a * (1.0 - max(uStorm, uWet * 0.8)) * 0.6;\n"
+            + "  sky = sky * (1.0 - puff.a * hide) + puff.rgb * hide;\n"
+            + "  clear = 1.0 - puff.a * 0.75;\n"
+            + "  sky += SPARK * uFlash * 0.07;\n"
+            + "  vec4 hit = vec4(0.0);\n"
+            + "  float depth = 0.0;\n"
+            + "  vec2 at = vec2(0.0);\n"
+            + "  if (p.y > uCrest) {\n"
+            + "    for (int i = 0; i < 4; i++) {\n"
+            + "      if (hit.a < 0.98) {\n"
+            + "        float k = 5.0 - float(i);\n"
+            + "        vec2 a = place(p, k);\n"
+            + "        vec4 c = layer(k, a);\n"
+            + "        if (depth < 0.5 && c.a > 0.02) { depth = k; at = a; }\n"
+            + "        hit += c * (1.0 - hit.a);\n"
+            + "      }\n"
+            + "    }\n"
+            + "  }\n"
+            + "  vec3 c = sky;\n"
+            + "  if (hit.a > 0.02) {\n"
+            + "    float cover = hit.a;\n"
+            + "    hit.rgb /= cover;\n"
+            + "    vec2 dir = toSun * uGrid.y / 256.0;\n"
+            + "    float a = layer(depth, at + dir * 1.5).a, b = layer(depth, at + dir * 4.5).a, d = layer(depth, at + dir * 10.0).a;\n"
+            + "    float up = layer(depth, at + vec2(0.0, -3.0) * uGrid.y / 256.0).a;\n"
+            + "    float thick = a * 0.30 + b * 0.35 + d * 0.35;\n"
+            + "    float lit = 1.0 - thick;\n"
+            + "    vec3 ambient = mix(vec3(0.60, 0.67, 0.78), vec3(0.42, 0.50, 0.70), uDim);\n"
+            + "    ambient *= mix(1.0, 0.40, uStorm) * mix(1.0, 0.80, uWet);\n"
+            + "    vec3 key = uWarm * uPower * calm * mix(0.55, 0.45, uNight);\n"
+            + "    c = hit.rgb * (ambient + key * (0.18 + mix(0.72, 0.95, uNight) * lit));\n"
+            + "    c += (hit.rgb * 0.5 + 0.2) * uWarm * (1.0 - a) * uPower * calm * mix(0.18, 0.34, uNight);\n"
+            + "    c *= 0.90 + 0.14 * (1.0 - up);\n"
+            + "    float lamp = smoothstep(0.16, 0.42, hit.r - hit.b) * smoothstep(0.55, 0.85, hit.r) * max(uNight, uStorm * 0.8);\n"
+            + "    c = mix(c, hit.rgb * 1.25, lamp * 0.85);\n"
+            + "    float far = (5.0 - depth) / 3.0;\n"
+            + "    float sink = smoothstep(0.52, 0.86, p.y / uSize.y);\n"
+            + "    float mist = clamp(far * (0.05 + 0.27 * sink) + uWet * (0.10 + 0.24 * far), 0.0, 0.82);\n"
+            + "    vec3 air = mix(uFog, uWarm, clamp(aura * 0.9, 0.0, 0.7)) * mix(vec3(1.0), vec3(0.48, 0.54, 0.72), uDim);\n"
+            + "    air = mix(air, vec3(0.13, 0.155, 0.205), uStorm);\n"
+            + "    air = mix(air, vec3(light(air)) * vec3(0.86, 0.93, 1.0), uWet * 0.6 * (1.0 - uStorm));\n"
+            + "    c = mix(c, air + SPARK * uFlash * 0.35, mist * (1.0 - lamp * 0.7));\n"
+            + "    vec2 bolt = (uStrike * uSize - p) / uSize.y;\n"
+            + "    float edge = 1.0 - layer(depth, at + normalize(bolt + vec2(0.0, -0.6)) * 1.6 * uGrid.y / 256.0).a;\n"
+            + "    c += (hit.rgb * 0.6 + 0.1) * SPARK * uFlash * (0.28 + 1.3 * edge) * exp(-length(bolt) * 0.8);\n"
+            + "    c = mix(sky, c, cover);\n"
+            + "    clear *= 1.0 - cover;\n"
+            + "  }\n"
+            + "  gl_FragColor = vec4(clamp(c, 0.0, 1.0), clear * 0.9 + 0.05);\n"
+            + "}\n";
+
+    private static final String CLOUDS = PRECISE
+            + "varying vec2 v;\n"
+            + "uniform sampler2D uNoise;\n"
+            + "uniform vec2 uSize;\n"
+            + "uniform float uScroll;\n"
+            + "uniform float uDepth;\n"
+            + "uniform float uLook;\n"
+            + "uniform vec2 uSun;\n"
+            + "uniform vec3 uWarm;\n"
+            + "uniform vec3 uFog;\n"
+            + "uniform vec3 uTop;\n"
+            + "uniform float uPower;\n"
+            + "uniform float uNight;\n"
+            + "uniform float uDim;\n"
+            + "uniform float uStorm;\n"
+            + "uniform float uWet;\n"
+            + "uniform float uFlash;\n"
+            + "uniform vec2 uStrike;\n"
+            + "uniform float uTime;\n"
+            + "uniform float uClouds;\n"
+            + "uniform vec2 uGround;\n"
+            + "const vec3 SPARK = vec3(0.74, 0.84, 1.0);\n"
+            + "float light(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\n"
+            + "float cover(vec2 q, float t) {\n"
+            + "  float big = texture2D(uNoise, q * 0.42 + vec2(t * 0.010, 0.0)).r;\n"
+            + "  float fine = texture2D(uNoise, q * 1.35 + vec2(t * 0.021, t * 0.004)).g;\n"
+            + "  return big * 0.68 + fine * 0.32;\n"
+            + "}\n"
+            + "void main() {\n"
+            + "  vec2 p = v * uSize;\n"
+            + "  if (uGround.y < 0.0) p.y = uSize.y - p.y;\n"
+            + "  vec2 sunward = uSun * uSize - p;\n"
+            + "  float fromSun = length(sunward) / uSize.y;\n"
+            + "  vec2 toSun = sunward / max(length(sunward), 1.0);\n"
+            + "  float high = clamp(p.y / (uSize.y * 0.78), 0.0, 1.0);\n"
+            + "  float calm = 1.0 - uWet * 0.8;\n"
+            + "  vec3 sky = mix(uTop, uFog, high * sqrt(high)) * mix(vec3(1.0), vec3(0.50, 0.56, 0.74), uDim);\n"
+            + "  vec2 q = vec2(p.x + uScroll * 0.16 * uDepth, p.y + uLook * uDepth * uSize.y * 0.003) / uSize.y;\n"
+            + "  vec2 c = vec2(q.x, q.y * (1.0 + 1.6 * high) * 1.5);\n"
+            + "  float t = uTime * (1.0 + 2.6 * uStorm);\n"
+            + "  float edge = mix(mix(0.53, 0.44, uWet), 0.24, uStorm) + 0.10 * abs(high - 0.38) * (1.0 - uStorm);\n"
+            + "  float d = cover(c, t);\n"
+            + "  float mass = smoothstep(edge, edge + mix(0.16, 0.42, uStorm), d) * uClouds;\n"
+            + "  float heavy = max(uStorm, uWet * 0.86) * uClouds;\n"
+            + "  float ahead = smoothstep(edge, edge + 0.34, cover(c + toSun * vec2(0.055, 0.075), t));\n"
+            + "  float over = smoothstep(edge, edge + 0.34, cover(c + vec2(0.0, -0.10), t));\n"
+            + "  float glow = 1.0 - 0.62 * ahead - 0.18 * over;\n"
+            + "  float fold = clamp((cover(c * 1.9 + 0.37, t * 1.4) - 0.34) * 2.6, 0.0, 1.0);\n"
+            + "  glow = mix(glow, clamp(glow * 0.45 + fold * 0.72 - d * 0.10, 0.0, 1.0), heavy);\n"
+            + "  mass = mix(mass, 1.0, heavy);\n"
+            + "  vec3 lit = mix(vec3(1.0), uWarm, 0.30) * (0.86 + 0.12 * uPower);\n"
+            + "  vec3 dark = mix(sky, uFog, 0.45) * 0.78;\n"
+            + "  lit = mix(lit, uTop * 0.8 + uWarm * 0.32, uNight);\n"
+            + "  dark = mix(dark, uTop * 0.45, uNight);\n"
+            + "  vec3 puff = mix(dark, lit, clamp(glow, 0.0, 1.0));\n"
+            + "  puff += uWarm * exp(-fromSun * 6.0) * (1.0 - mass) * 0.35 * uPower * calm;\n"
+            + "  vec3 gloom = mix(vec3(0.035, 0.045, 0.070), vec3(0.32, 0.37, 0.46), clamp(glow * glow * 1.35 + 0.10 * high, 0.0, 1.0)) * mix(1.0, 0.66, uNight);\n"
+            + "  puff = mix(puff, gloom, uStorm);\n"
+            + "  vec3 dull = mix(vec3(0.36, 0.43, 0.50), vec3(0.80, 0.86, 0.90), clamp(glow * 1.1 + 0.16 * high, 0.0, 1.0)) * mix(vec3(1.0), vec3(0.25, 0.30, 0.42), max(uNight, uDim));\n"
+            + "  puff = mix(puff, dull, uWet * 0.86 * (1.0 - uStorm));\n"
+            + "  float strike = length((p - uStrike * uSize) / uSize.y * vec2(1.0, 0.8));\n"
+            + "  vec3 burst = SPARK * vec3(0.86, 0.94, 1.0) * uFlash * (0.16 + 1.10 * exp(-strike * 3.6)) * (0.22 + 1.0 * d * glow);\n"
+            + "  puff += burst * clamp(1.05 - light(puff), 0.25, 1.0);\n"
+            + "  float low = 1.0 - smoothstep(0.62, 0.95, high) * (1.0 - max(uStorm * 0.75, uWet * 0.55));\n"
+            + "  mass *= low * mix(0.88, 0.97, uStorm);\n"
+            + "  vec3 halo = uWarm * (exp(-fromSun * 3.2) * mix(0.085, 0.17, uNight) + exp(-fromSun * 13.0) * mix(0.22, 0.42, uNight)) * uPower * calm;\n"
+            + "  halo *= clamp(1.35 - light(sky) * 1.10 + exp(-fromSun * 9.0) * 0.4, 0.2, 1.0) * (1.0 - mass * 0.8);\n"
+            + "  float grain = (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 200.0;\n"
+            + "  gl_FragColor = vec4(clamp(puff, 0.0, 1.0) * mass + halo + grain, mass);\n"
+            + "}\n";
+
+    private static final String BRIGHT = FRONT
+            + "uniform sampler2D uBack;\n"
+            + "uniform float uKnee;\n"
+            + "void main() {\n"
+            + "  vec4 f = front(v);\n"
+            + "  vec3 b = texture2D(uBack, vec2(v.x, 1.0 - v.y)).rgb;\n"
+            + "  float top = max(f.r, max(f.g, f.b));\n"
+            + "  vec3 own = f.rgb * smoothstep(uKnee + 0.06, 1.0, top * 0.72 + max(f.r - f.b, 0.0) * 0.20);\n"
+            + "  top = max(b.r, max(b.g, b.b));\n"
+            + "  vec3 far = b * smoothstep(uKnee, 1.0, top * 0.80 + max(b.r - b.b, 0.0) * 0.28);\n"
+            + "  gl_FragColor = vec4(own + far * (1.0 - f.a), 1.0 - f.a);\n"
+            + "}\n";
+
+    private static final String SMOOTH = PLAIN
+            + "uniform vec2 uStep;\n"
+            + "void main() {\n"
+            + "  vec4 c = art(v) * 0.2270270;\n"
+            + "  c += (art(v + uStep * 1.3846154) + art(v - uStep * 1.3846154)) * 0.3162162;\n"
+            + "  c += (art(v + uStep * 3.2307692) + art(v - uStep * 3.2307692)) * 0.0702703;\n"
+            + "  gl_FragColor = c;\n"
+            + "}\n";
+
+    private static final String BEAMS = PLAIN
+            + "uniform sampler2D uBack;\n"
+            + "uniform vec2 uSun;\n"
+            + "uniform vec2 uShape;\n"
+            + "uniform float uShift;\n"
+            + "void main() {\n"
+            + "  vec2 to = (uSun - v) * 0.92 / float(STEPS);\n"
+            + "  float grain = fract(sin(dot(floor(v * uShape), vec2(12.9898, 78.233))) * 43758.5453);\n"
+            + "  vec2 at = v + to * grain;\n"
+            + "  float sum = 0.0;\n"
+            + "  float weight = 1.0;\n"
+            + "  float total = 0.0;\n"
+            + "  for (int i = 0; i < STEPS; i++) {\n"
+            + "    vec2 q = clamp(at, 0.002, 0.998);\n"
+            + "    vec4 b = texture2D(uBack, vec2(q.x, 1.0 - q.y));\n"
+            + "    sum += art(q).a * b.a * weight;\n"
+            + "    total += weight;\n"
+            + "    weight *= 0.95;\n"
+            + "    at += to;\n"
+            + "  }\n"
+            + "  vec2 away = (v - uSun) * uShape / uShape.y;\n"
+            + "  float angle = atan(away.y, away.x);\n"
+            + "  float fans = 0.74 + 0.15 * sin(angle * 11.0 + uShift) + 0.11 * sin(angle * 23.0 - uShift * 1.7);\n"
+            + "  float open = sum / total;\n"
+            + "  gl_FragColor = vec4(vec3(open * open * fans * exp(-dot(away, away) * 1.25)), 1.0);\n"
+            + "}\n";
+
+    private static final String FINISH = FRONT
+            + "uniform sampler2D uBack;\n"
+            + "uniform sampler2D uGlow;\n"
+            + "uniform vec2 uSize;\n"
+            + "uniform float uUnit;\n"
+            + "uniform vec2 uSun;\n"
+            + "uniform vec3 uWarm;\n"
+            + "uniform float uPower;\n"
+            + "uniform float uNight;\n"
+            + "uniform float uStorm;\n"
+            + "uniform float uWet;\n"
+            + "uniform float uFlash;\n"
+            + "uniform vec2 uStrike;\n"
+            + "uniform float uTime;\n"
+            + "uniform float uScroll;\n"
+            + "uniform vec4 uPipe[PIPES];\n"
+            + "uniform vec2 uHeadSize;\n"
+            + "uniform vec3 uBird;\n"
+            + "uniform vec2 uGround;\n"
+            + "uniform vec4 uMix;\n"
+            + "uniform vec4 uGrade;\n"
+            + "uniform float uLamp;\n"
+            + "const vec3 SPARK = vec3(0.74, 0.84, 1.0);\n"
+            + "vec4 back(vec2 p) { return texture2D(uBack, vec2(p.x, 1.0 - p.y)); }\n"
+            + "float light(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\n"
+            + "float noise(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }\n"
+            + "#ifdef LENS\n"
+            + "vec3 bead(vec2 q, float t) {\n"
+            + "  vec2 cell = floor(q);\n"
+            + "  float a = noise(cell), b = noise(cell + 5.7), c = noise(cell + 9.1);\n"
+            + "  float life = fract(t * (0.05 + 0.07 * a) + b);\n"
+            + "  vec2 at = vec2(0.28 + 0.44 * a, 0.25 + 0.30 * c + 0.22 * life * life * life);\n"
+            + "  vec2 d = fract(q) - at;\n"
+            + "  d.x += sin(d.y * 9.0 + a * 6.0) * 0.012;\n"
+            + "  float size = (0.05 + 0.10 * c) * smoothstep(0.0, 0.06, life) * fall(1.0, 0.72, life) * step(0.52, b);\n"
+            + "  if (size < 0.002) return vec3(0.0);\n"
+            + "  float r = length(d * vec2(1.0, 0.86));\n"
+            + "  float m = fall(size, size * 0.55, r);\n"
+            + "  return vec3(d / max(size, 0.001), m);\n"
+            + "}\n"
+            + "#endif\n"
+            + "void main() {\n"
+            + "  vec2 s = v;\n"
+            + "  vec2 p = v * uSize;\n"
+            + "  vec2 one = 1.0 / uSize;\n"
+            + "  float bead_ = 0.0;\n"
+            + "  float gleam = 0.0;\n"
+            + "#ifdef LENS\n"
+            + "  vec2 q = p / uSize.y;\n"
+            + "  vec3 drop = bead(q * 5.0, uTime);\n"
+            + "  vec3 tiny = bead(q * 11.0 + 3.7, uTime * 1.3);\n"
+            + "  if (tiny.z > drop.z) drop = tiny;\n"
+            + "  drop.z *= smoothstep(uBird.z * 1.5, uBird.z * 3.0, length(p - uBird.xy));\n"
+            + "  bead_ = drop.z;\n"
+            + "  s -= drop.xy * drop.z * vec2(0.030 * uSize.y / uSize.x, 0.030);\n"
+            + "  gleam = drop.z * fall(0.55, 0.1, length(drop.xy - vec2(-0.35, -0.42)));\n"
+            + "  p = s * uSize;\n"
+            + "#endif\n"
+            + "#ifdef BARE\n"
+            + "  vec4 f = vec4(0.0);\n"
+            + "#else\n"
+            + "  vec4 f = front(s);\n"
+            + "#endif\n"
+            + "  vec3 far = back(s).rgb;\n"
+            + "  vec3 c = far;\n"
+            + "  float day = 1.0 - uWet * 0.75;\n"
+            + "#ifndef BARE\n"
+            + "  if (f.a > 0.004) {\n"
+            + "  vec3 near = f.rgb / max(f.a, 0.004);\n"
+            + "  vec2 sun = uSun * uSize;\n"
+            + "  vec2 toSun = normalize(sun - p + 0.001);\n"
+            + "  float unit = uUnit;\n"
+            + "  float side = (p.y - uGround.x) * uGround.y;\n"
+            + "  float inGround = step(0.0, side) * step(0.5, f.a);\n"
+            + "  float deep = max(1.0, uGround.y > 0.0 ? uSize.y - uGround.x : uGround.x);\n"
+            + "  float depth = clamp(side / deep, 0.0, 1.0);\n"
+            + "  float tall = max(1.0, uGround.y > 0.0 ? uGround.x : uSize.y - uGround.x);\n"
+            + "  vec3 lamp = normalize(vec3((sun - p) / uSize.y * 0.85 + vec2(0.0, -0.35 * uGround.y), 0.72));\n"
+            + "  vec3 halfway = normalize(lamp + vec3(0.0, 0.0, 1.0));\n"
+            + "  vec3 bolt = normalize(vec3((uStrike * uSize - p) / uSize.y, 0.45));\n"
+            + "  vec3 fill_ = mix(mix(vec3(0.62, 0.66, 0.72), vec3(0.34, 0.41, 0.60), uNight), vec3(0.35, 0.40, 0.49), uStorm);\n"
+            + "  vec3 key = uWarm * uPower * mix(1.0, 0.62, uNight) * day;\n"
+            + "  vec3 body = near * (fill_ + key * mix(0.36, 0.52, uNight) + SPARK * uFlash * 0.7);\n"
+            + "  vec3 shine = vec3(0.0);\n"
+            + "  float ground = 0.0;\n"
+            + "#ifndef CALM\n"
+            + "  for (int i = 0; i < PIPES; i++) {\n"
+            + "    vec4 pipe = uPipe[i];\n"
+            + "    if (pipe.y > 0.0) {\n"
+            + "      if (inGround > 0.5) {\n"
+            + "        float slope = (pipe.x - sun.x) / uSize.y * 1.05;\n"
+            + "        float thrown = pipe.x + slope * side;\n"
+            + "        float soft = unit * (1.5 + 13.0 * depth);\n"
+            + "        float spread = pipe.y * (0.95 + 0.25 * depth);\n"
+            + "        float full = fall(spread + soft, spread - soft, abs(p.x - thrown)) * (1.0 - 0.62 * depth);\n"
+            + "        float touch = exp(-side / (unit * 5.0)) * fall(pipe.y + unit * 5.0, pipe.y - unit, abs(p.x - pipe.x));\n"
+            + "        ground = max(ground, max(full * min(uPower, 1.1) * day, touch * 0.75));\n"
+            + "      } else {\n"
+            + "        float past = max(pipe.z - p.y, p.y - pipe.w);\n"
+            + "        float head = step(past, uHeadSize.x);\n"
+            + "        float half_ = mix(pipe.y * uHeadSize.y, pipe.y, head);\n"
+            + "        float across = (p.x - pipe.x) / half_;\n"
+            + "        if (past > 0.0 && abs(across) <= 1.0) {\n"
+            + "          float bend = clamp(across, -0.985, 0.985);\n"
+            + "          vec3 normal = vec3(bend, 0.0, sqrt(1.0 - bend * bend));\n"
+            + "          float lit = max(dot(normal, lamp), 0.0);\n"
+            + "          float wrap = max(dot(normal, lamp) * 0.7 + 0.3, 0.0);\n"
+            + "          float lip = past - uHeadSize.x;\n"
+            + "          float under = lip > 0.0 ? 1.0 - 0.55 * exp(-lip / (unit * 6.0)) * uMix.z : 1.0;\n"
+            + "          float foot = 1.0 - 0.42 * exp(-max(-side, 0.0) / (unit * 16.0)) * uMix.z;\n"
+            + "          float mouth = 1.0 - 0.30 * smoothstep(0.0, uSize.y * 0.55, past) * uMix.z;\n"
+            + "          float flash = max(dot(normal, bolt), 0.0);\n"
+            + "          body = near * (fill_ * (0.62 + 0.38 * normal.z) + key * wrap * mix(0.50, 0.92, uNight) + SPARK * uFlash * (0.20 + 0.85 * flash)) * under * foot * mouth;\n"
+            + "          float fresnel = pow(1.0 - normal.z, 2.5);\n"
+            + "          vec2 mirror = vec2((pipe.x + sign(bend) * half_ * (1.0 + 5.0 * (1.0 - normal.z))) * one.x, s.y);\n"
+            + "          body = mix(body, back(mirror).rgb * 1.08, fresnel * (0.42 + 0.30 * uWet) * uMix.w);\n"
+            + "          vec2 gap = p - uBird.xy - (uBird.xy - sun) / uSize.y * uBird.z * 1.6;\n"
+            + "          gap /= uBird.z * vec2(1.25, 1.05);\n"
+            + "          body *= 1.0 - 0.34 * exp(-dot(gap, gap) * 1.5) * uMix.z * uPower * day;\n"
+            + "          float gloss = pow(max(dot(normal, halfway), 0.0), 60.0);\n"
+            + "          shine += uWarm * gloss * (mix(0.26, 0.50, uNight) + 0.35 * uWet) * under * uPower * mix(day, 1.0, 0.3);\n"
+            + "          shine += SPARK * pow(max(dot(normal, normalize(bolt + vec3(0.0, 0.0, 1.0))), 0.0), 26.0) * uFlash * 0.55;\n"
+            + "          float bevel = head * (fall(unit * 2.0, 0.0, past) + 0.6 * fall(unit * 2.0, 0.0, uHeadSize.x - past));\n"
+            + "          shine += uWarm * bevel * 0.16 * (0.3 + lit) * uPower;\n"
+            + "#ifdef LENS\n"
+            + "          float run = noise(vec2(floor((bend * 9.0) + pipe.x * 0.0), 3.0));\n"
+            + "          float trickle = smoothstep(0.86, 1.0, sin((past / uSize.y * (22.0 + 18.0 * run) - uTime * (3.0 + 4.0 * run)) + run * 40.0)) * step(0.45, run);\n"
+            + "          shine += (vec3(0.15) + SPARK * uFlash * 0.45) * trickle * normal.z * 0.50;\n"
+            + "#endif\n"
+            + "        }\n"
+            + "      }\n"
+            + "    }\n"
+            + "  }\n"
+            + "  vec2 fromBird = (p - uBird.xy) / max(uBird.z, 1.0);\n"
+            + "  float reach = length(fromBird);\n"
+            + "  if (reach < 1.7 && inGround < 0.5) {\n"
+            + "    vec2 flat_ = fromBird * 0.72;\n"
+            + "    vec3 normal = normalize(vec3(flat_, sqrt(max(0.10, 1.0 - dot(flat_, flat_)))));\n"
+            + "    float wrap = max(dot(normal, lamp) * 0.72 + 0.28, 0.0);\n"
+            + "    vec3 plump = near * (fill_ * (0.94 + 0.42 * uStorm + 0.18 * uNight) + key * wrap * mix(0.40, 0.82, uNight) + SPARK * uFlash * (0.3 + 1.2 * max(dot(normal, bolt), 0.0)));\n"
+            + "    float over = fall(1.7, 1.2, reach);\n"
+            + "    body = mix(body, plump, over);\n"
+            + "    shine += uWarm * pow(max(dot(normal, halfway), 0.0), 24.0) * mix(0.10, 0.26, uNight) * uPower * over;\n"
+            + "  }\n"
+            + "  if (inGround > 0.5) {\n"
+            + "    float skim = 1.0 - smoothstep(0.0, 0.85, depth);\n"
+            + "    body = near * (fill_ * (0.80 + 0.20 * skim) + key * (mix(0.16, 0.24, uNight) + mix(0.26, 0.36, uNight) * skim) + SPARK * uFlash * 0.75 * skim);\n"
+            + "    float high = clamp(-(uBird.y - uGround.x) * uGround.y / tall, 0.0, 1.0);\n"
+            + "    vec2 spot = vec2(p.x - uBird.x - (uBird.x - sun.x) / uSize.y * (high * tall * 0.30 + side), side - unit * 13.0);\n"
+            + "    spot /= vec2(uBird.z * (1.05 + 1.2 * high), uBird.z * (0.30 + 0.30 * high));\n"
+            + "    ground = max(ground, exp(-dot(spot, spot) * 1.2) * (0.95 - 0.72 * high) * mix(uPower * day, 1.0, 0.35));\n"
+            + "    body *= 1.0 - 0.58 * ground * uMix.z;\n"
+            + "    body = mix(body, body * vec3(0.86, 0.92, 1.08), ground * 0.5 * uMix.z);\n"
+            + "    body *= mix(1.0, 0.66, uWet * (1.0 - 0.3 * depth));\n"
+            + "    float slow = p.y / unit;\n"
+            + "    float wave = (sin(slow * 0.55 + uTime * 2.2) + 0.6 * sin(slow * 1.3 - uTime * 3.1 + p.x / unit * 0.05)) * unit * (0.3 + 1.6 * depth) * (0.12 + 0.88 * uWet);\n"
+            + "    vec2 flip = vec2(s.x + wave * one.x, (uGround.x - side * 1.1 * uGround.y) * one.y);\n"
+            + "    vec4 other = front(flip);\n"
+            + "    vec3 seen = back(flip).rgb * (1.0 - other.a) + other.rgb * (fill_ + key * 0.5 + SPARK * uFlash * 0.6);\n"
+            + "    float puddle = smoothstep(0.35, 0.75, 0.5 + 0.5 * sin((p.x + uScroll) / uSize.y * 9.0) * sin((p.x + uScroll) / uSize.y * 23.0 + depth * 5.0));\n"
+            + "    float gloss = (0.055 + uWet * (0.335 + 0.34 * puddle)) * (1.0 - smoothstep(0.05, 0.95, depth)) * uMix.w;\n"
+            + "    body = mix(body, seen * 1.05, clamp(gloss, 0.0, 0.85));\n"
+            + "    shine += uWarm * fall(unit * 2.0, 0.0, side) * 0.20 * uPower * day;\n"
+            + "    float glare = exp(-pow((p.x - sun.x) / (uSize.x * 0.20), 2.0)) * (1.0 - depth);\n"
+            + "    shine += uWarm * uPower * glare * (0.10 + 0.10 * uWet);\n"
+            + "  }\n"
+            + "  if (f.a > 0.02 && inGround < 0.5) {\n"
+            + "    float open = 1.0 - front(s + toSun * one * unit * 1.7).a;\n"
+            + "    float back_ = 1.0 - front(s + normalize(bolt.xy + 0.001) * one * unit * 1.9).a;\n"
+            + "    float keep = smoothstep(0.24, 0.62, light(near));\n"
+            + "    shine += uWarm * open * mix(0.16, 0.40, uNight) * keep * uPower * day;\n"
+            + "    shine += SPARK * back_ * uFlash * 0.95;\n"
+            + "  }\n"
+            + "#endif\n"
+            + "  c = far * (1.0 - f.a) + (body + shine) * f.a;\n"
+            + "  }\n"
+            + "#endif\n"
+            + "  vec4 air = texture2D(uGlow, vec2(s.x, 1.0 - s.y));\n"
+            + "  float beams = air.a;\n"
+            + "  vec3 room = clamp(1.22 - c, 0.0, 1.0);\n"
+            + "  c += uWarm * room * beams * uPower * day * (1.0 - 0.45 * f.a) * mix(0.24, 0.39, uNight) * uMix.x;\n"
+            + "  c += air.rgb * room * (0.42 + 1.38 * uNight + 1.28 * uStorm * (1.0 - uNight)) * uMix.y;\n"
+            + "#ifdef LENS\n"
+            + "  c = mix(c, c * (0.82 + 0.35 * smoothstep(-0.6, 0.8, drop.y)), bead_ * 0.7);\n"
+            + "  c += (vec3(0.30) + SPARK * uFlash * 0.4) * gleam;\n"
+            + "#endif\n"
+            + "  c = max(c, 0.0) * uLamp;\n"
+            + "  c = mix(vec3(light(c)), c, uGrade.x);\n"
+            + "  c *= mix(vec3(1.0), vec3(1.07, 1.0, 0.90), uGrade.z);\n"
+            + "  vec3 steep = c * c * (3.0 - 2.0 * min(c, 1.0));\n"
+            + "  c = mix(c, steep, uGrade.y);\n"
+            + "  vec3 hot = max(c - 0.86, 0.0);\n"
+            + "  c = min(c, 0.86) + hot / (1.0 + hot * 2.2);\n"
+            + "  vec2 corner = (v - 0.5) * vec2(1.0, 1.05);\n"
+            + "  c *= 1.0 - smoothstep(0.16, 0.62, dot(corner, corner)) * uGrade.w;\n"
+            + "  c += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 170.0;\n"
+            + "  gl_FragColor = vec4(c, 1.0);\n"
+            + "}\n";
+
+    private static final String BLEND = PRECISE
+            + "varying vec2 v;\n"
+            + "uniform sampler2D uGlow;\n"
+            + "uniform sampler2D uHaze;\n"
+            + "uniform sampler2D uWide;\n"
+            + "uniform sampler2D uRays;\n"
+            + "void main() {\n"
+            + "  vec2 g = vec2(v.x, 1.0 - v.y);\n"
+            + "  gl_FragColor = vec4(texture2D(uGlow, g).rgb * 0.18 + texture2D(uHaze, g).rgb * 0.20 + texture2D(uWide, g).rgb * 0.24, texture2D(uRays, g).r);\n"
+            + "}\n";
+
+    private static final String DUST_V = "attribute vec2 aAt;\n"
+            + "attribute vec4 aSeed;\n"
+            + "uniform vec2 uSize;\n"
+            + "uniform float uTime;\n"
+            + "uniform float uScroll;\n"
+            + "uniform vec2 uGround;\n"
+            + "varying vec2 q;\n"
+            + "varying vec2 at;\n"
+            + "varying float vShow;\n"
+            + "void main() {\n"
+            + "  float z = aSeed.z * aSeed.z;\n"
+            + "  float size = uSize.y * mix(0.0045, 0.012, z);\n"
+            + "  float reach = uSize.x + size * 4.0;\n"
+            + "  float x = fract(aSeed.x - uScroll * mix(0.25, 0.65, z) / reach - uTime * 0.008 * (0.5 + aSeed.w)) * reach - size * 2.0;\n"
+            + "  float tall = uGround.y > 0.0 ? uGround.x : uSize.y - uGround.x;\n"
+            + "  float y = fract(aSeed.y + uTime * 0.006 * (0.4 + aSeed.w)) * tall;\n"
+            + "  x += sin(uTime * (0.4 + aSeed.w) + aSeed.y * 40.0) * uSize.y * 0.012;\n"
+            + "  y += cos(uTime * (0.3 + aSeed.x) + aSeed.w * 40.0) * uSize.y * 0.012;\n"
+            + "  if (uGround.y < 0.0) y = uSize.y - y;\n"
+            + "  vec2 p = vec2(x, y) + aAt * size;\n"
+            + "  q = aAt;\n"
+            + "  at = vec2(p.x / uSize.x, 1.0 - p.y / uSize.y);\n"
+            + "  vShow = 0.5 + 0.5 * sin(uTime * (0.8 + 1.8 * aSeed.w) + aSeed.x * 60.0);\n"
+            + "  gl_Position = vec4(at * 2.0 - 1.0, 0.0, 1.0);\n"
+            + "}\n";
+
+    private static final String DUST_F = PRECISE
+            + "varying vec2 q;\n"
+            + "varying vec2 at;\n"
+            + "varying float vShow;\n"
+            + "uniform sampler2D uGlow;\n"
+            + "uniform vec3 uTint;\n"
+            + "uniform vec2 uLift;\n"
+            + "void main() {\n"
+            + "  float beams = texture2D(uGlow, at).a;\n"
+            + "  float r = dot(q, q);\n"
+            + "  float spot = exp(-r * 7.0) * 0.55 * fall(1.0, 0.6, r) + fall(0.10, 0.02, r) * 0.65;\n"
+            + "  gl_FragColor = vec4(uTint * spot * vShow * (uLift.x + uLift.y * beams), 1.0);\n"
+            + "}\n";
+
+    private static final String RAIN_V = "attribute vec2 aAt;\n"
+            + "attribute vec4 aSeed;\n"
+            + "uniform vec2 uSize;\n"
+            + "uniform float uUnit;\n"
+            + "uniform float uTime;\n"
+            + "uniform float uSlant;\n"
+            + "uniform float uNear;\n"
+            + "uniform float uSide;\n"
+            + "uniform float uSnow;\n"
+            + "varying vec2 q;\n"
+            + "varying float vShow;\n"
+            + "void main() {\n"
+            + "  float z = mix(aSeed.z * 0.45, 0.45 + aSeed.z * 0.55, uNear);\n"
+            + "  float blur = smoothstep(0.93, 1.0, z);\n"
+            + "  float pace = mix(mix(1.25, 2.7, z), mix(0.10, 0.24, z), uSnow) * (0.86 + 0.28 * aSeed.w);\n"
+            + "  float turn = aSeed.y + uTime * pace;\n"
+            + "  float lap = floor(turn);\n"
+            + "  float fall = turn - lap;\n"
+            + "  float len = uSize.y * mix(mix(0.030, 0.125, z * z), 0.0, uSnow);\n"
+            + "  float wide = uUnit * mix(mix(0.42, 1.05, z) * (1.0 + 5.0 * blur), mix(0.9, 3.4, z * z) * (1.0 + 2.5 * blur), uSnow);\n"
+            + "  float reach = uSize.x + uSize.y * abs(uSlant) * 1.2;\n"
+            + "  float y = fall * (uSize.y + len * 2.0 + 60.0) - len - 30.0;\n"
+            + "  float x = fract(aSeed.x + lap * 0.618034) * reach - (uSlant > 0.0 ? uSize.y * uSlant * 1.1 : 0.0) + y * uSlant;\n"
+            + "  x += uSnow * (sin(uTime * (0.6 + aSeed.w) + aSeed.x * 40.0) * uSize.y * 0.02 * (0.4 + z));\n"
+            + "  vec2 along = normalize(vec2(uSlant, 1.0));\n"
+            + "  vec2 out_ = vec2(along.y, -along.x);\n"
+            + "  vec2 at = vec2(x, y) + out_ * aAt.x * wide + along * aAt.y * max(len * 0.5, wide * uSnow);\n"
+            + "  q = aAt;\n"
+            + "  vShow = mix(mix(0.20, 0.46, z) * (1.0 - 0.72 * blur), mix(0.55, 0.95, z) * (1.0 - 0.6 * blur), uSnow);\n"
+            + "  float ty = uSide > 0.0 ? at.y : uSize.y - at.y;\n"
+            + "  gl_Position = vec4(at.x / uSize.x * 2.0 - 1.0, 1.0 - ty / uSize.y * 2.0, 0.0, 1.0);\n"
+            + "}\n";
+
+    private static final String RAIN_F = PRECISE
+            + "varying vec2 q;\n"
+            + "varying float vShow;\n"
+            + "uniform vec3 uTint;\n"
+            + "uniform float uSnow;\n"
+            + "void main() {\n"
+            + "  float streak = exp(-q.x * q.x * 5.0) * smoothstep(-1.0, 0.55, q.y) * fall(1.0, 0.82, q.y);\n"
+            + "  float core = 0.75 + 0.7 * fall(0.30, 0.0, abs(q.x + 0.12)) * smoothstep(0.0, 0.8, q.y);\n"
+            + "  float flake = fall(1.0, 0.25, length(q));\n"
+            + "  gl_FragColor = vec4(uTint * mix(core, 1.0, uSnow), mix(streak, flake, uSnow) * vShow);\n"
+            + "}\n";
+
+    private static final String SPLASH_V = "attribute vec2 aAt;\n"
+            + "attribute vec4 aSeed;\n"
+            + "uniform vec2 uSize;\n"
+            + "uniform float uUnit;\n"
+            + "uniform float uTime;\n"
+            + "uniform float uScroll;\n"
+            + "uniform vec2 uGround;\n"
+            + "uniform vec4 uPipe[PIPES];\n"
+            + "varying vec2 q;\n"
+            + "varying vec3 vLife;\n"
+            + "void main() {\n"
+            + "  float rate = 1.5 + 1.3 * aSeed.w;\n"
+            + "  float turn = uTime * rate + aSeed.y * 7.0;\n"
+            + "  float lap = floor(turn);\n"
+            + "  float age = turn - lap;\n"
+            + "  float pick = fract(aSeed.x * 7.31 + lap * 0.618034);\n"
+            + "  float d = aSeed.z * aSeed.z;\n"
+            + "  float deep = uGround.y > 0.0 ? uSize.y - uGround.x : uGround.x;\n"
+            + "  float size = uUnit * mix(5.0, 13.0, d);\n"
+            + "  float x = mod(pick * uSize.x * 1.2 - uScroll, uSize.x * 1.2) - uSize.x * 0.1;\n"
+            + "  float y = uGround.x + uGround.y * deep * (0.02 + 0.62 * d);\n"
+            + "  float onPipe = 0.0;\n"
+            + "  if (aSeed.w > 0.72) {\n"
+            + "    int which = int(floor(fract(aSeed.x * 13.7) * 5.99));\n"
+            + "    vec4 pipe = uPipe[0];\n"
+            + "    if (which == 1) pipe = uPipe[1];\n"
+            + "    if (which == 2) pipe = uPipe[2];\n"
+            + "    if (which == 3) pipe = uPipe[3];\n"
+            + "    if (which == 4) pipe = uPipe[4];\n"
+            + "    if (which == 5) pipe = uPipe[5];\n"
+            + "    onPipe = 1.0;\n"
+            + "    x = pipe.x + (pick * 2.0 - 1.0) * pipe.y * 0.92;\n"
+            + "    y = uGround.y > 0.0 ? pipe.w : pipe.z;\n"
+            + "    size = pipe.y > 0.0 ? uUnit * 6.0 : 0.0;\n"
+            + "  }\n"
+            + "  q = aAt;\n"
+            + "  vLife = vec3(age, onPipe, aSeed.y);\n"
+            + "  vec2 at = vec2(x, y - size * 0.45 * uGround.y) + vec2(aAt.x, aAt.y * uGround.y) * size;\n"
+            + "  gl_Position = vec4(at.x / uSize.x * 2.0 - 1.0, 1.0 - at.y / uSize.y * 2.0, 0.0, 1.0);\n"
+            + "}\n";
+
+    private static final String SPLASH_F = PRECISE
+            + "varying vec2 q;\n"
+            + "varying vec3 vLife;\n"
+            + "uniform vec3 uTint;\n"
+            + "float blob(vec2 at, float size) { vec2 d = q - at; return fall(size, size * 0.35, length(d)); }\n"
+            + "void main() {\n"
+            + "  float t = vLife.x;\n"
+            + "  vec2 flat_ = vec2(q.x, (q.y - 0.45) * 3.4);\n"
+            + "  float r = length(flat_);\n"
+            + "  float grow = 0.12 + 0.80 * sqrt(t);\n"
+            + "  float ring = fall(0.11, 0.0, abs(r - grow)) * (1.0 - t) * (1.0 - t) * (1.0 - vLife.y);\n"
+            + "  ring += 0.5 * fall(0.08, 0.0, abs(r - grow * 0.55)) * (1.0 - t) * (1.0 - vLife.y);\n"
+            + "  float lift = 4.0 * t * (1.0 - t * 1.25);\n"
+            + "  float jump = 0.0;\n"
+            + "  jump += blob(vec2(-0.50 * t - 0.05, 0.45 - lift * 0.62), 0.11);\n"
+            + "  jump += blob(vec2(0.55 * t + 0.04, 0.45 - lift * 0.50), 0.10);\n"
+            + "  jump += blob(vec2((vLife.z - 0.5) * 0.3, 0.45 - lift * 0.88), 0.09);\n"
+            + "  jump *= fall(0.80, 0.45, t);\n"
+            + "  gl_FragColor = vec4(uTint, clamp(ring * 0.42 + jump * 0.62, 0.0, 1.0));\n"
+            + "}\n";
+
+    private static final String BOLT_V = "attribute vec2 aAt;\n"
+            + "attribute vec4 aSeed;\n"
+            + "uniform vec2 uSize;\n"
+            + "varying vec3 q;\n"
+            + "void main() {\n"
+            + "  q = vec3(aSeed.x, aSeed.y, aSeed.z);\n"
+            + "  gl_Position = vec4(aAt.x / uSize.x * 2.0 - 1.0, 1.0 - aAt.y / uSize.y * 2.0, 0.0, 1.0);\n"
+            + "}\n";
+
+    private static final String BOLT_F = PRECISE
+            + "varying vec3 q;\n"
+            + "uniform float uShow;\n"
+            + "void main() {\n"
+            + "  float x = abs(q.x);\n"
+            + "  float core = fall(0.13, 0.05, x);\n"
+            + "  float glow = exp(-x * x * 14.0) * 0.42 + exp(-x * 4.5) * 0.20 * (1.0 - x);\n"
+            + "  float show = uShow * q.z;\n"
+            + "  gl_FragColor = vec4((vec3(1.0) * core * 1.3 + vec3(0.48, 0.62, 1.0) * glow) * show, 1.0);\n"
+            + "}\n";
+
+    private static final class Kit {
+        final int id;
+        private final HashMap<String, Integer> spots = new HashMap<>();
+
+        Kit(int id) {
+            this.id = id;
+        }
+
+        int spot(String name) {
+            Integer known = spots.get(name);
+            if (known == null) {
+                known = GLES20.glGetUniformLocation(id, name);
+                spots.put(name, known);
+            }
+            return known;
+        }
+
+        void set(String name, float a) {
+            GLES20.glUniform1f(spot(name), a);
+        }
+
+        void set(String name, float a, float b) {
+            GLES20.glUniform2f(spot(name), a, b);
+        }
+
+        void set(String name, float a, float b, float c) {
+            GLES20.glUniform3f(spot(name), a, b, c);
+        }
+
+        void set(String name, float a, float b, float c, float d) {
+            GLES20.glUniform4f(spot(name), a, b, c, d);
+        }
+
+        void bind(String name, int slot, int texture) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + slot);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
+            GLES20.glUniform1i(spot(name), slot);
+        }
+    }
+
+    private final HandlerThread courier = new HandlerThread("Light");
+    private final Handler errands;
+    private final FloatBuffer corners;
+    private final FloatBuffer boltMesh = direct(BOLT_POINTS * 6);
+    private final float[] turn = new float[16], lift = new float[4];
+    private final int[] textures = new int[PAGES];
+    private final int[] frames = new int[PAGES];
+    private final int[] wide = new int[PAGES], tall = new int[PAGES];
+    private final int[] buffers = new int[2];
+    private Kit backdrop, bright, smooth, beams, rain, splash, bolt, dust, blend, clouds, sprite;
+    private final Kit[] ends = new Kit[6];
+    private int noiseTexture, plainTexture, spriteBuffer, spriteOrder;
+    private final int[] artTextures = new int[2];
+    private final int[] artShown = {Integer.MIN_VALUE, Integer.MIN_VALUE};
+    private int outWide, outTall;
+    private int builtTier = -1;
+    private int shownFrames, builtPages = -1, turnNumber, crestRow;
+    private int boltPoints, boltSerial = -1;
+    private float boltTime = -99f, strikeX = 0.5f, strikeY = 0.1f;
+    private boolean noRain, noDust, noBolt;
+    private final float[] span = new float[LightScene.PIPES * 2 + 2];
+    private volatile boolean shown, broken;
+    private volatile int tier = rememberedTier, paintedFrames;
+    private final HashMap<Bitmap, Skin> skins = new HashMap<>();
+    private final Object swap = new Object();
+    private final java.util.concurrent.ConcurrentLinkedQueue<Bitmap> coming = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private LightSheet filling = new LightSheet(), ready = new LightSheet(), painting = new LightSheet();
+    private boolean fresh;
+    private final LightPen pen = new LightPen();
+    private final HashMap<Integer, Bitmap> art = new HashMap<>();
+    private final HashMap<Integer, Integer> crests = new HashMap<>();
+    private final HashSet<Integer> asking = new HashSet<>();
+    private int sizedTier = -1;
+    private int asked, missed, settle;
+
+    private static final class Skin {
+        int id, stamp, used, wide, tall;
+    }
+
+    LightView(Context context) {
+        super(context);
+        corners = direct(8);
+        corners.put(new float[] {-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f}).position(0);
+        courier.start();
+        errands = new Handler(courier.getLooper());
+        setEGLContextClientVersion(2);
+        setEGLConfigChooser(8, 8, 8, 0, 0, 0);
+        setPreserveEGLContextOnPause(true);
+        setRenderer(this);
+        setRenderMode(RENDERMODE_WHEN_DIRTY);
+        setFocusable(false);
+        setClickable(false);
+    }
+
+    static FloatBuffer direct(int floats) {
+        return ByteBuffer.allocateDirect(floats * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+    }
+
+    @Override
+    public boolean lit() {
+        return shown && !broken;
+    }
+
+    @Override
+    public boolean usable() {
+        return !broken;
+    }
+
+    @Override
+    public int frames() {
+        return paintedFrames;
+    }
+
+    @Override
+    public LightScene scene() {
+        return filling.scene;
+    }
+
+    @Override
+    public void steady(boolean on) {
+        pen.steady = on;
+    }
+
+    @Override
+    public void prepare(Bitmap art) {
+        if (art != null && coming.size() < 64) coming.add(art);
+    }
+
+    @Override
+    public Canvas begin(int width, int height) {
+        if (broken || width <= 0 || height <= 0) return null;
+        int now = quality();
+        if (sizedTier != now) {
+            sizedTier = now;
+            if (SHARE[now] >= 1f) getHolder().setSizeFromLayout();
+            else getHolder().setFixedSize(Math.max(8, Math.round(width * SHARE[now])), Math.max(8, Math.round(height * SHARE[now])));
+        }
+        pen.open(filling);
+        return pen;
+    }
+
+    @Override
+    public void end(int width, int height) {
+        filling.scene.width = width;
+        filling.scene.height = height;
+        pen.close();
+        synchronized (swap) {
+            if (fresh && shown) missed++;
+            LightSheet sheet = ready;
+            ready = filling;
+            filling = sheet;
+            fresh = true;
+        }
+        if (shown) judge(ready.scene.quality);
+        filling.scene.quality = ready.scene.quality;
+        requestRender();
+    }
+
+    private int quality() {
+        int chosen = filling.scene.quality;
+        return chosen <= 0 ? tier : Math.min(SHARE.length - 1, chosen - 1);
+    }
+
+    private void judge(int chosen) {
+        asked++;
+        if (settle > 0) {
+            settle--;
+            asked = 0;
+            missed = 0;
+            return;
+        }
+        if (asked < CHECK_FRAMES) return;
+        if (chosen <= 0 && missed > CHECK_FRAMES * 3 / 10 && tier < SHARE.length - 1) {
+            tier++;
+            rememberedTier = tier;
+            settle = CHECK_FRAMES / 2;
+        }
+        asked = 0;
+        missed = 0;
+    }
+
+    @Override
+    public void onPause() {
+        shown = false;
+        shownFrames = 0;
+        settle = CHECK_FRAMES / 2;
+        super.onPause();
+    }
+
+    void discard() {
+        onPause();
+        broken = true;
+        courier.quitSafely();
+    }
+
+    @Override
+    public void onSurfaceCreated(GL10 unused, EGLConfig config) {
+        if (broken) return;
+        shown = false;
+        shownFrames = 0;
+        builtTier = -1;
+        boltSerial = -1;
+        boltPoints = 0;
+        artShown[0] = artShown[1] = Integer.MIN_VALUE;
+        builtPages = -1;
+        skins.clear();
+        Arrays.fill(ends, null);
+        beams = rain = splash = bolt = dust = null;
+        int[] value = new int[1];
+        backdrop = kit(VERTEX, BACKDROP);
+        bright = kit(VERTEX, BRIGHT);
+        smooth = kit(VERTEX, SMOOTH);
+        blend = kit(VERTEX, BLEND);
+        clouds = kit(VERTEX, CLOUDS);
+        sprite = kit(SPRITE_V, SPRITE_F);
+        if (backdrop == null || bright == null || smooth == null || blend == null || clouds == null || sprite == null || !build(Math.max(0, sizedTier), false)) {
+            broken = true;
+            return;
+        }
+        GLES20.glGenTextures(textures.length, textures, 0);
+        GLES20.glGenFramebuffers(frames.length, frames, 0);
+        GLES20.glGenTextures(2, artTextures, 0);
+        GLES20.glGenTextures(1, value, 0);
+        noiseTexture = value[0];
+        makeNoise();
+        makeDrops();
+        GLES20.glDisable(GLES20.GL_BLEND);
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST);
+        GLES20.glGenTextures(1, value, 0);
+        plainTexture = value[0];
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, plainTexture);
+        shape(GLES20.GL_TEXTURE_2D, GLES20.GL_NEAREST, GLES20.GL_CLAMP_TO_EDGE);
+        ByteBuffer white = ByteBuffer.allocateDirect(4);
+        white.putInt(-1).position(0);
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 1, 1, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, white);
+        GLES20.glGenBuffers(1, value, 0);
+        spriteBuffer = value[0];
+        GLES20.glGenBuffers(1, value, 0);
+        spriteOrder = value[0];
+        ShortBuffer order = ByteBuffer.allocateDirect(LightSheet.QUADS * 12).order(ByteOrder.nativeOrder()).asShortBuffer();
+        for (int i = 0; i < LightSheet.QUADS; i++) {
+            int at = i * 4;
+            order.put((short) at).put((short) (at + 1)).put((short) (at + 2)).put((short) (at + 2)).put((short) (at + 1)).put((short) (at + 3));
+        }
+        order.position(0);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, spriteOrder);
+        GLES20.glBufferData(GLES20.GL_ELEMENT_ARRAY_BUFFER, LightSheet.QUADS * 12, order, GLES20.GL_STATIC_DRAW);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
+    }
+
+    private boolean build(int now, boolean lens) {
+        if (builtTier != now) {
+            if (beams != null) GLES20.glDeleteProgram(beams.id);
+            beams = kit(VERTEX, "#define STEPS " + RAY_STEPS[now] + "\n" + BEAMS);
+            builtTier = now;
+            if (beams == null) return false;
+        }
+        for (int i = 0; i < 6; i++) {
+            if (ends[i] != null || i > 2 && !lens) continue;
+            String extra = (i > 2 ? "#define LENS\n" : "") + (i % 3 > 0 ? "#define CALM\n" : "") + (i % 3 == 2 ? "#define BARE\n" : "");
+            ends[i] = kit(VERTEX, extra + FINISH.replace("PIPES", String.valueOf(LightScene.PIPES)));
+            if (ends[i] == null && i > 2) ends[i] = ends[i - 3];
+            if (ends[i] == null) return false;
+        }
+        return true;
+    }
+
+    private boolean buildWeather() {
+        if (bolt == null && !noBolt) {
+            bolt = kit(BOLT_V, BOLT_F);
+            noBolt = bolt == null;
+        }
+        if (rain == null && !noRain) {
+            rain = kit(RAIN_V, RAIN_F);
+            splash = kit(SPLASH_V.replace("PIPES", String.valueOf(LightScene.PIPES)), SPLASH_F);
+            noRain = rain == null || splash == null;
+        }
+        return rain != null && splash != null;
+    }
+
+    private void makeNoise() {
+        int side = 128;
+        float[][] sheets = new float[2][];
+        for (int sheet = 0; sheet < 2; sheet++) {
+            float[] sum = new float[side * side];
+            Random dice = new Random(41L + sheet * 17L);
+            float weight = 0.5f;
+            for (int cells = sheet == 0 ? 4 : 8; cells <= 64; cells *= 2) {
+                float[] grid = new float[cells * cells];
+                for (int i = 0; i < grid.length; i++) grid[i] = dice.nextFloat();
+                for (int y = 0; y < side; y++) {
+                    float gy = y * cells / (float) side;
+                    int y0 = (int) gy, y1 = (y0 + 1) % cells;
+                    float fy = gy - y0;
+                    fy = fy * fy * (3f - 2f * fy);
+                    for (int x = 0; x < side; x++) {
+                        float gx = x * cells / (float) side;
+                        int x0 = (int) gx, x1 = (x0 + 1) % cells;
+                        float fx = gx - x0;
+                        fx = fx * fx * (3f - 2f * fx);
+                        float a = grid[y0 * cells + x0] + (grid[y0 * cells + x1] - grid[y0 * cells + x0]) * fx;
+                        float b = grid[y1 * cells + x0] + (grid[y1 * cells + x1] - grid[y1 * cells + x0]) * fx;
+                        sum[y * side + x] += (a + (b - a) * fy) * weight;
+                    }
+                }
+                weight *= 0.5f;
+            }
+            float low = Float.MAX_VALUE, high = -Float.MAX_VALUE;
+            for (float value : sum) {
+                low = Math.min(low, value);
+                high = Math.max(high, value);
+            }
+            for (int i = 0; i < sum.length; i++) sum[i] = (sum[i] - low) / Math.max(0.0001f, high - low);
+            sheets[sheet] = sum;
+        }
+        ByteBuffer bytes = ByteBuffer.allocateDirect(side * side * 4);
+        for (int i = 0; i < side * side; i++) {
+            bytes.put((byte) Math.round(sheets[0][i] * 255f)).put((byte) Math.round(sheets[1][i] * 255f)).put((byte) 0).put((byte) 255);
+        }
+        bytes.position(0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, noiseTexture);
+        shape(GLES20.GL_TEXTURE_2D, GLES20.GL_LINEAR, GLES20.GL_REPEAT);
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, side, side, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, bytes);
+    }
+
+    private void makeDrops() {
+        GLES20.glGenBuffers(2, buffers, 0);
+        FloatBuffer points = direct(DROPS * 24);
+        ShortBuffer order = ByteBuffer.allocateDirect(DROPS * 12).order(ByteOrder.nativeOrder()).asShortBuffer();
+        Random dice = new Random(7L);
+        for (int i = 0; i < DROPS; i++) {
+            float a = dice.nextFloat(), b = dice.nextFloat(), c = dice.nextFloat(), d = dice.nextFloat();
+            for (int k = 0; k < 4; k++) points.put(k % 2 == 0 ? -1f : 1f).put(k < 2 ? -1f : 1f).put(a).put(b).put(c).put(d);
+            int at = i * 4;
+            order.put((short) at).put((short) (at + 1)).put((short) (at + 2)).put((short) (at + 2)).put((short) (at + 1)).put((short) (at + 3));
+        }
+        points.position(0);
+        order.position(0);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, buffers[0]);
+        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, DROPS * 96, points, GLES20.GL_STATIC_DRAW);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, buffers[1]);
+        GLES20.glBufferData(GLES20.GL_ELEMENT_ARRAY_BUFFER, DROPS * 12, order, GLES20.GL_STATIC_DRAW);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
+    }
+
+    private static void shape(int kind, int filter, int edge) {
+        GLES20.glTexParameteri(kind, GLES20.GL_TEXTURE_MIN_FILTER, filter);
+        GLES20.glTexParameteri(kind, GLES20.GL_TEXTURE_MAG_FILTER, filter);
+        GLES20.glTexParameteri(kind, GLES20.GL_TEXTURE_WRAP_S, edge);
+        GLES20.glTexParameteri(kind, GLES20.GL_TEXTURE_WRAP_T, edge);
+    }
+
+    private static Kit kit(String vertex, String fragment) {
+        int first = shader(GLES20.GL_VERTEX_SHADER, vertex), second = shader(GLES20.GL_FRAGMENT_SHADER, fragment);
+        if (first == 0 || second == 0) return null;
+        int made = GLES20.glCreateProgram();
+        GLES20.glAttachShader(made, first);
+        GLES20.glAttachShader(made, second);
+        GLES20.glBindAttribLocation(made, 0, "aAt");
+        GLES20.glBindAttribLocation(made, 1, "aSeed");
+        for (int i = 0; i < SPRITE_PARTS.length; i++) GLES20.glBindAttribLocation(made, i + 2, SPRITE_PARTS[i]);
+        GLES20.glLinkProgram(made);
+        GLES20.glDeleteShader(first);
+        GLES20.glDeleteShader(second);
+        int[] status = new int[1];
+        GLES20.glGetProgramiv(made, GLES20.GL_LINK_STATUS, status, 0);
+        if (status[0] != 0) return new Kit(made);
+        Log.w("LightView", "Link: " + GLES20.glGetProgramInfoLog(made));
+        GLES20.glDeleteProgram(made);
+        return null;
+    }
+
+    private static int shader(int kind, String source) {
+        int made = GLES20.glCreateShader(kind);
+        GLES20.glShaderSource(made, source);
+        GLES20.glCompileShader(made);
+        int[] status = new int[1];
+        GLES20.glGetShaderiv(made, GLES20.GL_COMPILE_STATUS, status, 0);
+        if (status[0] != 0) return made;
+        Log.w("LightView", "Shader: " + GLES20.glGetShaderInfoLog(made));
+        GLES20.glDeleteShader(made);
+        return 0;
+    }
+
+    @Override
+    public void onSurfaceChanged(GL10 unused, int width, int height) {
+        outWide = Math.max(1, width);
+        outTall = Math.max(1, height);
+        builtPages = -1;
+    }
+
+    private void makePages(int now) {
+        if (builtPages == now) return;
+        builtPages = now;
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+        for (int i = 0; i < PAGES; i++) {
+            int shrink = i == BACK && now > 0 ? 2 : SHRINK[i];
+            wide[i] = Math.max(4, outWide / shrink);
+            tall[i] = Math.max(4, outTall / shrink);
+            if (i == LAYER) continue;
+            makePage(i);
+        }
+        wide[LAYER] = 0;
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+    }
+
+    private void makePage(int i) {
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures[i]);
+        shape(GLES20.GL_TEXTURE_2D, GLES20.GL_LINEAR, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, wide[i], tall[i], 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null);
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, frames[i]);
+        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, textures[i], 0);
+        if (GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) != GLES20.GL_FRAMEBUFFER_COMPLETE) broken = true;
+    }
+
+    @Override
+    public void onDrawFrame(GL10 unused) {
+        synchronized (swap) {
+            if (fresh) {
+                LightSheet sheet = painting;
+                painting = ready;
+                ready = sheet;
+                fresh = false;
+            }
+        }
+        LightScene s = painting.scene;
+        if (broken || s.width <= 0 || outWide <= 1) {
+            GLES20.glClearColor(0f, 0f, 0f, 1f);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            return;
+        }
+        int now = s.quality <= 0 ? tier : Math.min(2, s.quality - 1);
+        boolean lens = s.wet > 0.01f && s.lens && now < 2;
+        if (!build(now, lens)) {
+            broken = true;
+            return;
+        }
+        makePages(now);
+        GLES20.glClearColor(0f, 0f, 0f, 0f);
+        if (!readyArt(s)) {
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            return;
+        }
+        for (int i = 0; i < (shown ? 2 : 24); i++) {
+            Bitmap next = coming.poll();
+            if (next == null) break;
+            skin(next);
+        }
+        drawSheet(painting);
+        paint(s, lens);
+        paintedFrames++;
+        if (!shown && ++shownFrames >= 2) shown = true;
+    }
+
+    private void drawSheet(LightSheet sheet) {
+        turnNumber++;
+        use(sprite, FRONT_PAGE);
+        if (sheet.quads == 0) return;
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, spriteBuffer);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, spriteOrder);
+        sheet.points.position(0);
+        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, sheet.quads * LightSheet.STRIDE * 16, sheet.points, GLES20.GL_STREAM_DRAW);
+        GLES20.glEnableVertexAttribArray(0);
+        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, LightSheet.STRIDE * 4, 0);
+        for (int i = 0, at = 2; i < SPRITE_SIZES.length; at += SPRITE_SIZES[i++]) {
+            GLES20.glEnableVertexAttribArray(i + 2);
+            GLES20.glVertexAttribPointer(i + 2, SPRITE_SIZES[i], GLES20.GL_FLOAT, false, LightSheet.STRIDE * 4, at * 4);
+        }
+        GLES20.glEnable(GLES20.GL_BLEND);
+        sprite.set("uSize", sheet.scene.width, sheet.scene.height);
+        float[] last = null;
+        boolean first = true;
+        int mode = -1;
+        for (int i = 0; i < sheet.calls; i++) {
+            if (sheet.kind[i] == LightSheet.OPEN) {
+                if (wide[LAYER] == 0) {
+                    wide[LAYER] = outWide;
+                    tall[LAYER] = outTall;
+                    GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+                    makePage(LAYER);
+                }
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, frames[LAYER]);
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+                continue;
+            }
+            boolean close = sheet.kind[i] == LightSheet.CLOSE;
+            if (close) GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, frames[FRONT_PAGE]);
+            Bitmap picture = sheet.art[i];
+            if (close) {
+                sprite.bind("uArt", 1, textures[LAYER]);
+                sprite.set("uArtSize", outWide, outTall);
+            } else if (picture == null) {
+                sprite.bind("uArt", 1, plainTexture);
+                sprite.set("uArtSize", 1f, 1f);
+            } else {
+                Skin skin = skin(picture);
+                if (skin == null) continue;
+                sprite.bind("uArt", 1, skin.id);
+                sprite.set("uArtSize", skin.wide, skin.tall);
+            }
+            float[] filter = sheet.filter[i];
+            if (first || filter != last) {
+                sprite.set("uTinted", filter == null ? 0f : 1f);
+                if (filter != null) {
+                    for (int row = 0; row < 4; row++) {
+                        for (int k = 0; k < 4; k++) turn[k * 4 + row] = filter[row * 5 + k];
+                        lift[row] = filter[row * 5 + 4] / 255f;
+                    }
+                    GLES20.glUniformMatrix4fv(sprite.spot("uTurn"), 1, false, turn, 0);
+                    sprite.set("uLift", lift[0], lift[1], lift[2], lift[3]);
+                }
+                last = filter;
+                first = false;
+            }
+            int wanted = close ? 0 : sheet.mode[i];
+            if (wanted != mode) {
+                mode = wanted;
+                GLES20.glBlendFunc(mode == 2 ? GLES20.GL_DST_ALPHA : GLES20.GL_ONE, mode == 1 ? GLES20.GL_ONE : GLES20.GL_ONE_MINUS_SRC_ALPHA);
+            }
+            int end = i + 1 < sheet.calls ? sheet.from[i + 1] : sheet.quads;
+            if (end > sheet.from[i]) GLES20.glDrawElements(GLES20.GL_TRIANGLES, (end - sheet.from[i]) * 6, GLES20.GL_UNSIGNED_SHORT, sheet.from[i] * 12);
+        }
+        for (int i = 0; i < SPRITE_SIZES.length; i++) GLES20.glDisableVertexAttribArray(i + 2);
+        GLES20.glDisable(GLES20.GL_BLEND);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
+        if (turnNumber % 240 == 0) forgetSkins();
+    }
+
+    private Skin skin(Bitmap picture) {
+        Skin skin = skins.get(picture);
+        if (picture.isRecycled()) return null;
+        int stamp = picture.getGenerationId();
+        if (skin == null) {
+            int[] value = new int[1];
+            GLES20.glGenTextures(1, value, 0);
+            skin = new Skin();
+            skin.id = value[0];
+            skin.stamp = stamp - 1;
+            skins.put(picture, skin);
+        }
+        if (skin.stamp != stamp) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, skin.id);
+            shape(GLES20.GL_TEXTURE_2D, GLES20.GL_LINEAR, GLES20.GL_CLAMP_TO_EDGE);
+            try {
+                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, picture, 0);
+            } catch (RuntimeException e) {
+                return null;
+            }
+            skin.stamp = stamp;
+            skin.wide = picture.getWidth();
+            skin.tall = picture.getHeight();
+        }
+        skin.used = turnNumber;
+        return skin;
+    }
+
+    private void forgetSkins() {
+        java.util.Iterator<Skin> each = skins.values().iterator();
+        while (each.hasNext()) {
+            Skin skin = each.next();
+            if (turnNumber - skin.used < IDLE_FRAMES) continue;
+            GLES20.glDeleteTextures(1, new int[] {skin.id}, 0);
+            each.remove();
+        }
+    }
+
+    private boolean readyArt(LightScene s) {
+        int key = s.artKey();
+        Bitmap sheet;
+        boolean ask = false;
+        synchronized (art) {
+            sheet = art.get(key);
+            if (sheet == null && !asking.contains(key)) {
+                asking.add(key);
+                ask = true;
+            }
+        }
+        if (ask) {
+            final LightScene copy = new LightScene();
+            copy.copy(s);
+            errands.post(() -> {
+                Bitmap made = null;
+                try {
+                    made = gutters(copy.makeArt(), key);
+                } catch (OutOfMemoryError | RuntimeException e) {
+                    Log.w("LightView", "Art: " + e);
+                }
+                synchronized (art) {
+                    asking.remove(key);
+                    if (made == null) {
+                        broken = true;
+                    } else {
+                        if (art.size() > 5) art.clear();
+                        art.put(key, made);
+                    }
+                }
+                requestRender();
+            });
+        }
+        if (sheet == null) return artShown[0] != Integer.MIN_VALUE;
+        if (artShown[0] != key) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, artTextures[0]);
+            shape(GLES20.GL_TEXTURE_2D, GLES20.GL_LINEAR, GLES20.GL_CLAMP_TO_EDGE);
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, sheet, 0);
+            artShown[0] = key;
+            artShown[1] = sheet.getWidth() / LightScene.LAYERS - 2 << 16 | sheet.getHeight();
+            Integer row;
+            synchronized (art) {
+                row = crests.get(key);
+            }
+            crestRow = row == null ? 0 : row;
+        }
+        return true;
+    }
+
+    private Bitmap gutters(Bitmap made, int key) {
+        if (made == null) return null;
+        int sheet = made.getWidth(), tall = made.getHeight(), cell = sheet / LightScene.LAYERS, room = cell + 2;
+        int[] from = new int[sheet * tall], to = new int[room * LightScene.LAYERS * tall];
+        made.getPixels(from, 0, sheet, 0, 0, sheet, tall);
+        int top = tall;
+        for (int y = 0; y < tall; y++) {
+            for (int k = 0; k < LightScene.LAYERS; k++) {
+                int read = y * sheet + k * cell, write = y * room * LightScene.LAYERS + k * room;
+                System.arraycopy(from, read, to, write + 1, cell);
+                to[write] = from[read + cell - 1];
+                to[write + cell + 1] = from[read];
+                if (k < 2 || y >= top) continue;
+                for (int x = 0; x < cell; x++) {
+                    if (from[read + x] >>> 24 > 8) {
+                        top = y;
+                        break;
+                    }
+                }
+            }
+        }
+        synchronized (art) {
+            crests.put(key, top);
+        }
+        return Pixels.make(to, room * LightScene.LAYERS, tall);
+    }
+
+    private void readBolts(LightScene s) {
+        if (s.boltCount <= 0 || s.boltSerial == boltSerial) return;
+        boltSerial = s.boltSerial;
+        boltTime = s.time;
+        Random dice = new Random(boltSerial * 31L + 5L);
+        boltMesh.clear();
+        boltPoints = 0;
+        float lowest = 1f;
+        for (int i = 0; i < s.boltCount; i++) {
+            float x1 = s.bolts[i * 4], y1 = s.bolts[i * 4 + 1], x2 = s.bolts[i * 4 + 2], y2 = s.bolts[i * 4 + 3];
+            if (i == 0) strikeX = (x1 + x2) / 2f / s.width;
+            lowest = Math.max(lowest, y2);
+            boolean branch = i + 1 < s.boltCount && s.bolts[i * 4 + 4] == x1 && s.bolts[i * 4 + 5] == y1;
+            branch |= i > 0 && s.bolts[i * 4 - 2] != x1;
+            crackle(dice, x1, y1, x2, y2, s.unit * (branch ? 7f : 15f), branch ? 0.55f : 1f, 5);
+            if (dice.nextFloat() < 0.55f) {
+                float length = (0.5f + dice.nextFloat()) * (float) Math.hypot(x2 - x1, y2 - y1);
+                double angle = Math.atan2(y2 - y1, x2 - x1) + (dice.nextFloat() - 0.5f) * 2.0;
+                float x = x2, y = y2;
+                for (int k = 0; k < 3; k++) {
+                    float nx = x + (float) Math.cos(angle) * length * 0.5f, ny = y + (float) Math.sin(angle) * length * 0.5f;
+                    crackle(dice, x, y, nx, ny, s.unit * (5.5f - k * 1.4f), 0.5f - k * 0.13f, 4);
+                    angle += (dice.nextFloat() - 0.5f) * 1.2;
+                    x = nx;
+                    y = ny;
+                }
+            }
+        }
+        strikeY = 0.24f;
+        boltMesh.position(0);
+    }
+
+    private void crackle(Random dice, float x1, float y1, float x2, float y2, float width, float show, int cuts) {
+        float length = Math.max(0.01f, (float) Math.hypot(x2 - x1, y2 - y1));
+        float acrossX = -(y2 - y1) / length, acrossY = (x2 - x1) / length;
+        float fromX = x1, fromY = y1;
+        for (int i = 1; i <= cuts; i++) {
+            float t = i / (float) cuts;
+            float jolt = i == cuts ? 0f : (dice.nextFloat() - 0.5f) * length * 0.22f;
+            float toX = x1 + (x2 - x1) * t + acrossX * jolt, toY = y1 + (y2 - y1) * t + acrossY * jolt;
+            if (boltPoints + 6 > BOLT_POINTS) return;
+            float span = Math.max(0.01f, (float) Math.hypot(toX - fromX, toY - fromY));
+            float ux = (toX - fromX) / span, uy = (toY - fromY) / span;
+            float ax = fromX - ux * width * 0.12f, ay = fromY - uy * width * 0.12f, bx = toX + ux * width * 0.12f, by = toY + uy * width * 0.12f;
+            float ox = -uy * width, oy = ux * width;
+            corner(ax - ox, ay - oy, -1f, show);
+            corner(ax + ox, ay + oy, 1f, show);
+            corner(bx - ox, by - oy, -1f, show);
+            corner(bx - ox, by - oy, -1f, show);
+            corner(ax + ox, ay + oy, 1f, show);
+            corner(bx + ox, by + oy, 1f, show);
+            fromX = toX;
+            fromY = toY;
+        }
+    }
+
+    private void corner(float x, float y, float side, float show) {
+        boltMesh.put(x).put(y).put(side).put(0f).put(show).put(0f);
+        boltPoints++;
+    }
+
+    private static float pulse(float age, float at, float size, float fade) {
+        return age < at ? 0f : size * (float) Math.exp(-(age - at) * fade);
+    }
+
+    private float boltShow(LightScene s) {
+        float age = s.time - boltTime;
+        if (age < 0f || age > 1f || boltPoints == 0) return 0f;
+        return Math.min(1.25f, pulse(age, 0f, 1.1f, 8.5f) + pulse(age, 0.19f, 0.70f, 7f));
+    }
+
+    private float flash(LightScene s, float struck) {
+        float glow = struck;
+        if (s.storm > 0.5f) {
+            float slot = s.time / 2.3f;
+            int turn = (int) Math.floor(slot);
+            float part = (slot - turn) * 2.3f;
+            Random dice = new Random(turn * 7919L + 3L);
+            if (dice.nextFloat() < 0.62f) {
+                float at = dice.nextFloat() * 1.4f;
+                float sheet = pulse(part, at, 0.36f, 4.5f);
+                if (sheet > glow) {
+                    strikeX = dice.nextFloat();
+                    strikeY = 0.08f + 0.22f * dice.nextFloat();
+                    glow = sheet;
+                }
+            }
+        }
+        return glow * s.flashSize;
+    }
+
+    private void paint(LightScene s, boolean lens) {
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+        GLES20.glEnableVertexAttribArray(0);
+        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, corners);
+        readBolts(s);
+        float struck = boltShow(s);
+        if (struck > 0.02f && boltPoints > 0) {
+            strikeX = Math.max(0f, Math.min(1f, boltMesh.get(0) / s.width));
+            strikeY = 0.22f;
+        }
+        float flash = flash(s, struck);
+
+        use(clouds, SKY);
+        {
+            clouds.bind("uNoise", 1, noiseTexture);
+            clouds.set("uSize", s.width, s.height);
+            clouds.set("uScroll", s.scroll);
+            clouds.set("uDepth", s.depth);
+            clouds.set("uLook", s.look);
+            clouds.set("uSun", s.sunX, s.sunSideY());
+            clouds.set("uWarm", s.warm[0], s.warm[1], s.warm[2]);
+            clouds.set("uFog", s.fog[0], s.fog[1], s.fog[2]);
+            clouds.set("uTop", s.top[0], s.top[1], s.top[2]);
+            clouds.set("uPower", s.power);
+            clouds.set("uNight", s.night);
+            clouds.set("uDim", s.dim);
+            clouds.set("uStorm", s.storm);
+            clouds.set("uWet", s.wet);
+            clouds.set("uFlash", flash);
+            clouds.set("uStrike", strikeX, strikeY);
+            clouds.set("uTime", s.time);
+            clouds.set("uClouds", s.clouds);
+            clouds.set("uGround", s.groundY, s.groundSide);
+            fill();
+        }
+
+        use(backdrop, BACK);
+        backdrop.bind("uArt", 1, artTextures[0]);
+        backdrop.bind("uSky", 2, textures[SKY]);
+        float gridWide = artShown[1] >> 16, gridTall = artShown[1] & 0xFFFF;
+        backdrop.set("uFine", Math.min(1f, gridWide / s.tile * s.width / wide[BACK]), Math.min(1f, gridTall / tall[BACK]));
+        backdrop.set("uCrest", (crestRow - 14f * Math.max(0.2f, s.depth)  * gridTall / 256f) * s.height / gridTall);
+        backdrop.set("uSize", s.width, s.height);
+        backdrop.set("uGrid", artShown[1] >> 16, artShown[1] & 0xFFFF);
+        backdrop.set("uTile", s.tile);
+        backdrop.set("uScroll", s.scroll);
+        backdrop.set("uDepth", s.depth);
+        backdrop.set("uLook", s.look);
+        backdrop.set("uSun", s.sunX, s.sunSideY());
+        backdrop.set("uSunArt", s.sunArtX, s.sunArtY);
+        backdrop.set("uDisk", s.disk);
+        backdrop.set("uWarm", s.warm[0], s.warm[1], s.warm[2]);
+        backdrop.set("uFog", s.fog[0], s.fog[1], s.fog[2]);
+        backdrop.set("uTop", s.top[0], s.top[1], s.top[2]);
+        backdrop.set("uFlat", s.plain);
+        backdrop.set("uPower", s.power);
+        backdrop.set("uNight", s.night);
+        backdrop.set("uDim", s.dim);
+        backdrop.set("uStorm", s.storm);
+        backdrop.set("uWet", s.wet);
+        backdrop.set("uFlash", flash);
+        backdrop.set("uStrike", strikeX, strikeY);
+        backdrop.set("uTime", s.time);
+        backdrop.set("uGround", s.groundY, s.groundSide);
+        fill();
+        if (struck > 0.02f) drawBolts(s, struck);
+        boolean falling = (s.wet > 0.01f || s.snow > 0.01f) && buildWeather();
+        if (falling) {
+            drawRain(s, false, flash);
+            GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, corners);
+        }
+
+        use(bright, GLOW);
+        bindFront(bright);
+        bright.bind("uBack", 1, textures[BACK]);
+        bright.set("uKnee", 0.80f - 0.14f * s.night - 0.10f * s.storm);
+        fill();
+
+
+        use(beams, RAYS);
+        beams.bind("uArt", 1, textures[GLOW]);
+        beams.bind("uBack", 2, textures[BACK]);
+        beams.set("uSun", s.sunX, s.sunY);
+        beams.set("uShape", wide[RAYS], tall[RAYS]);
+        beams.set("uShift", s.time * 0.22f);
+        fill();
+        blur(RAYS, RAYS_SWAP, 1f);
+
+        blur(GLOW, GLOW_SWAP, 1f);
+        shrink(GLOW, HAZE);
+        blur(HAZE, HAZE_SWAP, 1.3f);
+        shrink(HAZE, WIDE);
+        blur(WIDE, WIDE_SWAP, 1.5f);
+
+        use(blend, GLOW_SWAP);
+        blend.bind("uGlow", 1, textures[GLOW]);
+        blend.bind("uHaze", 2, textures[HAZE]);
+        blend.bind("uWide", 3, textures[WIDE]);
+        blend.bind("uRays", 4, textures[RAYS]);
+        fill();
+
+        if (s.blur > 0.01f) {
+            finish(s, lens, flash, frames[VEIL], wide[VEIL], tall[VEIL]);
+            for (int i = 0; i < 4; i++) blur(VEIL, VEIL_SWAP, 1f + i * 0.45f);
+        }
+        if (s.blur < 0.99f) {
+            finish(s, lens, flash, 0, outWide, outTall);
+            if (!falling && s.dust > 0.01f && builtTier < 2) {
+                drawDust(s);
+                GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, corners);
+            }
+            if (falling) {
+                if (s.wet > 0.01f) drawSplashes(s, flash);
+                drawRain(s, true, flash);
+                GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, corners);
+            }
+        }
+        if (s.blur > 0.01f) {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+            GLES20.glViewport(0, 0, outWide, outTall);
+            if (s.blur >= 0.99f) GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            GLES20.glUseProgram(smooth.id);
+            smooth.bind("uArt", 1, textures[VEIL]);
+            smooth.set("uStep", 1f / wide[VEIL], 0f);
+            GLES20.glEnable(GLES20.GL_BLEND);
+            GLES20.glBlendColor(0f, 0f, 0f, Math.min(1f, s.blur));
+            GLES20.glBlendFunc(GLES20.GL_CONSTANT_ALPHA, GLES20.GL_ONE_MINUS_CONSTANT_ALPHA);
+            fill();
+            GLES20.glDisable(GLES20.GL_BLEND);
+        }
+        GLES20.glDisableVertexAttribArray(0);
+    }
+
+    private void drawBolts(LightScene s, float show) {
+        if (bolt == null && !noBolt) bolt = kit(BOLT_V, BOLT_F);
+        noBolt = bolt == null;
+        if (noBolt) return;
+        GLES20.glUseProgram(bolt.id);
+        bolt.set("uSize", s.width, s.height);
+        bolt.set("uShow", show * Math.min(1f, 0.35f + s.flashSize));
+        GLES20.glEnable(GLES20.GL_BLEND);
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE);
+        GLES20.glColorMask(true, true, true, false);
+        boltMesh.position(0);
+        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 24, boltMesh);
+        GLES20.glEnableVertexAttribArray(1);
+        FloatBuffer sides = boltMesh.duplicate();
+        sides.position(2);
+        GLES20.glVertexAttribPointer(1, 4, GLES20.GL_FLOAT, false, 24, sides.slice());
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, boltPoints);
+        GLES20.glDisableVertexAttribArray(1);
+        GLES20.glColorMask(true, true, true, true);
+        GLES20.glDisable(GLES20.GL_BLEND);
+        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, corners);
+    }
+
+    private void startDrops(Kit kit) {
+        GLES20.glUseProgram(kit.id);
+        GLES20.glEnable(GLES20.GL_BLEND);
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+        GLES20.glColorMask(true, true, true, false);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, buffers[0]);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, buffers[1]);
+        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 24, 0);
+        GLES20.glEnableVertexAttribArray(1);
+        GLES20.glVertexAttribPointer(1, 4, GLES20.GL_FLOAT, false, 24, 8);
+    }
+
+    private void endDrops() {
+        GLES20.glDisableVertexAttribArray(1);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
+        GLES20.glColorMask(true, true, true, true);
+        GLES20.glDisable(GLES20.GL_BLEND);
+    }
+
+    private void tint(Kit kit, LightScene s, float flash, float lift) {
+        float base = (0.56f + 0.24f * (1f - s.night) - 0.16f * s.storm) * lift;
+        kit.set("uTint", Math.min(1.4f, base * 0.92f + flash * 0.70f), Math.min(1.4f, base * 0.98f + flash * 0.82f), Math.min(1.4f, base * 1.06f + flash));
+    }
+
+    private void drawRain(LightScene s, boolean near, float flash) {
+        startDrops(rain);
+        rain.set("uSize", s.width, s.height);
+        rain.set("uUnit", s.unit);
+        rain.set("uTime", s.time % 600f);
+        rain.set("uSlant", s.snow > 0f ? s.wind * 0.4f : s.wind);
+        rain.set("uNear", near ? 1f : 0f);
+        rain.set("uSide", s.groundSide);
+        rain.set("uSnow", s.snow);
+        if (s.snow > 0f) rain.set("uTint", 0.96f - 0.22f * s.night, 0.98f - 0.16f * s.night, 1f);
+        else tint(rain, s, flash, 1.12f);
+        float broad = Math.max(1f, s.width / (float) s.height * 1.3f);
+        float share = (s.snow > 0f ? 0.34f : s.storm > 0.5f ? 0.72f : 0.44f) * Math.min(1.35f, broad) * (near ? 0.62f : 0.85f) * (s.heavy ? 1.3f : 1f) * (builtTier == 2 ? 0.65f : 1f);
+        GLES20.glDrawElements(GLES20.GL_TRIANGLES, Math.min(DROPS, Math.round(DROPS * share)) * 6, GLES20.GL_UNSIGNED_SHORT, 0);
+        endDrops();
+    }
+
+    private void drawDust(LightScene s) {
+        if (dust == null && !noDust) dust = kit(DUST_V, DUST_F);
+        noDust = dust == null;
+        if (noDust) return;
+        startDrops(dust);
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE);
+        dust.bind("uGlow", 1, textures[GLOW_SWAP]);
+        dust.set("uSize", s.width, s.height);
+        dust.set("uTime", s.time);
+        dust.set("uScroll", s.groundScroll);
+        dust.set("uGround", s.groundY, s.groundSide);
+        boolean embers = s.warm[0] > s.warm[2] * 1.25f;
+        float n = s.night;
+        float red = embers ? s.warm[0] * 1.2f : 0.66f, green = embers ? s.warm[1] * 1.2f : 0.85f, blue = embers ? s.warm[2] * 1.2f : 0.36f;
+        dust.set("uTint", s.dust * (s.warm[0] * (1f - n) + red * n), s.dust * (s.warm[1] * (1f - n) + green * n), s.dust * (s.warm[2] * (1f - n) + blue * n));
+        dust.set("uLift", 0.16f + 0.84f * n, 1.1f * (1f - n));
+        int count = Math.min(120, Math.round(46f * Math.max(1f, s.width / (float) s.height * 1.6f)));
+        GLES20.glDrawElements(GLES20.GL_TRIANGLES, count * 6, GLES20.GL_UNSIGNED_SHORT, 0);
+        endDrops();
+    }
+
+    private void drawSplashes(LightScene s, float flash) {
+        startDrops(splash);
+        splash.set("uSize", s.width, s.height);
+        splash.set("uUnit", s.unit);
+        splash.set("uTime", s.time % 600f);
+        splash.set("uScroll", s.groundScroll);
+        splash.set("uGround", s.groundY, s.groundSide);
+        GLES20.glUniform4fv(splash.spot("uPipe"), LightScene.PIPES, s.pipes, 0);
+        tint(splash, s, flash, 1.05f);
+        float share = (s.storm > 0.5f ? 0.20f : 0.12f) * Math.max(1f, s.width / (float) s.height * 1.4f);
+        GLES20.glDrawElements(GLES20.GL_TRIANGLES, Math.min(DROPS, Math.round(DROPS * share)) * 6, GLES20.GL_UNSIGNED_SHORT, 0);
+        endDrops();
+    }
+
+    private void finish(LightScene s, boolean lens, float flash, int frame, int width, int height) {
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, frame);
+        GLES20.glViewport(0, 0, width, height);
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        GLES20.glEnable(GLES20.GL_SCISSOR_TEST);
+        float edge = Math.max(0f, Math.min(s.height, s.groundY));
+        float top = s.groundSide > 0f ? 0f : edge, bottom = s.groundSide > 0f ? edge : s.height;
+        int spans = 0;
+        for (int i = 0; i < LightScene.PIPES; i++) {
+            float half = s.pipes[i * 4 + 1];
+            if (half <= 0f) continue;
+            float from = Math.max(0f, s.pipes[i * 4] - half - s.unit * 4f), to = Math.min(s.width, s.pipes[i * 4] + half + s.unit * 4f);
+            if (to <= from) continue;
+            int at = spans++;
+            while (at > 0 && span[at * 2 - 2] > from) {
+                span[at * 2] = span[at * 2 - 2];
+                span[at * 2 + 1] = span[at * 2 - 1];
+                at--;
+            }
+            span[at * 2] = from;
+            span[at * 2 + 1] = to;
+        }
+        dress(s, ends[(lens ? 3 : 0) + (s.bare ? 2 : 1)], flash);
+        float done = 0f;
+        for (int i = 0; i <= spans; i++) {
+            part(s, done, i < spans ? span[i * 2] : s.width, top, bottom, width, height);
+            if (i < spans) done = Math.max(done, span[i * 2 + 1]);
+        }
+        dress(s, ends[lens ? 3 : 0], flash);
+        done = 0f;
+        for (int i = 0; i < spans; i++) {
+            part(s, Math.max(done, span[i * 2]), span[i * 2 + 1], top, bottom, width, height);
+            done = Math.max(done, span[i * 2 + 1]);
+        }
+        float reach = s.birdSize * 2.3f;
+        part(s, s.birdX - reach, s.birdX + reach, Math.max(top, s.birdY - reach), Math.min(bottom, s.birdY + reach), width, height);
+        part(s, 0f, s.width, s.groundSide > 0f ? edge : 0f, s.groundSide > 0f ? s.height : edge, width, height);
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
+    }
+
+    private void part(LightScene s, float left, float right, float top, float bottom, int width, int height) {
+        int x1 = Math.max(0, Math.round(left * width / s.width)), x2 = Math.min(width, Math.round(right * width / s.width));
+        int y1 = Math.max(0, Math.round(top * height / s.height)), y2 = Math.min(height, Math.round(bottom * height / s.height));
+        if (x2 <= x1 || y2 <= y1) return;
+        GLES20.glScissor(x1, height - y2, x2 - x1, y2 - y1);
+        fill();
+    }
+
+    private void dress(LightScene s, Kit kit, float flash) {
+        GLES20.glUseProgram(kit.id);
+        bindFront(kit);
+        kit.bind("uBack", 1, textures[BACK]);
+        kit.bind("uGlow", 2, textures[GLOW_SWAP]);
+        kit.set("uSize", s.width, s.height);
+        kit.set("uUnit", s.unit);
+        kit.set("uSun", s.sunX, s.sunY);
+        kit.set("uWarm", s.warm[0], s.warm[1], s.warm[2]);
+        kit.set("uPower", s.power);
+        kit.set("uNight", s.night);
+        kit.set("uStorm", s.storm);
+        kit.set("uWet", s.wet);
+        kit.set("uFlash", flash);
+        kit.set("uStrike", strikeX, s.groundSide > 0f ? strikeY : 1f - strikeY);
+        kit.set("uTime", s.time);
+        kit.set("uScroll", s.groundScroll);
+        GLES20.glUniform4fv(kit.spot("uPipe"), LightScene.PIPES, s.pipes, 0);
+        kit.set("uHeadSize", s.headTall, s.bodyShare);
+        kit.set("uBird", s.birdX, s.birdY, s.birdSize);
+        kit.set("uGround", s.groundY, s.groundSide);
+        kit.set("uMix", s.rays, s.glow, s.shadows, s.reflect);
+        kit.set("uLamp", s.lamp);
+        kit.set("uGrade", s.grade[0], s.grade[1], s.grade[2], s.grade[3]);
+    }
+
+    private void bindFront(Kit kit) {
+        kit.bind("uFront", 0, textures[FRONT_PAGE]);
+    }
+
+    private void use(Kit kit, int page) {
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, frames[page]);
+        GLES20.glViewport(0, 0, wide[page], tall[page]);
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        GLES20.glUseProgram(kit.id);
+    }
+
+    private static void fill() {
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+    }
+
+    private void shrink(int from, int to) {
+        use(smooth, to);
+        smooth.bind("uArt", 1, textures[from]);
+        smooth.set("uStep", 0.7f / wide[from], 0.7f / tall[from]);
+        fill();
+    }
+
+    private void blur(int page, int swap, float reach) {
+        use(smooth, swap);
+        smooth.bind("uArt", 1, textures[page]);
+        smooth.set("uStep", reach / wide[page], 0f);
+        fill();
+        use(smooth, page);
+        smooth.bind("uArt", 1, textures[swap]);
+        smooth.set("uStep", 0f, reach / tall[page]);
+        fill();
+    }
+}
+
+final class LightSheet {
+    static final int QUADS = 4000, STRIDE = 18, CALLS = 1500;
+    static final int DRAW = 0, OPEN = 1, CLOSE = 2;
+
+    final LightScene scene = new LightScene();
+    final FloatBuffer points = LightView.direct(QUADS * STRIDE * 4);
+    final Bitmap[] art = new Bitmap[CALLS];
+    final float[][] filter = new float[CALLS][];
+    final int[] from = new int[CALLS], kind = new int[CALLS], mode = new int[CALLS];
+    int quads, calls;
+}
+
+final class LightPen extends Canvas {
+    private static final int DEPTH = 64;
+
+    boolean steady;
+    private LightSheet sheet;
+    private float a = 1f, b, c, d = 1f, e, f;
+    private final float[] kept = new float[DEPTH * 6];
+    private final int[] layers = new int[DEPTH];
+    private int depth;
+    private boolean layered;
+    private final float[] spot = new float[LightSheet.STRIDE * 4];
+    private final float[] values = new float[9];
+
+    void open(LightSheet sheet) {
+        this.sheet = sheet;
+        sheet.points.clear();
+        sheet.quads = 0;
+        sheet.calls = 0;
+        depth = 0;
+        layered = false;
+        steady = false;
+        a = d = 1f;
+        b = c = e = f = 0f;
+    }
+
+    void close() {
+        while (depth > 0) restore();
+        Arrays.fill(sheet.art, sheet.calls, LightSheet.CALLS, null);
+    }
+
+    @Override
+    public int save() {
+        if (depth < DEPTH) {
+            int at = depth * 6;
+            kept[at] = a;
+            kept[at + 1] = b;
+            kept[at + 2] = c;
+            kept[at + 3] = d;
+            kept[at + 4] = e;
+            kept[at + 5] = f;
+            layers[depth] = 0;
+        }
+        return ++depth;
+    }
+
+    @Override
+    public void restore() {
+        if (depth == 0) return;
+        depth--;
+        if (depth >= DEPTH) return;
+        int at = depth * 6;
+        a = kept[at];
+        b = kept[at + 1];
+        c = kept[at + 2];
+        d = kept[at + 3];
+        e = kept[at + 4];
+        f = kept[at + 5];
+        if (layers[depth] == 0) return;
+        layered = false;
+        float show = (layers[depth] - 1) / 255f;
+        if (!call(null, null, 0, LightSheet.CLOSE)) return;
+        float wide = sheet.scene.width, tall = sheet.scene.height;
+        float ka = a, kb = b, kc = c, kd = d, ke = e, kf = f;
+        a = d = 1f;
+        b = c = e = f = 0f;
+        place(0f, tall, wide, 0f, 0f, 0f, wide, tall, 1f, show, show, show, show, false, false);
+        a = ka;
+        b = kb;
+        c = kc;
+        d = kd;
+        e = ke;
+        f = kf;
+    }
+
+    @Override
+    public int getSaveCount() {
+        return depth + 1;
+    }
+
+    @Override
+    public void restoreToCount(int count) {
+        while (depth + 1 > count && depth > 0) restore();
+    }
+
+    private int layer(int alpha) {
+        int count = save();
+        if (layered || depth > DEPTH || !call(null, null, 0, LightSheet.OPEN)) return count;
+        layered = true;
+        layers[depth - 1] = alpha + 1;
+        return count;
+    }
+
+    @Override
+    public int saveLayer(RectF bounds, Paint paint) {
+        return layer(paint == null ? 255 : paint.getAlpha());
+    }
+
+    @Override
+    public int saveLayer(float left, float top, float right, float bottom, Paint paint) {
+        return layer(paint == null ? 255 : paint.getAlpha());
+    }
+
+    @Override
+    public int saveLayerAlpha(RectF bounds, int alpha) {
+        return layer(alpha);
+    }
+
+    @Override
+    public int saveLayerAlpha(float left, float top, float right, float bottom, int alpha) {
+        return layer(alpha);
+    }
+
+    @Override
+    public void translate(float dx, float dy) {
+        e += a * dx + c * dy;
+        f += b * dx + d * dy;
+    }
+
+    @Override
+    public void scale(float sx, float sy) {
+        a *= sx;
+        b *= sx;
+        c *= sy;
+        d *= sy;
+    }
+
+    @Override
+    public void rotate(float degrees) {
+        double turn = Math.toRadians(degrees);
+        join((float) Math.cos(turn), (float) Math.sin(turn), (float) -Math.sin(turn), (float) Math.cos(turn), 0f, 0f);
+    }
+
+    private void join(float na, float nb, float nc, float nd, float ne, float nf) {
+        float oa = a, ob = b, oc = c, od = d;
+        a = oa * na + oc * nb;
+        b = ob * na + od * nb;
+        c = oa * nc + oc * nd;
+        d = ob * nc + od * nd;
+        e += oa * ne + oc * nf;
+        f += ob * ne + od * nf;
+    }
+
+    @Override
+    public void concat(Matrix matrix) {
+        if (matrix == null) return;
+        matrix.getValues(values);
+        join(values[0], values[3], values[1], values[4], values[2], values[5]);
+    }
+
+    private boolean call(Bitmap art, float[] filter, int mode, int kind) {
+        int last = sheet.calls - 1;
+        if (kind == LightSheet.DRAW && last >= 0 && sheet.kind[last] == kind && sheet.art[last] == art && sheet.filter[last] == filter && sheet.mode[last] == mode) return true;
+        if (sheet.calls >= LightSheet.CALLS) return false;
+        int at = sheet.calls++;
+        sheet.art[at] = art;
+        sheet.filter[at] = filter;
+        sheet.mode[at] = mode;
+        sheet.kind[at] = kind;
+        sheet.from[at] = sheet.quads;
+        return true;
+    }
+
+    private void place(float sl, float st, float sr, float sb, float dl, float dt, float dr, float db, float finest, float red, float green, float blue, float alpha, boolean softX, boolean softY) {
+        if (sheet.quads >= LightSheet.QUADS) return;
+        float wide = Math.abs(dr - dl) * (float) Math.sqrt(a * a + b * b), tall = Math.abs(db - dt) * (float) Math.sqrt(c * c + d * d);
+        if (!(wide > 0.01f) || !(tall > 0.01f)) return;
+        float moreX = softX ? 0.5f / wide : 0f, moreY = softY ? 0.5f / tall : 0f;
+        float stepX = finest > 0f ? finest : Math.min(1f, Math.abs(sr - sl) / wide), stepY = finest > 0f ? finest : Math.min(1f, Math.abs(sb - st) / tall);
+        float lowX = Math.min(sl, sr) + 0.5f, highX = Math.max(sl, sr) - 0.5f, lowY = Math.min(st, sb) + 0.5f, highY = Math.max(st, sb) - 0.5f;
+        if (lowX > highX) lowX = highX = (lowX + highX) / 2f;
+        if (lowY > highY) lowY = highY = (lowY + highY) / 2f;
+        float[] out = spot;
+        for (int i = 0, at = 0; i < 4; i++) {
+            float u = (i & 1) == 0 ? -moreX : 1f + moreX, v = i < 2 ? -moreY : 1f + moreY;
+            float x = dl + (dr - dl) * u, y = dt + (db - dt) * v;
+            out[at++] = a * x + c * y + e;
+            out[at++] = b * x + d * y + f;
+            out[at++] = sl + (sr - sl) * u;
+            out[at++] = st + (sb - st) * v;
+            out[at++] = Math.max(0.0001f, stepX);
+            out[at++] = Math.max(0.0001f, stepY);
+            out[at++] = lowX;
+            out[at++] = lowY;
+            out[at++] = highX;
+            out[at++] = highY;
+            out[at++] = (u - 0.5f) * wide;
+            out[at++] = (v - 0.5f) * tall;
+            out[at++] = softX ? wide / 2f : 60000f;
+            out[at++] = softY ? tall / 2f : 60000f;
+            out[at++] = red;
+            out[at++] = green;
+            out[at++] = blue;
+            out[at++] = alpha;
+        }
+        sheet.points.put(out);
+        sheet.quads++;
+    }
+
+    private void picture(Bitmap art, float sl, float st, float sr, float sb, float dl, float dt, float dr, float db, Paint paint) {
+        if (art == null || art.isRecycled()) return;
+        float show = paint == null ? 1f : paint.getAlpha() / 255f;
+        if (show <= 0f || !call(art, paint == null ? null : LightScene.tint(paint.getColorFilter()), paint == null ? 0 : LightScene.blend(paint.getXfermode()), LightSheet.DRAW)) return;
+        boolean turned = Math.abs(b) + Math.abs(c) > 0.0001f;
+        place(sl, st, sr, sb, dl, dt, dr, db, paint != null && paint.isFilterBitmap() ? 1f : 0f, show, show, show, show, turned || !steady, turned);
+    }
+
+    @Override
+    public void drawBitmap(Bitmap art, Rect from, RectF to, Paint paint) {
+        if (art == null) return;
+        if (from == null) picture(art, 0f, 0f, art.getWidth(), art.getHeight(), to.left, to.top, to.right, to.bottom, paint);
+        else picture(art, from.left, from.top, from.right, from.bottom, to.left, to.top, to.right, to.bottom, paint);
+    }
+
+    @Override
+    public void drawBitmap(Bitmap art, Rect from, Rect to, Paint paint) {
+        if (art == null) return;
+        if (from == null) picture(art, 0f, 0f, art.getWidth(), art.getHeight(), to.left, to.top, to.right, to.bottom, paint);
+        else picture(art, from.left, from.top, from.right, from.bottom, to.left, to.top, to.right, to.bottom, paint);
+    }
+
+    @Override
+    public void drawBitmap(Bitmap art, float left, float top, Paint paint) {
+        if (art != null) picture(art, 0f, 0f, art.getWidth(), art.getHeight(), left, top, left + art.getWidth(), top + art.getHeight(), paint);
+    }
+
+    @Override
+    public void drawBitmap(Bitmap art, Matrix matrix, Paint paint) {
+        if (art == null) return;
+        float ka = a, kb = b, kc = c, kd = d, ke = e, kf = f;
+        concat(matrix);
+        drawBitmap(art, 0f, 0f, paint);
+        a = ka;
+        b = kb;
+        c = kc;
+        d = kd;
+        e = ke;
+        f = kf;
+    }
+
+    private void area(float left, float top, float right, float bottom, Paint paint) {
+        int color = paint.getColor();
+        float show = Color.alpha(color) / 255f;
+        if (show <= 0f || !call(null, LightScene.tint(paint.getColorFilter()), LightScene.blend(paint.getXfermode()), LightSheet.DRAW)) return;
+        place(0f, 0f, 1f, 1f, left, top, right, bottom, 1f, Color.red(color) / 255f * show, Color.green(color) / 255f * show, Color.blue(color) / 255f * show, show, true, true);
+    }
+
+    @Override
+    public void drawRect(float left, float top, float right, float bottom, Paint paint) {
+        if (paint.getStyle() != Paint.Style.STROKE) {
+            area(left, top, right, bottom, paint);
+            return;
+        }
+        float half = Math.max(1f, paint.getStrokeWidth()) / 2f;
+        area(left - half, top - half, right + half, top + half, paint);
+        area(left - half, bottom - half, right + half, bottom + half, paint);
+        area(left - half, top + half, left + half, bottom - half, paint);
+        area(right - half, top + half, right + half, bottom - half, paint);
+    }
+
+    @Override
+    public void drawRect(RectF rect, Paint paint) {
+        drawRect(rect.left, rect.top, rect.right, rect.bottom, paint);
+    }
+
+    @Override
+    public void drawRect(Rect rect, Paint paint) {
+        drawRect(rect.left, rect.top, rect.right, rect.bottom, paint);
+    }
+
+    @Override
+    public void drawPoint(float x, float y, Paint paint) {
+        float half = Math.max(1f, paint.getStrokeWidth()) / 2f;
+        area(x - half, y - half, x + half, y + half, paint);
+    }
+
+    @Override
+    public void drawLine(float x1, float y1, float x2, float y2, Paint paint) {
+        float length = (float) Math.sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
+        if (!(length > 0.01f)) return;
+        float half = Math.max(1f, paint.getStrokeWidth()) / 2f, reach = paint.getStrokeCap() == Paint.Cap.BUTT ? 0f : half * 0.7f;
+        float ka = a, kb = b, kc = c, kd = d, ke = e, kf = f;
+        float ux = (x2 - x1) / length, uy = (y2 - y1) / length;
+        join(ux, uy, -uy, ux, x1, y1);
+        area(-reach, -half, length + reach, half, paint);
+        a = ka;
+        b = kb;
+        c = kc;
+        d = kd;
+        e = ke;
+        f = kf;
+    }
+
+    @Override
+    public void drawLines(float[] points, int offset, int count, Paint paint) {
+        for (int i = offset; i + 3 < offset + count; i += 4) drawLine(points[i], points[i + 1], points[i + 2], points[i + 3], paint);
+    }
+
+    @Override
+    public void drawLines(float[] points, Paint paint) {
+        drawLines(points, 0, points.length, paint);
     }
 }
