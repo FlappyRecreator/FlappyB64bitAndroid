@@ -27,11 +27,35 @@ jobs:
       - name: Build the checker from the game code
         run: python3 verifier/build.py
 
+      - name: Get the last leaderboard pages
+        run: |
+          mkdir -p "$RUNNER_TEMP/boards"
+          if git fetch --quiet --depth=1 origin boards; then
+            git archive FETCH_HEAD | tar -x -C "$RUNNER_TEMP/boards"
+          fi
+          cat "$RUNNER_TEMP"/boards/*.json 2>/dev/null | sha1sum > "$RUNNER_TEMP/boards.before"
+
       - name: Check waiting runs
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: java -cp verifier/build/classes com.flappybird.recreation.Verifier
+        run: java -Dboards.dir="$RUNNER_TEMP/boards" -cp verifier/build/classes com.flappybird.recreation.Verifier
+
+      - name: Publish the leaderboard pages
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/boards"
+          [ -f state.json ] || exit 0
+          cat *.json | sha1sum > "$RUNNER_TEMP/boards.after"
+          if cmp -s "$RUNNER_TEMP/boards.before" "$RUNNER_TEMP/boards.after"; then exit 0; fi
+          rm -rf .git
+          git init --quiet -b boards
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit --quiet -m "Leaderboard pages"
+          git push --quiet --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" boards
 
       - name: Keep the schedule running
         run: |
