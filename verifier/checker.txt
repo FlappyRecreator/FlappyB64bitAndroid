@@ -97,6 +97,8 @@ public class Activity extends Context {
 === FILE: android/app/ActivityManager.java
 package android.app;
 public class ActivityManager {
+    public static class ConfigurationInfo { public int reqGlEsVersion = 0x20000; }
+    public ConfigurationInfo getDeviceConfigurationInfo() { return new ConfigurationInfo(); }
     public static class MemoryInfo { public long availMem, totalMem; public boolean lowMemory; }
     public void getMemoryInfo(MemoryInfo info) { info.availMem = 3L << 30; info.totalMem = 8L << 30; }
     public int getMemoryClass() { return 256; }
@@ -416,6 +418,7 @@ public final class Bitmap {
         if (x < 0 || y < 0 || x + width > w || y + height > h || offset + (height - 1) * stride + width > out.length) throw new IllegalArgumentException("bad getPixels bounds");
         for (int row = 0; row < height; row++) java.util.Arrays.fill(out, offset + row * stride, offset + row * stride + width, simFill + row % 2);
     }
+    public int getPixel(int x, int y) { return 0xFF808080; }
 }
 === FILE: android/graphics/BitmapFactory.java
 package android.graphics;
@@ -438,7 +441,7 @@ public class BlurMaskFilter extends MaskFilter {
 }
 === FILE: android/graphics/Canvas.java
 package android.graphics;
-public class Canvas {
+public class Canvas { public void skew(float x, float y) {}
     public static long ops; public static long blurOps; public static long pathOps; public int saveDepth;
     public Canvas() {}
     public int simDensity; public static long SIM_DENSITY_SCALED;
@@ -459,6 +462,7 @@ public class Canvas {
     public void drawBitmap(Bitmap b, Matrix m, Paint p) { check(b); if (m == null) throw new NullPointerException(); opt(p); }
     public void drawRect(float l, float t, float r, float b, Paint p) { nan(l, t); nan(r, b); use(p); }
     public void drawRect(RectF r, Paint p) { nan(r.left, r.top); use(p); }
+    public void drawOval(RectF r, Paint p) { nan(r.left, r.top); use(p); }
     public void drawRect(Rect r, Paint p) { use(p); }
     public void drawCircle(float x, float y, float r, Paint p) { nan(x, y); nan(r, 0); use(p); }
     public void drawArc(RectF r, float start, float sweep, boolean center, Paint p) { nan(r.left, r.top); nan(start, sweep); use(p); }
@@ -505,7 +509,7 @@ package android.graphics;
 public class ColorFilter { public static long allocCount; public ColorFilter() { allocCount++; } }
 === FILE: android/graphics/ColorMatrix.java
 package android.graphics;
-public class ColorMatrix { public final float[] simArray = new float[20]; public ColorMatrix() {} public ColorMatrix(float[] src) { if (src.length < 20) throw new ArrayIndexOutOfBoundsException(); System.arraycopy(src, 0, simArray, 0, 20); } public void reset() {} public void setRotate(int axis, float degrees) { if (axis < 0 || axis > 2) throw new RuntimeException(); } public void setSaturation(float s) {} }
+public class ColorMatrix { public void postConcat(ColorMatrix other) {} public final float[] simArray = new float[20]; public ColorMatrix() {} public ColorMatrix(float[] src) { if (src.length < 20) throw new ArrayIndexOutOfBoundsException(); System.arraycopy(src, 0, simArray, 0, 20); } public float[] getArray() { return simArray; } public void reset() {} public void setRotate(int axis, float degrees) { if (axis < 0 || axis > 2) throw new RuntimeException(); } public void setSaturation(float s) {} }
 === FILE: android/graphics/ColorMatrixColorFilter.java
 package android.graphics;
 public class ColorMatrixColorFilter extends ColorFilter { public final float[] simArray; public ColorMatrixColorFilter(ColorMatrix m) { if (m == null) throw new NullPointerException(); simArray = m.simArray.clone(); } }
@@ -534,6 +538,7 @@ public class Matrix {
     public void setScale(float x, float y) { sx = x; sy = y; identity = (x == 1 && y == 1); }
     public void setTranslate(float dx, float dy) { sx = 1; sy = 1; identity = (dx == 0 && dy == 0); }
     public boolean postTranslate(float dx, float dy) { identity = false; return true; }
+    public boolean postSkew(float kx, float ky) { identity = false; return true; }
     public boolean postRotate(float d) { identity = false; return true; }
     public boolean postScale(float x, float y) { sx *= x; sy *= y; identity = false; return true; }
     public boolean postScale(float x, float y, float px, float py) { sx *= x; sy *= y; identity = false; return true; }
@@ -571,6 +576,7 @@ public class Paint {
     public void setStrokeJoin(Join j) {}
     public MaskFilter setMaskFilter(MaskFilter m) { maskFilter = m; return m; }
     public Xfermode setXfermode(Xfermode x) { xfermode = x; return x; }
+    public Xfermode getXfermode() { return xfermode; }
     public Xfermode simXfermode() { return xfermode; }
     public Shader setShader(Shader s) { shader = s; return s; }
     public Shader getShader() { return shader; }
@@ -584,7 +590,7 @@ package android.graphics;
 public class PaintFlagsDrawFilter extends DrawFilter { public final int clear, set; public PaintFlagsDrawFilter(int clear, int set) { this.clear = clear; this.set = set; } }
 === FILE: android/graphics/Path.java
 package android.graphics;
-public class Path { public static long allocCount; public Path() { allocCount++; } public void reset() {} public void rewind() {} public void moveTo(float x, float y) {} public void lineTo(float x, float y) {} public void quadTo(float x1, float y1, float x2, float y2) {} public void close() {} }
+public class Path { public enum FillType { WINDING, EVEN_ODD, INVERSE_WINDING, INVERSE_EVEN_ODD } public enum Direction { CW, CCW } public boolean isEmpty() { return true; } public void setFillType(FillType t) {} public void addRect(float l, float t, float r, float b, Direction d) {} public void addRoundRect(RectF r, float x, float y, Direction d) {} public static long allocCount; public Path() { allocCount++; } public void reset() {} public void rewind() {} public void moveTo(float x, float y) {} public void lineTo(float x, float y) {} public void quadTo(float x1, float y1, float x2, float y2) {} public void close() {} }
 === FILE: android/graphics/PixelFormat.java
 package android.graphics;
 public class PixelFormat { public static final int TRANSLUCENT = -3, OPAQUE = -1, TRANSPARENT = -2; }
@@ -1303,7 +1309,7 @@ import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import java.util.ArrayList;
 import java.util.List;
-public class View {
+public class View { protected final void setMeasuredDimension(int w, int h) {} public void setHorizontalScrollBarEnabled(boolean on) {}
     public static final int VISIBLE = 0, INVISIBLE = 4, GONE = 8, NO_ID = -1;
     public static final int FOCUS_UP = 33, FOCUS_DOWN = 130;
     public interface OnClickListener { void onClick(View v); }
@@ -1559,7 +1565,7 @@ public class ImageView extends View {
     public Drawable simDrawable;
     public ImageView(Context c) { super(c); }
     public void setImageDrawable(Drawable d) { simDrawable = d; }
-    public enum ScaleType { CENTER, FIT_CENTER, CENTER_CROP, CENTER_INSIDE }
+    public enum ScaleType { CENTER, FIT_CENTER, CENTER_CROP, CENTER_INSIDE, FIT_XY }
     public void setScaleType(ScaleType t) {}
     public android.graphics.Bitmap simBitmap; public void setImageBitmap(android.graphics.Bitmap b) { simBitmap = b; }
 }
@@ -4023,4 +4029,26 @@ public final class Verifier {
             connection.disconnect();
         }
     }
+}
+=== FILE: com/flappybird/recreation/LightView.java
+package com.flappybird.recreation;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.view.View;
+
+final class LightView extends View implements WorldLight {
+    LightView(Context context) { super(context); }
+    public boolean lit() { return false; }
+    public boolean usable() { return false; }
+    public LightScene scene() { return new LightScene(); }
+    public Canvas begin(int width, int height) { return null; }
+    public void end(int width, int height) {}
+    public int frames() { return 0; }
+    public void steady(boolean on) {}
+    public void prepare(Bitmap art) {}
+    public void onPause() {}
+    public void onResume() {}
+    void discard() {}
 }
