@@ -130,6 +130,7 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
         EdgeToEdge.enable(this);
         super.onCreate(savedInstanceState);
         hideSystemBars();
+        SettingsActivity.keepFirstChoices(setup());
 
         setContentView(R.layout.main);
         FrameLayout gameContainer = findViewById(R.id.game_container);
@@ -310,6 +311,9 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
             case SETUP_BLUR:
                 askBlur();
                 break;
+            case SETUP_ICON:
+                askIcon();
+                break;
             default:
                 askGraphics();
                 break;
@@ -327,7 +331,7 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
             boolean enhanced = !regular;
             SharedPreferences.Editor choice = setup().edit().putBoolean(KEY_GRAPHICS_ASKED, true).putBoolean(PREF_LIGHTS, enhanced);
             if (enhanced) choice.putBoolean(PREF_SCREEN_SHAKE_ENABLED, true);
-            choice.apply();
+            choice.putBoolean(FIRST_LIGHTS, enhanced).apply();
             SettingsActivity.ActivityLog.add(this, "SETTINGS", enhanced ? "Chose Enhanced graphics" : "Chose Regular graphics");
             syncLight();
         });
@@ -350,6 +354,7 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
                 SettingsActivity.writeClassicFeel(editor);
                 editor.putBoolean(PREF_SHOW_COINS, false).putBoolean(PREF_BOARD_STYLES, false).putBoolean(KEY_PHYSICS_CHOSEN, true);
             }
+            editor.putBoolean(FIRST_KEPT, true).putBoolean(FIRST_ORIGINAL, original).putBoolean(FIRST_CLASSIC, original);
             editor.putInt(KEY_SETUP_STEP, original ? SETUP_BLUR : SETUP_PHYSICS).apply();
             if (original && gameView != null) gameView.physicsChosen(true);
             nextSetup();
@@ -361,7 +366,7 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
                 "CLASSIC", "Like the 2013 original", "DEFAULT", "Smooth and modern", true, modern -> {
             SharedPreferences.Editor editor = setup().edit();
             if (!modern) SettingsActivity.writeClassicFeel(editor);
-            editor.putBoolean(KEY_PHYSICS_CHOSEN, true).putInt(KEY_SETUP_STEP, SETUP_BLUR).apply();
+            editor.putBoolean(KEY_PHYSICS_CHOSEN, true).putBoolean(FIRST_KEPT, true).putBoolean(FIRST_CLASSIC, !modern).putInt(KEY_SETUP_STEP, SETUP_BLUR).apply();
             if (gameView != null) gameView.physicsChosen(!modern);
             nextSetup();
         });
@@ -371,12 +376,25 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
         if (gameView != null) gameView.previewBlur(true);
         showPanel("PICK YOUR MENUS", "Want a soft blur behind menus, like the one you see now? You can change it anytime in Settings > Screen.",
                 "BLUR ON", "Soft live blur behind every menu", "BLUR OFF", "A simple dark shade", true, plain -> {
-            setup().edit().putBoolean(PREF_MENU_BLUR, !plain).putInt(KEY_SETUP_STEP, 0).apply();
+            setup().edit().putBoolean(PREF_MENU_BLUR, !plain).putBoolean(FIRST_BLUR, !plain).putInt(KEY_SETUP_STEP, SETUP_ICON).apply();
             if (gameView != null) gameView.previewBlur(!plain);
             nextSetup();
         });
         physicsPanel.watch(plain -> {
             if (gameView != null) gameView.previewBlur(!plain);
+        });
+    }
+
+    private void askIcon() {
+        if (gameView != null) gameView.previewIcon(true);
+        showPanel("SETTINGS BUTTON", "Show the gear in the top right corner? The original game didn't have one. When it's hidden, tapping that corner still opens settings.",
+                "SHOW IT", "Easy to find anytime", "HIDE IT", "A clean, classic screen", true, hide -> {
+            setup().edit().putBoolean(PREF_HIDE_SETTINGS_ICON, hide).putBoolean(FIRST_NO_ICON, hide).putInt(KEY_SETUP_STEP, 0).apply();
+            if (gameView != null) gameView.previewIcon(!hide);
+            nextSetup();
+        });
+        physicsPanel.watch(hide -> {
+            if (gameView != null) gameView.previewIcon(!hide);
         });
     }
 
@@ -649,11 +667,426 @@ final class LightLook {
     }
 }
 
+final class SnowField {
+    static final int WIDE = 256, TALL = 32, COLS = 32, PUFFS = 260;
+    private static final int FLOOR = 31;
+    private static final float REACH = 1.07f, GRAVITY = 420f;
+
+    private static final class Heap {
+        Object owner;
+        final float[] high = new float[COLS];
+        float x, last, seat, lip, half, seed, ledge = 1f, stirred;
+        boolean seen, struck;
+    }
+
+    private final Heap[] heaps = new Heap[LightScene.PIPES];
+    private final float[] floor = new float[WIDE];
+    private final int[] cell = new int[WIDE];
+    private final float[] px = new float[PUFFS], py = new float[PUFFS], vx = new float[PUFFS], vy = new float[PUFFS];
+    private final float[] size = new float[PUFFS], age = new float[PUFFS], life = new float[PUFFS], kind = new float[PUFFS];
+    private int count, heapCount;
+    private final Random dice = new Random(11L);
+    private float unit = 1f, step, pile, floorY, width, columnWide = 1f, lastScroll, lastX, lastY, lastDown;
+    private double along;
+    private float speed;
+    private boolean falling, started, down, landed;
+
+    SnowField() {
+        for (int i = 0; i < heaps.length; i++) heaps[i] = new Heap();
+        Arrays.fill(cell, Integer.MIN_VALUE);
+    }
+
+    void clear() {
+        count = 0;
+        started = false;
+        for (Heap heap : heaps) heap.owner = null;
+        Arrays.fill(cell, Integer.MIN_VALUE);
+    }
+
+    void begin(float seconds, float unit, float width, float floorY, float scroll, float pile, boolean falling) {
+        if (Math.abs(this.unit - unit) > 0.001f || Math.abs(this.width - width) > 1f) clear();
+        this.unit = unit;
+        this.width = width;
+        this.floorY = floorY;
+        this.pile = pile;
+        this.falling = falling;
+        step = seconds;
+        columnWide = Math.max(5f, width / unit / 230f) * unit;
+        float moved = started ? scroll - lastScroll : 0f;
+        if (Math.abs(moved) > width * 0.5f) moved = 0f;
+        lastScroll = scroll;
+        along += moved;
+        float now = seconds > 0.0005f ? moved / seconds : 0f;
+        speed += (now - speed) * Math.min(1f, seconds * 14f);
+        for (Heap heap : heaps) heap.seen = false;
+        heapCount = 0;
+        layFloor();
+    }
+
+    private static float smoothFloor(double at) {
+        return (float) (0.55 + 0.25 * Math.sin(at * 0.085) + 0.20 * Math.sin(at * 0.19 + 1.7));
+    }
+
+    private float floorAim(int column) {
+        return pile * 8.5f * smoothFloor(column * (double) columnWide / unit);
+    }
+
+    private void layFloor() {
+        int first = (int) Math.floor(along / columnWide) - 6;
+        float grow = Math.max(0.45f, 0.6f * pile) * step;
+        for (int i = 0; i < WIDE; i++) {
+            int column = first + i, at = column & (WIDE - 1);
+            float aim = floorAim(column);
+            if (cell[at] != column) {
+                cell[at] = column;
+                floor[at] = aim;
+            } else if (floor[at] > aim) {
+                floor[at] = Math.max(aim, floor[at] - (pile > 0.01f && falling ? 0.25f : 8f) * step);
+            } else if (falling) {
+                floor[at] = Math.min(aim, floor[at] + grow);
+            }
+        }
+        for (int i = 1; i < WIDE - 1; i++) {
+            int column = first + i, at = column & (WIDE - 1), next = column + 1 & (WIDE - 1);
+            float lean = (floorAim(column) - floor[at]) - (floorAim(column + 1) - floor[next]);
+            float most = 0.85f * columnWide / unit;
+            if (Math.abs(lean) <= most) continue;
+            float shift = (Math.abs(lean) - most) * Math.min(0.4f, step * 9f) * Math.signum(lean);
+            floor[at] = Math.max(0f, floor[at] + shift);
+            floor[next] = Math.max(0f, floor[next] - shift);
+        }
+    }
+
+    private float aim(Heap heap, int i) {
+        float lie = (i / (COLS - 1f) * 2f - 1f) * REACH;
+        float round = 1f - (float) Math.pow(Math.abs(lie) / REACH, 5.0);
+        return Math.max(0f, pile * 12.5f * round * (0.80f + 0.13f * (float) Math.sin(lie * 4.2f + heap.seed) + 0.09f * (float) Math.sin(lie * 9f + heap.seed * 2f)));
+    }
+
+    void pipe(Object owner, float left, float wide, float seat, float lip) {
+        Heap heap = null, free = null;
+        for (Heap each : heaps) {
+            if (each.owner == owner) {
+                heap = each;
+                break;
+            }
+            if (free == null && each.owner == null) free = each;
+        }
+        if (heap == null) heap = free;
+        if (heap == null) return;
+        boolean fresh = heap.owner != owner || Math.abs(left + wide / 2f - heap.x) > width * 0.3f || Math.abs(seat - heap.seat) > unit * 60f;
+        heap.owner = owner;
+        heap.last = fresh ? left + wide / 2f : heap.x;
+        heap.x = left + wide / 2f;
+        heap.half = wide / 2f;
+        heap.seat = seat;
+        heap.lip = lip;
+        heap.seen = true;
+        heapCount++;
+        if (fresh) {
+            heap.seed = dice.nextFloat() * 6f;
+            heap.ledge = 1f;
+            heap.stirred = 0f;
+            heap.struck = false;
+            for (int i = 0; i < COLS; i++) heap.high[i] = aim(heap, i);
+            return;
+        }
+        float grow = Math.max(0.40f, 0.9f * pile) * step;
+        for (int i = 0; i < COLS; i++) {
+            float aim = aim(heap, i);
+            if (heap.high[i] > aim) heap.high[i] = Math.max(aim, heap.high[i] - (falling ? 1.2f : 8f) * step);
+            else if (falling) heap.high[i] = Math.min(aim, heap.high[i] + grow);
+        }
+        if (falling) heap.ledge = Math.min(1f, heap.ledge + step * 0.05f);
+        if (heap.stirred <= 0f) return;
+        heap.stirred -= step;
+        float most = 1.3f * 2f * REACH * heap.half / unit / (COLS - 1f);
+        float past = heap.high[0], soft = Math.min(0.3f, step * 7f);
+        for (int i = 1; i < COLS - 1; i++) {
+            float now = heap.high[i];
+            heap.high[i] += ((past + heap.high[i + 1]) / 2f - now) * soft;
+            past = now;
+        }
+        for (int turn = 0; turn < 2; turn++) {
+            for (int i = 0; i < COLS - 1; i++) {
+                float lean = (aim(heap, i) - heap.high[i]) - (aim(heap, i + 1) - heap.high[i + 1]);
+                if (Math.abs(lean) <= most) continue;
+                float shift = (Math.abs(lean) - most) * Math.min(0.45f, step * 12f) * Math.signum(lean);
+                heap.high[i] = Math.max(0f, heap.high[i] + shift);
+                heap.high[i + 1] = Math.max(0f, heap.high[i + 1] - shift);
+            }
+        }
+    }
+
+    void bird(float x, float y, float round, boolean crashed) {
+        for (Heap heap : heaps) if (!heap.seen) heap.owner = null;
+        float fall = 0f;
+        boolean near = started && step > 0.0005f && Math.abs(y - lastY) < unit * 90f && Math.abs(x - lastX) < unit * 90f;
+        if (near) fall = (y - lastY) / step;
+        boolean hit = crashed && !down && near;
+        boolean flapped = near && !crashed && fall < -90f * unit && lastDown > fall + 110f * unit;
+        if (pile > 0.01f && near) {
+            for (Heap heap : heaps) {
+                if (heap.owner == null || Math.abs(heap.x - x) > heap.half * REACH + round * 2.2f) continue;
+                if (hit && Math.abs(heap.x - x) < heap.half * REACH + round * 1.5f) shake(heap, x, y, fall);
+                brush(heap, x, y, round, fall, flapped);
+            }
+            plough(x, y, round, fall);
+        }
+        if (!crashed) landed = false;
+        down = crashed;
+        lastDown = fall;
+        lastX = x;
+        lastY = y;
+        started = true;
+        fly(x, y, round);
+    }
+
+    private void brush(Heap heap, float x, float y, float round, float fall, boolean flapped) {
+        float gap = 2f * REACH * heap.half / (COLS - 1f), taken = 0f, place = 0f;
+        float carry = -(heap.x - heap.last) / Math.max(0.001f, step);
+        for (int i = 0; i < COLS; i++) {
+            float at = heap.x - heap.half * REACH + gap * i, off = at - x;
+            if (heap.high[i] <= 0.05f) continue;
+            float top = heap.seat - heap.high[i] * unit;
+            if (Math.abs(off) < round) {
+                float low = y + (float) Math.sqrt(round * round - off * off);
+                if (low > top && y - round < heap.seat) {
+                    float left = Math.max(0f, (heap.seat - low) / unit), took = heap.high[i] - left;
+                    if (took > 0f) {
+                        heap.high[i] = left;
+                        taken += took;
+                        place += at * took;
+                        int ahead = i + (carry >= 0f ? 2 : -2);
+                        if (ahead >= 0 && ahead < COLS) heap.high[ahead] = Math.min(14f, heap.high[ahead] + took * 0.28f);
+                        if (dice.nextFloat() < took * 0.55f) grain(at, top, -carry + carry * (0.15f + 1.15f * dice.nextFloat()), -(50f + 130f * dice.nextFloat()) * unit + Math.min(0f, fall * 0.3f));
+                        if (dice.nextFloat() < took * 0.42f) powder(at, top, -carry * 0.55f + (dice.nextFloat() - 0.4f) * 50f * unit, -(14f + 46f * dice.nextFloat()) * unit, 2.6f + 3.4f * dice.nextFloat());
+                    }
+                }
+            }
+            if (!flapped || Math.abs(off) > round * 1.7f) continue;
+            float low = y + round * 0.6f, space = (top - low) / unit;
+            if (space < -4f || space > 26f) continue;
+            float wash = (1f - Math.max(0f, space) / 26f) * (1f - Math.abs(off) / (round * 1.7f));
+            heap.high[i] = Math.max(0f, heap.high[i] - 1.5f * wash);
+            heap.stirred = 1.2f;
+            if (dice.nextFloat() < wash * 0.9f) powder(at, heap.seat - heap.high[i] * unit, -carry + Math.signum(off) * (40f + 60f * dice.nextFloat()) * unit, -(8f + 26f * dice.nextFloat()) * unit, 2f + 2.6f * dice.nextFloat());
+        }
+        if (taken <= 0f) return;
+        heap.stirred = 1.6f;
+        place /= taken;
+        if (taken > 2.5f) powder(place, heap.seat - unit * 4f, -carry * 0.7f, -30f * unit, 6f + Math.min(5f, taken * 0.35f));
+    }
+
+    private void shake(Heap heap, float x, float y, float fall) {
+        if (heap.struck) return;
+        heap.struck = true;
+        heap.stirred = 2.5f;
+        float gap = 2f * REACH * heap.half / (COLS - 1f);
+        boolean lower = y > (heap.seat + heap.lip) / 2f;
+        for (int i = 0; i < COLS; i++) {
+            float at = heap.x - heap.half * REACH + gap * i;
+            float close = Math.max(0f, 1f - Math.abs(at - x) / (heap.half * 2.4f));
+            float lose = heap.high[i] * (lower ? 0.30f + 0.55f * close : 0.18f) * (0.7f + 0.6f * dice.nextFloat());
+            heap.high[i] = Math.max(0f, heap.high[i] - lose);
+            float side = (at - heap.x) / heap.half, top = heap.seat - heap.high[i] * unit;
+            if (dice.nextFloat() < lose * 0.55f) grain(at, top, (side * 70f + (dice.nextFloat() - 0.5f) * 60f) * unit, -(20f + 110f * dice.nextFloat()) * unit);
+            if (dice.nextFloat() < lose * 0.35f) powder(at, top, (side * 46f + (dice.nextFloat() - 0.5f) * 30f) * unit, -(10f + 34f * dice.nextFloat()) * unit, 3f + 4f * dice.nextFloat());
+            if (i % 2 == 0 && heap.ledge > 0.3f) grain(at, heap.lip - unit * 25f, (dice.nextFloat() - 0.5f) * 40f * unit, (dice.nextFloat() - 0.6f) * 40f * unit);
+        }
+        heap.ledge = 0.15f;
+    }
+
+    private void plough(float x, float y, float round, float fall) {
+        int first = (int) Math.floor((x - round + along) / columnWide), last = (int) Math.ceil((x + round + along) / columnWide);
+        float taken = 0f;
+        for (int column = first; column <= last; column++) {
+            int at = column & (WIDE - 1);
+            if (cell[at] != column) continue;
+            float spot = (float) (column * (double) columnWide - along), off = spot - x;
+            if (Math.abs(off) >= round) continue;
+            float low = y + (float) Math.sqrt(round * round - off * off), left = Math.max(pile * 2.2f, (floorY - low) / unit);
+            if (left >= floor[at]) continue;
+            taken += floor[at] - left;
+            floor[at] = left;
+        }
+        if (taken <= 0.05f || landed && fall < 40f * unit) return;
+        boolean slam = !landed && fall > 60f * unit;
+        landed = true;
+        if (slam) {
+            float force = Math.min(1.5f, 0.55f + fall / (700f * unit)) * (0.5f + 0.5f * pile);
+            for (int i = 0; i < 46 * force; i++) {
+                float side = dice.nextFloat() * 2f - 1f;
+                grain(x + side * round, floorY - pile * 5f * unit, side * (50f + 120f * dice.nextFloat()) * unit * force, -(60f + 190f * dice.nextFloat()) * (1f - 0.45f * Math.abs(side)) * unit * force);
+            }
+            for (int i = 0; i < 20 * force; i++) {
+                float side = dice.nextFloat() * 2f - 1f;
+                powder(x + side * round * 1.2f, floorY - pile * 4f * unit, side * (30f + 90f * dice.nextFloat()) * unit, -(10f + 70f * dice.nextFloat()) * (1f - 0.6f * Math.abs(side)) * unit, 5f + 6f * dice.nextFloat());
+            }
+            int left = first - 1, right = last + 1;
+            for (int k = 0; k < 2; k++) {
+                int a = left - k & (WIDE - 1), b = right + k & (WIDE - 1);
+                floor[a] = Math.min(13f, floor[a] + 2.4f * pile / (k + 1f));
+                floor[b] = Math.min(13f, floor[b] + 2.4f * pile / (k + 1f));
+            }
+        } else {
+            for (int i = 0; i < 3; i++) powder(x + (dice.nextFloat() - 0.5f) * round, floorY - pile * 5f * unit, -speed * 0.6f, -(20f + 30f * dice.nextFloat()) * unit, 3f + 3f * dice.nextFloat());
+        }
+    }
+
+    private int slot() {
+        if (count < PUFFS) return count++;
+        int old = 0;
+        float most = -1f;
+        for (int i = 0; i < PUFFS; i++) {
+            float share = age[i] / life[i];
+            if (share <= most) continue;
+            most = share;
+            old = i;
+        }
+        return old;
+    }
+
+    private void grain(float x, float y, float goX, float goY) {
+        int i = slot();
+        px[i] = x;
+        py[i] = y;
+        vx[i] = goX;
+        vy[i] = goY;
+        float roll = dice.nextFloat();
+        size[i] = 0.7f + 1.5f * roll * roll;
+        age[i] = 0f;
+        life[i] = 2.6f;
+        kind[i] = 1f + dice.nextFloat();
+    }
+
+    private void powder(float x, float y, float goX, float goY, float wide) {
+        int i = slot();
+        px[i] = x;
+        py[i] = y;
+        vx[i] = goX;
+        vy[i] = goY;
+        size[i] = wide;
+        age[i] = 0f;
+        life[i] = 0.55f + 0.65f * dice.nextFloat();
+        kind[i] = 0.98f * dice.nextFloat();
+    }
+
+    private float floorHigh(float x) {
+        int column = (int) Math.round((x + along) / columnWide), at = column & (WIDE - 1);
+        return cell[at] == column ? floor[at] : 0f;
+    }
+
+    private void fly(float birdX, float birdY, float round) {
+        if (step <= 0f) return;
+        for (int i = 0; i < count; i++) {
+            age[i] += step;
+            boolean grain = kind[i] >= 1f;
+            float drag = 1f - (float) Math.exp(-step * (grain ? 0.9f : 4.2f));
+            float air = -speed * 0.92f - 9f * unit;
+            vx[i] += (air - vx[i]) * drag;
+            vy[i] += ((grain ? 240f : 11f) * unit - vy[i]) * drag;
+            if (grain) vy[i] += GRAVITY * unit * step;
+            float before = py[i];
+            px[i] += vx[i] * step;
+            py[i] += vy[i] * step;
+            boolean gone = age[i] >= life[i] || px[i] < -30f * unit || px[i] > width + 30f * unit;
+            if (grain && !gone && vy[i] > 0f) {
+                for (int k = 0; k < heaps.length && !gone; k++) {
+                    Heap heap = heaps[k];
+                    if (heap.owner == null || Math.abs(px[i] - heap.x) > heap.half * REACH) continue;
+                    int at = Math.max(0, Math.min(COLS - 1, Math.round(((px[i] - heap.x) / heap.half / REACH + 1f) / 2f * (COLS - 1))));
+                    float top = heap.seat - heap.high[at] * unit;
+                    if (py[i] < top || before > top + unit * 2f) continue;
+                    for (int side = -1; side <= 1; side++) if (at + side >= 0 && at + side < COLS) heap.high[at + side] = Math.min(14f, heap.high[at + side] + size[i] * (side == 0 ? 0.10f : 0.06f));
+                    heap.stirred = Math.max(heap.stirred, 0.6f);
+                    gone = true;
+                }
+                float high = floorHigh(px[i]);
+                if (!gone && py[i] > floorY - high * unit) {
+                    int column = (int) Math.round((px[i] + along) / columnWide), at = column & (WIDE - 1);
+                    if (pile > 0.01f && cell[at] == column) floor[at] = Math.min(13f, floor[at] + size[i] * size[i] * 0.10f);
+                    gone = true;
+                }
+            } else if (!grain) {
+                float offX = px[i] - birdX, offY = py[i] - birdY, away = (float) Math.sqrt(offX * offX + offY * offY);
+                if (away < round && away > 0.5f) {
+                    px[i] += offX / away * (round - away) * 0.3f;
+                    py[i] += offY / away * (round - away) * 0.3f;
+                }
+                py[i] = Math.min(py[i], floorY + 2f * unit);
+            }
+            if (!gone) continue;
+            count--;
+            px[i] = px[count];
+            py[i] = py[count];
+            vx[i] = vx[count];
+            vy[i] = vy[count];
+            size[i] = size[count];
+            age[i] = age[count];
+            life[i] = life[count];
+            kind[i] = kind[count];
+            i--;
+        }
+    }
+
+    private static byte packed(float high) {
+        return (byte) Math.max(0, Math.min(255, Math.round(high * 255f / 16f)));
+    }
+
+    void row(LightScene to, int row, Object owner, float zoom) {
+        if (row >= FLOOR || pile <= 0.01f) return;
+        for (Heap heap : heaps) {
+            if (heap.owner != owner) continue;
+            int at = row * WIDE * 4;
+            for (int i = 0; i < COLS; i++, at += 4) {
+                float lie = (i / (COLS - 1f) * 2f - 1f) * REACH, high = heap.high[i];
+                float drip = pile * (1.2f + 2.6f * Math.max(0f, (float) Math.sin(lie * 7f + heap.seed * 3f)) * Math.max(0f, (float) Math.sin(lie * 3.1f + heap.seed)));
+                to.drifts[at] = packed(high * zoom);
+                to.drifts[at + 1] = packed(drip * Math.min(1f, high / Math.max(0.3f, 3f * pile)) * zoom);
+                to.drifts[at + 2] = (byte) Math.round(255f * heap.ledge);
+                to.drifts[at + 3] = (byte) 255;
+            }
+            return;
+        }
+        Arrays.fill(to.drifts, row * WIDE * 4, row * WIDE * 4 + COLS * 4, (byte) 0);
+    }
+
+    void show(LightScene to, float zoom, float baseX, float alongY, float baseY) {
+        float top = 0f;
+        if (pile > 0.01f) {
+            int at = FLOOR * WIDE * 4;
+            for (int i = 0; i < WIDE; i++, at += 4) {
+                to.drifts[at] = packed(floor[i] * zoom);
+                to.drifts[at + 3] = (byte) 255;
+                top = Math.max(top, floor[i]);
+            }
+        }
+        float ring = columnWide * WIDE, half = columnWide * 0.5f;
+        double turn = along % ring;
+        if (turn < 0) turn += ring;
+        to.driftX = (float) (turn + half) * zoom - baseX;
+        to.driftWide = ring * zoom;
+        to.snowTop = top > 0f ? (Math.min(16f, top) + 0.5f) * unit * zoom : 0f;
+        to.flurryCount = count;
+        for (int i = 0; i < count; i++) {
+            float share = age[i] / life[i];
+            boolean grain = kind[i] >= 1f;
+            int at = i * 5;
+            to.flurry[at] = px[i] * zoom + baseX;
+            to.flurry[at + 1] = py[i] * alongY + baseY;
+            to.flurry[at + 2] = size[i] * unit * zoom * (grain ? 1f : 1f + 1.5f * (float) Math.sqrt(share));
+            to.flurry[at + 3] = grain ? Math.min(1f, (1f - share) * 5f) : 0.72f * (1f - share) * (1f - share) * Math.min(1f, age[i] * 20f);
+            to.flurry[at + 4] = kind[i];
+        }
+    }
+}
+
 final class LightScene {
     private static final float[] DAY_FOG = {0.60f, 0.88f, 0.94f}, NIGHT_FOG = {0.10f, 0.34f, 0.46f};
     private static final float[] DAY_TOP = {0.10f, 0.47f, 0.78f}, NIGHT_TOP = {0.01f, 0.07f, 0.20f};
     private static final float[] PLAIN_TINT = {1f, 1f, 1f};
-    static final int PIPES = 8;
+    static final int PIPES = 24;
     static final int LAYERS = 6;
     static final int BOLTS = 120;
     private static final float[] SUN_X = {96f, 108f, 118f, 34f, 112f, 34f, 112f, 110f, 34f, 34f, 112f, 112f, 72f, 72f, 110f, 32f, 38f, 34f, 108f, 34f, 34f, 28f, 72f, 72f, 116f, 38f, 124f};
@@ -688,12 +1121,19 @@ final class LightScene {
     final float[] fog = {0.8f, 0.95f, 0.95f};
     final float[] top = {0.2f, 0.6f, 0.8f};
     final float[] grade = {1.12f, 0.2f, 0f, 0.3f};
+    final byte[] drifts = new byte[SnowField.WIDE * SnowField.TALL * 4];
+    final float[] flurry = new float[SnowField.PUFFS * 5];
+    int flurryCount;
+    float driftX, driftWide = 1f, snowTop;
     int width, height, quality, boltCount, boltSerial, style = -1, phase;
     boolean lens, heavy, nightArt, bare;
     Bitmap plainArt;
     float headTall, bodyShare = 1f, birdX, birdY, birdSize, groundY, groundSide = 1f, groundScroll;
     float sunX = 0.8f, sunY = 0.16f, sunArtX = -9999f, sunArtY = -9999f, power = 1f, night, wet, snow, storm, wind, disk = 1f, lamp = 1f, dim, blur, time, unit = 1f;
     float tile = 1f, scroll, look, depth = 1f, plain = 1f, clouds = 1f, dust = 1f, rays = 1f, glow = 1f, shadows = 1f, reflect = 1f, flashSize = 1f;
+    final float[] band = {1f, 0.45f, 0.2f, 0f};
+    Bitmap plainOther;
+    float artMix, low, stars, bandX = 0.8f;
     float boost, sunny = 1f, sunSize = 1f, haze = 1f, rain = 1f, puffs = 1f, drift, pile, hitX, hitY, hitAge = 99f, hitPower;
 
     void copy(LightScene from) {
@@ -702,7 +1142,19 @@ final class LightScene {
         System.arraycopy(from.fog, 0, fog, 0, 3);
         System.arraycopy(from.top, 0, top, 0, 3);
         System.arraycopy(from.grade, 0, grade, 0, 4);
+        System.arraycopy(from.band, 0, band, 0, 4);
+        plainOther = from.plainOther;
+        artMix = from.artMix;
+        low = from.low;
+        stars = from.stars;
+        bandX = from.bandX;
         if (from.boltCount > 0) System.arraycopy(from.bolts, 0, bolts, 0, from.boltCount * 4);
+        if (from.pile > 0f) System.arraycopy(from.drifts, 0, drifts, 0, drifts.length);
+        flurryCount = from.flurryCount;
+        if (flurryCount > 0) System.arraycopy(from.flurry, 0, flurry, 0, flurryCount * 5);
+        driftX = from.driftX;
+        driftWide = from.driftWide;
+        snowTop = from.snowTop;
         width = from.width;
         height = from.height;
         quality = from.quality;
@@ -791,7 +1243,8 @@ final class LightScene {
         return style < 0 ? (nightArt ? -2 : -1) : style * 8 + phase;
     }
 
-    Bitmap makeArt() {
+    Bitmap makeArt(boolean other) {
+        if (other) return split(plainOther, !nightArt);
         return style < 0 ? split(plainArt, nightArt) : Skies.split(style, phase);
     }
 
@@ -814,6 +1267,98 @@ final class LightScene {
             sunY = sunArtY / 256f;
         }
         disk = SHOWN_DISK.charAt(style) == 'Y' ? 1f : 0f;
+    }
+
+    private static final float[] SKY_AT = {-0.62f, -0.32f, -0.17f, -0.06f, 0.05f, 0.17f, 0.36f, 0.62f};
+    private static final float[][] DUSK_TOP = {{0.01f, 0.07f, 0.20f}, {0.025f, 0.055f, 0.20f}, {0.07f, 0.09f, 0.30f}, {0.15f, 0.17f, 0.42f}, {0.19f, 0.29f, 0.58f}, {0.16f, 0.39f, 0.70f}, {0.12f, 0.45f, 0.77f}, {0.10f, 0.47f, 0.78f}};
+    private static final float[][] DUSK_FOG = {{0.10f, 0.34f, 0.46f}, {0.13f, 0.22f, 0.42f}, {0.38f, 0.24f, 0.44f}, {0.82f, 0.40f, 0.42f}, {1.00f, 0.60f, 0.38f}, {0.99f, 0.80f, 0.56f}, {0.80f, 0.89f, 0.84f}, {0.60f, 0.88f, 0.94f}};
+    private static final float[][] DAWN_TOP = {{0.01f, 0.07f, 0.20f}, {0.03f, 0.08f, 0.24f}, {0.10f, 0.15f, 0.38f}, {0.22f, 0.28f, 0.54f}, {0.26f, 0.42f, 0.68f}, {0.19f, 0.46f, 0.75f}, {0.13f, 0.47f, 0.78f}, {0.10f, 0.47f, 0.78f}};
+    private static final float[][] DAWN_FOG = {{0.10f, 0.34f, 0.46f}, {0.16f, 0.28f, 0.46f}, {0.44f, 0.36f, 0.54f}, {0.88f, 0.55f, 0.56f}, {1.00f, 0.74f, 0.58f}, {0.98f, 0.87f, 0.70f}, {0.82f, 0.91f, 0.88f}, {0.60f, 0.88f, 0.94f}};
+
+    private static float ramp(float from, float to, float value) {
+        float t = Math.max(0f, Math.min(1f, (value - from) / (to - from)));
+        return t * t * (3f - 2f * t);
+    }
+
+    private static void shadeAt(float[][] keys, float height, float[] into) {
+        int last = SKY_AT.length - 1;
+        if (height <= SKY_AT[0] || height >= SKY_AT[last]) {
+            System.arraycopy(keys[height <= SKY_AT[0] ? 0 : last], 0, into, 0, 3);
+            return;
+        }
+        int i = 0;
+        while (height > SKY_AT[i + 1]) i++;
+        float t = (height - SKY_AT[i]) / (SKY_AT[i + 1] - SKY_AT[i]);
+        for (int k = 0; k < 3; k++) {
+            float before = keys[Math.max(0, i - 1)][k], a = keys[i][k], b = keys[i + 1][k], after = keys[Math.min(last, i + 2)][k];
+            float value = a + (b - a) * t, curve = value + ((b - before) * 0.5f - (b - a)) * t * (1f - t) * (1f - t) - ((after - a) * 0.5f - (b - a)) * t * t * (1f - t);
+            into[k] = Math.max(0f, Math.min(1f, curve));
+        }
+    }
+
+    void cycle(LightLook look, float share, boolean snowing, boolean flipped, boolean settle) {
+        float p = share - (float) Math.floor(share);
+        float high = (float) Math.cos(p * 2.0 * Math.PI);
+        boolean evening = p < 0.5f;
+        float gone = ramp(-0.10f, -0.24f, high);
+        float day = ramp(-0.05f, 0.17f, high), moonlight = ramp(-0.27f, -0.48f, high);
+        float d = Math.max(0f, Math.min(1f, (((p + 0.25f) % 1f) * 2f + 0.034f) / 1.068f));
+        float n = Math.max(0f, Math.min(1f, ((((p + 0.75f) % 1f) * 2f) - 0.078f) / 0.844f));
+        if (p > 0.40f && p < 0.60f) d = evening ? 1f : 0f;
+        if (p < 0.10f || p > 0.90f) n = evening ? 0f : 1f;
+        float dayX = 0.13f + 0.76f * (float) Math.pow(d, 0.82), dayY = 0.71f - 0.55f * (float) Math.pow(Math.sin(Math.PI * d), 0.85);
+        float darkX = 0.12f + 0.74f * n, darkY = 0.72f - 0.57f * (float) Math.pow(Math.sin(Math.PI * n), 0.80);
+        style = -1;
+        phase = 0;
+        plain = 1f;
+        disk = high > -0.17f ? ramp(-0.17f, -0.09f, high) : ramp(-0.20f, -0.27f, high);
+        if (settle) {
+            float noon = ramp(0.10f, 0f, Math.min(p, 1f - p)), midnight = ramp(0.10f, 0f, Math.abs(p - 0.5f));
+            dayX += (0.80f - dayX) * noon;
+            dayY += (0.15f - dayY) * noon;
+            darkX += (0.22f - darkX) * midnight;
+            darkY += (0.13f - darkY) * midnight;
+        }
+        sunX = dayX + (darkX - dayX) * gone;
+        sunY = dayY + (darkY - dayY) * gone + 0.22f * (float) Math.sin(Math.PI * gone);
+        if (flipped) sunY = 1f - sunY;
+        sunArtX = sunArtY = -9999f;
+        night = ramp(0.02f, -0.36f, high);
+        dim = ramp(0.04f, -0.40f, high);
+        artMix = ramp(0f, -0.38f, high);
+        stars = ramp(-0.14f, -0.52f, high);
+        low = high > 0.02f ? (float) Math.exp(-(high - 0.02f) * (high - 0.02f) / 0.042f) : (float) Math.exp(-(high - 0.02f) * (high - 0.02f) / 0.016f);
+        float dry = 1f - Math.max(storm, 0.75f * wet);
+        disk *= (snowing ? 0.25f : 1f) * Math.max(0f, Math.min(1f, dry * 1.4f - 0.3f));
+        power = Math.max(day * (1f + 0.10f * low), 0.80f * moonlight) * (0.12f + 0.88f * dry) * (snowing ? 0.6f : 1f);
+        float golden = ramp(0.55f, 0.02f, high);
+        float red = 1f, green = 0.88f - 0.40f * golden, blue = 0.62f - 0.44f * golden;
+        if (!evening) {
+            green += 0.09f * golden;
+            blue += 0.13f * golden;
+        }
+        warm[0] = red + (0.70f - red) * gone;
+        warm[1] = green + (0.83f - green) * gone;
+        warm[2] = blue + (1f - blue) * gone;
+        shadeAt(evening ? DUSK_TOP : DAWN_TOP, high, top);
+        shadeAt(evening ? DUSK_FOG : DAWN_FOG, high, fog);
+        low *= dry;
+        band[0] = 1f;
+        band[1] = (evening ? 0.42f : 0.60f) + 0.22f * ramp(0f, 0.30f, high) - (evening ? 0.10f : 0.12f) * ramp(0f, -0.25f, high);
+        band[2] = (evening ? 0.20f : 0.42f) + 0.18f * ramp(0f, 0.30f, high) + 0.14f * ramp(0f, -0.25f, high);
+        band[3] = low * 0.95f;
+        bandX = evening ? 0.88f : 0.14f;
+        look.dress(this);
+        sunSize *= 1f + 0.38f * ramp(0.42f, 0f, high) * (1f - gone);
+        rays *= 1f + 0.35f * low;
+        grade[0] *= 1f + 0.07f * low;
+        grade[2] += 0.45f * low;
+    }
+
+    void still() {
+        plainOther = null;
+        artMix = low = band[3] = 0f;
+        stars = style < 0 ? night : 0f;
     }
 
     void tone(LightLook look, boolean moon, float night, float strength, boolean snowing, boolean flipped, float[] tint, float[] low, float[] high) {
@@ -871,7 +1416,7 @@ final class LightScene {
                 int color = from[y * wide + x] | 0xFF000000;
                 to[y * sheet + x] = y < tall * 58 / 100 ? color : sky;
                 if (!reached && apart(color, sky) > (night ? 24 : 40) && y > tall * 58 / 100) reached = true;
-                if (reached) to[y * sheet + wide * 2 + x] = y < skyline && apart(color, cloud) > 12 && !night ? color : cloud;
+                if (reached && (y >= skyline || apart(color, sky) > (night ? 24 : 40))) to[y * sheet + wide * 2 + x] = y < skyline && apart(color, cloud) > 12 && !night ? color : cloud;
                 if (y >= bush) {
                     to[y * sheet + wide * 4 + x] = color;
                     if (wall != 0) to[y * sheet + wide * 3 + x] = wall;
@@ -2542,7 +3087,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         panelFinishedSlidingTime = -1;
         rainbowHue = 0f;
         drunkModePhase = 0f;
-        dayNightCycleProgress = 0f;
+        if (filmMode || !settingDynamicDayNightEnabled || light == null) dayNightCycleProgress = 0f;
         shakeTimer = 0f;
         flashAlpha = 0f;
 
@@ -3925,6 +4470,8 @@ class GameView extends View implements Choreographer.FrameCallback {
     private static final int HIT_GROUP = 8;
     private static final int HIT_MINE = 9;
     private static final int HIT_SHUFFLE = 10;
+    private static final int HIT_OUTFIT = 11, HIT_WEAR = 12, HIT_WEAR_ALL = 13, HIT_OUTFIT_CLOSE = 14;
+    private static final String KEY_OUTFIT = "outfitKept";
 
     private int walletTurn;
     private float walletWatchSec;
@@ -4436,6 +4983,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
         coinBlockedAge += step;
         if (coinOpen) {
+            stall.moveOutfit(step);
             coinOpenAge = Math.min(10f, coinOpenAge + step);
             coinSwitchAge = Math.min(10f, coinSwitchAge + step);
             stall.step(step);
@@ -4676,11 +5224,16 @@ class GameView extends View implements Choreographer.FrameCallback {
     private void closeCoins() {
         if (!coinOpen || coinClosing) return;
         coinClosing = true;
+        stall.outfitOpen = false;
         coinPressAction = 0;
     }
 
     boolean closeCoinsIfOpen() {
         if (!coinOpen) return false;
+        if (stall.outfitOpen) {
+            stall.closeOutfit();
+            return true;
+        }
         closeCoins();
         return true;
     }
@@ -4802,14 +5355,14 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
         float flash = Math.min(1f, weatherSystem.lightningIntensity * Math.min(1f, lightLook.flash));
         float dull = 1f - 0.12f * lightStorm - 0.04f * lightWet;
-        int red = Math.round((255f - 38f * lightNight) * dull / 6f) * 6, green = Math.round((253f - 28f * lightNight) * dull / 6f) * 6, blue = Math.round((246f + 4f * lightNight) * dull / 6f) * 6;
-        int more = Math.round(flash * 8f) * 7;
+        int red = Math.round((255f - 38f * lightNight) * dull / 2f) * 2, green = Math.round((253f - 28f * lightNight) * dull / 2f) * 2, blue = Math.round((246f + 4f * lightNight) * dull / 2f) * 2;
+        int more = Math.round(flash * 28f) * 2;
         int key = Math.min(255, red) << 24 | Math.min(255, green) << 16 | Math.min(255, blue) << 8 | more;
         if (key == uiTintKey && uiTint != null) return;
         uiTintKey = key;
         uiTint = uiTints.get(key);
         if (uiTint != null) return;
-        if (uiTints.size() > 96) uiTints.clear();
+        if (uiTints.size() > 160) uiTints.clear();
         uiTint = new LightingColorFilter(Color.rgb(Math.min(255, red), Math.min(255, green), Math.min(255, blue)), Color.rgb(more, more, Math.min(255, more + more / 5)));
         uiTints.put(key, uiTint);
     }
@@ -4833,16 +5386,17 @@ class GameView extends View implements Choreographer.FrameCallback {
         private final Bitmap soft, fade, glow, band, room;
         private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
         private final Paint sharp = new Paint();
-        private final Paint over = new Paint(Paint.FILTER_BITMAP_FLAG);
+        private final Paint inside = new Paint();
+        private final Map<Bitmap, Long> readyAt = new WeakHashMap<>();
         private final Rect from = new Rect();
         private final RectF to = new RectF();
         private final Matrix turn = new Matrix();
-        private final ConcurrentHashMap<Bitmap, Bitmap> relit = new ConcurrentHashMap<>(), shades = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<Bitmap, Bitmap> relit = new ConcurrentHashMap<>(), shades = new ConcurrentHashMap<>(), faces = new ConcurrentHashMap<>();
         private final HashSet<Bitmap> asked = new HashSet<>();
         private final ExecutorService worker = Executors.newSingleThreadExecutor();
 
         Gleam() {
-            over.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP));
+            inside.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
             int[] dots = new int[SOFT * SOFT];
             for (int y = 0; y < SOFT; y++) {
                 for (int x = 0; x < SOFT; x++) {
@@ -4894,6 +5448,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             asked.clear();
             relit.clear();
             shades.clear();
+            faces.clear();
         }
 
         void warm(final Bitmap art, final int cell) {
@@ -4903,6 +5458,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                 try {
                     if (art.isRecycled()) return;
                     Bitmap shade = makeShade(art), made = makeRelit(art, cell);
+                    faces.put(art, makeFace(art));
                     shades.put(art, shade);
                     relit.put(art, made);
                 } catch (OutOfMemoryError | RuntimeException e) {
@@ -4979,29 +5535,50 @@ class GameView extends View implements Choreographer.FrameCallback {
                 float grow = at.width() / Math.max(1, cut == null ? art.getWidth() : cut.width()), pad = PAD * SHRINK * grow;
                 float x = -cast * cell * 0.7f * grow, y = cast * cell * 1.5f * grow;
                 paint.setColorFilter(null);
-                paint.setAlpha(Math.round((112f + 26f * night) * show));
+                Long since = readyAt.get(art);
+                paint.setAlpha(Math.round((112f + 26f * night) * show * (since == null ? 0f : Math.min(1f, (SystemClock.uptimeMillis() - since) / 420f))));
                 to.set(at.left - pad + x, at.top - pad + y, at.right + pad + x, at.top + art.getHeight() * grow + pad + y);
                 if (cut != null) to.bottom = at.bottom + pad + y;
                 canvas.drawBitmap(shade, null, to, paint);
             }
             sharp.setAlpha(like == null ? 255 : like.getAlpha());
             sharp.setColorFilter(tint);
-            canvas.drawBitmap(made == null ? art : made, cut, at, sharp);
+            if (made == null) {
+                canvas.drawBitmap(art, cut, at, sharp);
+                return;
+            }
+            Long since = readyAt.get(art);
+            long now = SystemClock.uptimeMillis();
+            if (since == null) readyAt.put(art, since = now);
+            float in = Math.min(1f, (now - since) / 420f);
+            if (in < 1f) {
+                canvas.drawBitmap(art, cut, at, sharp);
+                sharp.setAlpha(Math.round((like == null ? 255 : like.getAlpha()) * in * in * (3f - 2f * in)));
+            }
+            canvas.drawBitmap(made, cut, at, sharp);
         }
 
         void sweep(Canvas canvas, Bitmap art, RectF at, float t, float strength) {
-            float wide = at.width() * 0.34f + at.height() * 0.5f, x = at.left - wide + (at.width() + wide * 2f) * t;
-            canvas.saveLayerAlpha(at, Math.round(255f * strength));
-            sharp.setAlpha(255);
-            sharp.setColorFilter(null);
-            Bitmap mask = relit.get(art);
-            canvas.drawBitmap(mask == null ? art : mask, null, at, sharp);
+            float ease = t * t * (3f - 2f * t), show = (float) Math.sin(Math.PI * t);
+            int alpha = Math.round(255f * strength * Math.min(1f, show * 1.6f));
+            Bitmap face = faces.get(art);
+            if (alpha < 2 || face == null) return;
+            float wide = at.width() * 0.34f + at.height() * 0.5f, x = at.left - wide + (at.width() + wide * 2f) * ease;
+            float left = (float) Math.ceil(at.left), top = (float) Math.ceil(at.top), right = (float) Math.floor(at.right), bottom = (float) Math.floor(at.bottom);
+            if (right <= left || bottom <= top) return;
+            canvas.save();
+            canvas.clipRect(left, top, right, bottom);
+            canvas.saveLayerAlpha(left, top, right, bottom, alpha);
             turn.reset();
             turn.postTranslate(-32f, -2f);
             turn.postScale(wide / 64f, at.height() * 1.6f / 4f);
             turn.postSkew(-0.45f, 0f);
             turn.postTranslate(x, at.centerY());
-            canvas.drawBitmap(band, turn, over);
+            paint.setColorFilter(null);
+            paint.setAlpha(255);
+            canvas.drawBitmap(band, turn, paint);
+            canvas.drawBitmap(face, null, at, inside);
+            canvas.restore();
             canvas.restore();
         }
 
@@ -5033,6 +5610,19 @@ class GameView extends View implements Choreographer.FrameCallback {
                     to[x * h + y] = total / 5;
                 }
             }
+        }
+
+        private static Bitmap makeFace(Bitmap art) {
+            int wide = art.getWidth(), tall = art.getHeight();
+            int[] dots = new int[wide * tall];
+            art.getPixels(dots, 0, wide, 0, 0, wide, tall);
+            for (int i = 0; i < dots.length; i++) {
+                int alpha = dots[i] >>> 24;
+                dots[i] = alpha < 128 ? 0 : (level(dots[i]) > 90 ? alpha : alpha / 5) << 24 | 0xFFFFFF;
+            }
+            Bitmap made = Bitmap.createBitmap(dots, wide, tall, Bitmap.Config.ARGB_8888);
+            made.setDensity(art.getDensity());
+            return made;
         }
 
         private static Bitmap makeRelit(Bitmap art, int cell) {
@@ -5204,6 +5794,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         canvas.save();
         if (t < 1f || coinClosing) canvas.translate(0f, Math.round((1f - eased) * screenHeight));
         drawCoinsContent(canvas, coinPanel.left, coinPanel.top, unit);
+        if (coinTab == 1) stall.drawOutfit(canvas, unit);
         if (t >= 1f) drawCoinFocus(canvas, unit);
         canvas.restore();
         if (t < 1f || coinClosing) coinHitCount = 0;
@@ -5501,13 +6092,13 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private boolean onCoinsTouch(int action, int x, int y, long time) {
         boolean ready = !coinClosing && coinAnim >= 1f;
-        if (ready && coinTab == 1 && stall.onTouch(action, x, y, time)) return true;
+        if (ready && coinTab == 1 && !stall.outfitOpen && stall.onTouch(action, x, y, time)) return true;
         if (action == MotionEvent.ACTION_DOWN) {
             coinKeyFocus = false;
             float[] hit = ready ? coinHitAt(x, y) : null;
             coinPressAction = hit == null ? 0 : (int) hit[4];
             coinPressArg = hit == null ? -1 : (int) hit[5];
-            coinPressOutside = ready && hit == null && !coinPanel.contains(x, y);
+            coinPressOutside = ready && hit == null && (stall.outfitOpen ? !stall.outfitPanel.contains(x, y) : !coinPanel.contains(x, y));
             if (coinPressAction != 0) feel(Feel.PRESS);
         } else if (action == MotionEvent.ACTION_UP) {
             int pressedAction = coinPressAction;
@@ -5522,8 +6113,8 @@ class GameView extends View implements Choreographer.FrameCallback {
                 coinFocusAction = pressedAction;
                 coinFocusArg = pressedArg;
                 coinAction(pressedAction, pressedArg);
-            } else if (outside && released == null && !coinPanel.contains(x, y)) {
-                coinAction(HIT_CLOSE, 0);
+            } else if (outside && released == null && (stall.outfitOpen ? !stall.outfitPanel.contains(x, y) : !coinPanel.contains(x, y))) {
+                coinAction(stall.outfitOpen ? HIT_OUTFIT_CLOSE : HIT_CLOSE, 0);
             }
         } else if (action == MotionEvent.ACTION_CANCEL) {
             coinPressAction = 0;
@@ -5575,6 +6166,20 @@ class GameView extends View implements Choreographer.FrameCallback {
                 break;
             case HIT_SHUFFLE:
                 stall.shuffle();
+                break;
+            case HIT_OUTFIT:
+                feel(Feel.BUTTON);
+                stall.openOutfit();
+                break;
+            case HIT_WEAR:
+                stall.switchWorn(arg);
+                break;
+            case HIT_WEAR_ALL:
+                stall.switchAll();
+                break;
+            case HIT_OUTFIT_CLOSE:
+                feel(Feel.BUTTON);
+                stall.closeOutfit();
                 break;
             case HIT_ACTION:
                 stall.act();
@@ -5629,9 +6234,13 @@ class GameView extends View implements Choreographer.FrameCallback {
                 || keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_BUTTON_A
                 || keyCode == keyPlay || keyCode == keyFlap || keyCode == keyFlapAlt);
         if (back) {
-            if (!repeat) closeCoins();
+            if (repeat) return true;
+            if (stall.outfitOpen) stall.closeOutfit();
+            else closeCoins();
             return true;
         }
+        if (stall.outfitOpen && (keyCode == KeyEvent.KEYCODE_BUTTON_L1 || keyCode == KeyEvent.KEYCODE_BUTTON_R1 || keyCode == KeyEvent.KEYCODE_PAGE_UP
+                || keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_MOVE_HOME || keyCode == KeyEvent.KEYCODE_MOVE_END)) return true;
         if (keyCode == KeyEvent.KEYCODE_BUTTON_L1 || keyCode == KeyEvent.KEYCODE_BUTTON_R1) {
             if (!repeat) coinAction(HIT_TAB, keyCode == KeyEvent.KEYCODE_BUTTON_L1 ? 0 : 1);
             return true;
@@ -5679,6 +6288,11 @@ class GameView extends View implements Choreographer.FrameCallback {
     private void showCoinFocus() {
         coinKeyFocus = true;
         feel(Feel.TICK);
+        if (stall.outfitOpen) {
+            coinFocusAction = HIT_WEAR_ALL;
+            coinFocusArg = 0;
+            return;
+        }
         if (coinTab == 1 && wallet != null) {
             coinFocusAction = HIT_ITEM;
             coinFocusArg = stall.selected;
@@ -5779,6 +6393,7 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private boolean scrollCoins(float amount) {
         if (!coinOpen || coinClosing || coinTab != 1) return false;
+        if (stall.outfitOpen) return true;
         stall.wheel(amount);
         return true;
     }
@@ -5857,6 +6472,182 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (items.isEmpty()) return Shop.of(coinKind).get(0);
             selected = Math.max(0, Math.min(items.size() - 1, selected));
             return items.get(selected);
+        }
+
+        boolean outfitOpen;
+        final RectF outfitPanel = new RectF();
+        private float outfitShown;
+        private final float[] switchAt = new float[Shop.KINDS.length()];
+
+        void openOutfit() {
+            if (wallet == null) return;
+            outfitOpen = true;
+            coinKeyFocus = coinKeyFocus && coinFocusAction != 0;
+            if (coinKeyFocus) {
+                coinFocusAction = HIT_WEAR_ALL;
+                coinFocusArg = 0;
+            }
+            for (int i = 0; i < switchAt.length; i++) switchAt[i] = wallet.style[i] == null ? 0f : 1f;
+        }
+
+        void closeOutfit() {
+            outfitOpen = false;
+            if (coinFocusAction >= HIT_OUTFIT) {
+                coinFocusAction = HIT_OUTFIT;
+                coinFocusArg = 0;
+            }
+        }
+
+        private String[] keptOutfit() {
+            String[] kept = new String[Shop.KINDS.length()];
+            Object text = prefs.getAll().get(KEY_OUTFIT);
+            if (!(text instanceof String)) return kept;
+            for (String id : ((String) text).split(",")) {
+                Shop.Item item = Shop.item(id);
+                if (item != null) kept[item.kind] = id;
+            }
+            return kept;
+        }
+
+        private void keepOutfit(String[] kept) {
+            StringBuilder text = new StringBuilder();
+            for (String id : kept) if (id != null) text.append(text.length() > 0 ? "," : "").append(id);
+            prefs.edit().putString(KEY_OUTFIT, text.toString()).apply();
+        }
+
+        private String wearable(int kind, String kept) {
+            if (kept != null && wallet.owned.contains(kept)) return kept;
+            String last = null;
+            for (Shop.Item item : Shop.of(kind)) if (owned(item)) last = item.id;
+            return last;
+        }
+
+        void switchWorn(int kind) {
+            if (wallet == null || kind < 0 || kind >= switchAt.length) return;
+            String[] style = wallet.style.clone(), kept = keptOutfit();
+            if (style[kind] != null) {
+                kept[kind] = style[kind];
+                style[kind] = null;
+                keepOutfit(kept);
+                feel(Feel.TOGGLE);
+            } else {
+                style[kind] = wearable(kind, kept[kind]);
+                if (style[kind] == null) {
+                    feel(Feel.REJECT);
+                    closeOutfit();
+                    coinAction(HIT_KIND, kind);
+                    return;
+                }
+                feel(Feel.CONFIRM);
+            }
+            equipStyle(style);
+            wearAge = 0f;
+        }
+
+        private int wornCount() {
+            int count = 0;
+            if (wallet != null) for (String id : wallet.style) if (id != null) count++;
+            return count;
+        }
+
+        void switchAll() {
+            if (wallet == null) return;
+            String[] style = wallet.style.clone(), kept = keptOutfit();
+            if (wornCount() > 0) {
+                String[] now = new String[style.length];
+                for (int i = 0; i < style.length; i++) {
+                    now[i] = style[i];
+                    style[i] = null;
+                }
+                keepOutfit(now);
+                feel(Feel.TOGGLE);
+            } else {
+                boolean any = false;
+                for (String id : kept) any |= id != null && wallet.owned.contains(id);
+                for (int i = 0; i < style.length; i++) style[i] = any ? kept[i] != null && wallet.owned.contains(kept[i]) ? kept[i] : null : wearable(i, null);
+                boolean dressed = false;
+                for (String id : style) dressed |= id != null;
+                if (!dressed) {
+                    feel(Feel.REJECT);
+                    return;
+                }
+                feel(Feel.CONFIRM);
+                playSound(soundSwooshing);
+            }
+            equipStyle(style);
+            wearAge = 0f;
+        }
+
+        void drawOutfit(Canvas canvas, float unit) {
+            if (wallet == null) outfitOpen = false;
+            if (outfitShown <= 0f) return;
+            float shown = outfitShown * outfitShown * (3f - 2f * outfitShown), keep = boardAlpha, px = pixelOf(unit);
+            coinHitCount = 0;
+            boardPaint.setColor(Color.argb(Math.round(150f * shown), 20, 12, 18));
+            canvas.drawRect(0f, 0f, screenWidth, screenHeight, boardPaint);
+            boolean flat = screenHeight < screenWidth;
+            int columns = flat ? 3 : 1;
+            float roomWide = screenWidth - safeInsetLeft - safeInsetRight - 16f * unit, roomTall = screenHeight - systemBarTop - 20f * unit;
+            float wide = Math.min(roomWide, (flat ? 470f : 210f) * unit), needed = flat ? 34f + 6f * 21f + 12f : 34f + 14f * 19f + 3f * 13f + 10f;
+            float line = Math.min(unit, roomTall / needed), tall = needed * line;
+            float left = safeInsetLeft + (screenWidth - safeInsetLeft - safeInsetRight - wide) / 2f, top = systemBarTop + (screenHeight - systemBarTop - tall) / 2f + (1f - shown) * 26f * unit;
+            boardAlpha = shown;
+            outfitPanel.set(left, top, left + wide, top + tall);
+            lift(canvas, left, top, left + wide, top + tall, 12f * unit, 0.8f);
+            pixelPanel(canvas, left, top, left + wide, top + tall, unit);
+            float headBottom = top + 28f * line, closeLeft = left + wide - 8f * unit - 19f * line;
+            boardText(canvas, "WHAT YOU WEAR", left + 11f * unit, top + 20.5f * line, 10.5f * line, BOARD_ORANGE, Paint.Align.LEFT, closeLeft - 62f * line - left - 16f * unit);
+            boolean any = wornCount() > 0;
+            float allLeft = closeLeft - 4f * unit - 52f * line;
+            pixelKey(canvas, allLeft, top + 8f * line, closeLeft - 4f * unit, headBottom - px * 2f, any ? "ALL OFF" : "ALL ON", line * 0.92f, pressedHit(HIT_WEAR_ALL, 0), hoverHit(HIT_WEAR_ALL, 0), any ? BOARD_ORANGE : GREEN, Color.WHITE);
+            coinHit(allLeft - 2f * unit, top + 5f * line, closeLeft - 2f * unit, headBottom + 3f * line, HIT_WEAR_ALL, 0);
+            boolean closing = pressedHit(HIT_OUTFIT_CLOSE, 0);
+            pixelKey(canvas, closeLeft, top + 8f * line, closeLeft + 19f * line, headBottom - px * 2f, "", line, closing, hoverHit(HIT_OUTFIT_CLOSE, 0), Color.WHITE, BOARD_ORANGE);
+            drawCross(canvas, closeLeft + 9.5f * line, (top + 8f * line + headBottom - px * 2f) / 2f - px + (closing ? 2f * px : 0f), px);
+            coinHit(closeLeft - 2f * unit, top + 3f * line, left + wide, headBottom + 3f * line, HIT_OUTFIT_CLOSE, 0);
+            float columnWide = (wide - 14f * unit) / columns, y = headBottom + 5f * line;
+            for (int group = 0; group < Shop.GROUPS.length; group++) {
+                float x = left + 7f * unit + (flat ? group * columnWide : 0f);
+                if (flat) y = headBottom + 5f * line;
+                boardText(canvas, Shop.GROUP_NAMES[group], x + 5f * unit, y + 8.5f * line, 6.4f * line, 0xFF9A7B52, Paint.Align.LEFT, columnWide);
+                y += (flat ? 14f : 12f) * line;
+                for (int kind : Shop.GROUPS[group]) {
+                    float rowTall = (flat ? 21f : 19f) * line, bottom = y + rowTall - 2f * line;
+                    boolean on = wallet.style[kind] != null;
+                    Shop.Item worn = on ? Shop.item(wallet.style[kind]) : null;
+                    boolean has = on || wearable(kind, null) != null;
+                    slab(canvas, x + 3f * unit, y, x + columnWide - 3f * unit, bottom, px, hoverHit(HIT_WEAR, kind) || pressedHit(HIT_WEAR, kind) ? 0xFFFFFBE2 : BOARD_PANEL_EDGE);
+                    float middle = (y + bottom) / 2f, switchLeft = x + columnWide - 10f * unit - 24f * line;
+                    boardText(canvas, Shop.KIND_NAMES[kind], x + 9f * unit, middle + 2.7f * line, 7.4f * line, BOARD_DARK, Paint.Align.LEFT, 46f * line);
+                    boardText(canvas, worn != null ? worn.name : has ? "Off" : "Get one in the shop", x + 9f * unit + 50f * line, middle + 2.5f * line, 6.8f * line,
+                            worn != null ? BOARD_ORANGE : 0xFF9A8A70, Paint.Align.LEFT, switchLeft - x - 13f * unit - 50f * line);
+                    if (has) drawSwitch(canvas, switchLeft, middle - 5.5f * line, 24f * line, 11f * line, px, switchAt[kind]);
+                    else drawSprite(canvas, SP_LOCK, switchLeft + 14f * line, middle, 11f * line, 1f);
+                    coinHit(x + 3f * unit, y, x + columnWide - 3f * unit, bottom, HIT_WEAR, kind);
+                    y += rowTall;
+                }
+                y += line;
+            }
+            if (!outfitOpen) coinHitCount = 0;
+            boardAlpha = keep;
+        }
+
+        private void drawSwitch(Canvas canvas, float left, float top, float wide, float tall, float px, float on) {
+            float ease = on * on * (3f - 2f * on), knob = tall;
+            slab(canvas, left, top, left + wide, top + tall, px, BOARD_DARK);
+            slab(canvas, left + px, top + px, left + wide - px, top + tall - px, px, mixColor(0xFFB8A888, GREEN, ease));
+            float x = left + (wide - knob) * ease;
+            slab(canvas, x, top - px, x + knob, top + tall + px, px, BOARD_DARK);
+            slab(canvas, x + px, top, x + knob - px, top + tall, px, 0xFFFFF9DC);
+        }
+
+        void moveOutfit(float step) {
+            outfitShown = clamp01(outfitShown + (outfitOpen ? step : -step) / 0.17f);
+            if (outfitShown <= 0f || wallet == null) return;
+            for (int i = 0; i < switchAt.length; i++) {
+                float to = wallet.style[i] == null ? 0f : 1f;
+                switchAt[i] += Math.max(-step / 0.16f, Math.min(step / 0.16f, to - switchAt[i]));
+            }
         }
 
         void toggleMine() {
@@ -6287,7 +7078,10 @@ class GameView extends View implements Choreographer.FrameCallback {
             pixelKey(canvas, mineLeft, keyTop, mixLeft - 4f * unit, keyBottom, "MINE", unit * 0.86f, pressedHit(HIT_MINE, 0), hoverHit(HIT_MINE, 0),
                     mineOnly ? GREEN : Color.WHITE, mineOnly ? Color.WHITE : BOARD_ORANGE);
             coinHit(mixLeft - 2f * unit, keyTop - 4f * unit, keyRight + 5f * unit, keyBottom + 5f * unit, HIT_SHUFFLE, 0);
-            coinHit(mineLeft - 5f * unit, keyTop - 4f * unit, mixLeft - 2f * unit, keyBottom + 5f * unit, HIT_MINE, 0);
+            coinHit(mineLeft - 2f * unit, keyTop - 4f * unit, mixLeft - 2f * unit, keyBottom + 5f * unit, HIT_MINE, 0);
+            float wearLeft = mineLeft - 4f * unit - 40f * unit;
+            pixelKey(canvas, wearLeft, keyTop, mineLeft - 4f * unit, keyBottom, "OUTFIT", unit * 0.86f, pressedHit(HIT_OUTFIT, 0), hoverHit(HIT_OUTFIT, 0), Color.WHITE, BOARD_ORANGE);
+            coinHit(wearLeft - 5f * unit, keyTop - 4f * unit, mineLeft - 2f * unit, keyBottom + 5f * unit, HIT_OUTFIT, 0);
             boolean trying = !worn(item);
             String label = trying ? "TRYING ON" : item.onBird() ? "YOUR BIRD" : item.inGame() ? "YOUR GAME" : "YOUR ROW";
             boardTextPaint.setTextSize(6.2f * unit);
@@ -7138,18 +7932,25 @@ class GameView extends View implements Choreographer.FrameCallback {
         float size = 7.6f * unit;
         boardTextPaint.setTextSize(size);
         float textWidth = boardTextPaint.measureText(label);
-        float height = 17f * unit;
-        float width = textWidth + (interactive ? 26f : 14f) * unit;
+        float height = 19f * unit;
+        float width = textWidth + (interactive ? 40f : 28f) * unit;
         float x = safeInsetLeft + (screenWidth - safeInsetLeft - safeInsetRight - width) / 2f;
         float y = systemBarTop + cornerMargin;
         if (gameState == GameState.HOME && !coinButtonRect.isEmpty()) {
             x = coinButtonRect.left;
             y = coinButtonRect.bottom + 8f * unit;
         }
+        lift(canvas, x, y, x + width, y + height, 6f * unit, 0.6f);
         boardShape.set(x, y, x + width, y + height);
-        boardPaint.setColor(0xCC543847);
+        boardPaint.setColor(uiLit ? 0xF2301E2A : 0xCC543847);
         pixelRound(canvas, boardShape, height / 2f, boardPaint);
-        boardText(canvas, label, x + 7f * unit + textWidth / 2f, y + height / 2f + size * 0.36f, size, COIN_GOLD, Paint.Align.CENTER, 0f);
+        if (uiLit) {
+            boardShape.inset(unit, unit);
+            boardPaint.setColor(0xFF573A4A);
+            pixelRound(canvas, boardShape, height / 2f, boardPaint);
+        }
+        modeIcon(canvas, challengeTwist == Challenges.CLASSIC ? Leaderboard.CLASSIC_ONLY : Leaderboard.MODES + challengeTwist, x + 12.5f * unit, y + height / 2f, unit * 0.86f);
+        boardText(canvas, label, x + 21f * unit + textWidth / 2f, y + height / 2f + size * 0.36f, size, COIN_GOLD, Paint.Align.CENTER, 0f);
         if (interactive) {
             float cx = x + width - 10f * unit;
             float cy = y + height / 2f;
@@ -7185,9 +7986,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         boardTextPaint.setTextSize(textSize);
         float textWidth = toastText == null ? 0f : boardTextPaint.measureText(toastText);
         float usable = screenWidth - safeInsetLeft - safeInsetRight;
-        float iconRoom = toastCoin ? 20f * unit : 0f;
-        float width = Math.min(usable - 16f * unit, Math.max(titleWidth + iconRoom, textWidth) + 22f * unit);
-        float height = 34f * unit;
+        float width = Math.min(usable - 16f * unit, Math.max(titleWidth, textWidth) + 45f * unit);
+        float height = 36f * unit;
         float x = safeInsetLeft + (usable - width) / 2f;
         float y = systemBarTop + 10f * unit - (1f - rise) * 16f * unit;
         if (gameState == GameState.HOME && !coinButtonRect.isEmpty()) {
@@ -7195,41 +7995,79 @@ class GameView extends View implements Choreographer.FrameCallback {
         } else if (!twistChipRect.isEmpty()) {
             y += twistChipRect.bottom - systemBarTop;
         }
-        lift(canvas, x, y, x + width, y + height, 10f * unit, 0.9f);
+        float show = boardAlpha, px = pixelOf(baseBoardUnit());
+        int accent = toastCoin ? 0xFF3FA9C4 : toastBad() ? BOARD_DROP : BOARD_GAIN;
+        lift(canvas, x, y, x + width, y + height, 8f * unit, 0.6f);
         boardShape.set(x, y + 1.5f * unit, x + width, y + height + 1.5f * unit);
         boardPaint.setColor(faded(BOARD_DARK));
         pixelRound(canvas, boardShape, unit * 6f, boardPaint);
         boardShape.set(x, y, x + width, y + height);
         pixelRound(canvas, boardShape, unit * 6f, boardPaint);
-        boardShape.inset(unit * 2f, unit * 2f);
+        boardShape.inset(unit * 1.8f, unit * 1.8f);
         boardPaint.setColor(faded(BOARD_PANEL));
-        pixelRound(canvas, boardShape, unit * 4.5f, boardPaint);
-        polish(canvas, boardShape.left + unit * 2f, boardShape.top, boardShape.right - unit * 2f, boardShape.bottom, 0.45f);
-        float center = x + width / 2f;
+        pixelRound(canvas, boardShape, unit * 4.6f, boardPaint);
+        polish(canvas, boardShape.left + unit * 3f, boardShape.top, boardShape.right - unit * 3f, boardShape.bottom, 0.35f);
+        float tile = 22f * unit, tileX = x + 6.5f * unit, tileY = y + (height - tile) / 2f;
+        boardShape.set(tileX, tileY, tileX + tile, tileY + tile);
+        boardPaint.setColor(faded(BOARD_DARK));
+        pixelRound(canvas, boardShape, unit * 5f, boardPaint);
+        boardShape.inset(unit * 1.3f, unit * 1.3f);
+        boardPaint.setColor(faded(accent));
+        pixelRound(canvas, boardShape, unit * 4f, boardPaint);
+        polish(canvas, boardShape.left + unit * 2f, boardShape.top, boardShape.right - unit * 2f, boardShape.bottom, 0.4f);
+        float middleX = tileX + tile / 2f, middleY = tileY + tile / 2f;
+        int twist = toastTwist();
         if (toastCoin) {
-            canvas.save();
-            float coinX = center - Math.min(titleWidth, width - 30f * unit) / 2f - 4f * unit;
-            float coinPixel = Math.max(1f, Math.round(6f * unit * 2.3f / 14f));
-            drawArt(canvas, Pixels.spin(toastAge < 1.6f ? (int) (toastAge * 14f) : 0), coinX, y + 14f * unit, 14f * coinPixel, 1f);
-            canvas.restore();
+            float coinPixel = Math.max(1f, Math.round(6f * unit * 2.6f / 14f));
+            drawArt(canvas, Pixels.spin(toastAge < 1.6f ? (int) (toastAge * 14f) : 0), middleX, middleY, 14f * coinPixel, show);
             if (toastAge < TOAST_BURST_SEC) {
                 float t = toastAge / TOAST_BURST_SEC;
                 float pixel = Math.max(1f, Math.round(unit));
                 for (int k = 0; k < 8; k++) {
                     float angle = (k / 8f + 0.06f * lookHash(k, 7)) * 6.283f;
                     float speed = (18f + 10f * lookHash(k, 11)) * unit;
-                    float px = coinX + (float) Math.cos(angle) * speed * t;
-                    float py = y + 14f * unit + (float) Math.sin(angle) * speed * t + 22f * unit * t * t;
-                    drawSprite(canvas, k % 2 == 0 ? SP_PCOIN : SP_SPARK, Math.round(px), Math.round(py), (k % 2 == 0 ? 9f : 5f) * pixel, (1f - t) * boardAlpha);
+                    float sparkX = middleX + (float) Math.cos(angle) * speed * t;
+                    float sparkY = middleY + (float) Math.sin(angle) * speed * t + 22f * unit * t * t;
+                    drawSprite(canvas, k % 2 == 0 ? SP_PCOIN : SP_SPARK, Math.round(sparkX), Math.round(sparkY), (k % 2 == 0 ? 9f : 5f) * pixel, (1f - t) * show);
                 }
             }
-            center += 7f * unit;
+        } else if (twist > 0) {
+            modeIcon(canvas, twist == Challenges.CLASSIC ? Leaderboard.CLASSIC_ONLY : Leaderboard.MODES + twist, middleX, middleY, unit * 1.1f);
+        } else if (toastBad()) {
+            float bar = Math.max(px, Math.round(2.6f * unit));
+            boardPaint.setColor(faded(0x66301018));
+            canvas.drawRect(middleX - bar / 2f, middleY - 5.5f * unit + px, middleX + bar / 2f, middleY + 1.6f * unit + px, boardPaint);
+            canvas.drawRect(middleX - bar / 2f, middleY + 3.2f * unit + px, middleX + bar / 2f, middleY + 3.2f * unit + bar + px, boardPaint);
+            boardPaint.setColor(faded(Color.WHITE));
+            canvas.drawRect(middleX - bar / 2f, middleY - 5.5f * unit, middleX + bar / 2f, middleY + 1.6f * unit, boardPaint);
+            canvas.drawRect(middleX - bar / 2f, middleY + 3.2f * unit, middleX + bar / 2f, middleY + 3.2f * unit + bar, boardPaint);
+        } else {
+            float dot = Math.max(px, Math.round(1.9f * unit));
+            int[] dots = {-3, 0, -2, 1, -1, 2, 0, 1, 1, 0, 2, -1, 3, -2};
+            for (int pass = 0; pass < 2; pass++) {
+                boardPaint.setColor(faded(pass == 0 ? 0x66103018 : Color.WHITE));
+                float down = pass == 0 ? px * 1.5f : 0f;
+                for (int i = 0; i < dots.length; i += 2) {
+                    float left = Math.round(middleX + (dots[i] - 0.5f) * dot), top = Math.round(middleY + (dots[i + 1] - 1f) * dot + down);
+                    canvas.drawRect(left, top, left + dot, top + dot * 2f, boardPaint);
+                }
+            }
         }
-        boardText(canvas, toastTitle, center, y + 17.5f * unit, titleSize, BOARD_ORANGE, Paint.Align.CENTER, width - 16f * unit - iconRoom);
-        if (toastText != null) {
-            boardText(canvas, toastText, x + width / 2f, y + 28f * unit, textSize, BOARD_DARK, Paint.Align.CENTER, width - 16f * unit);
-        }
+        float textX = tileX + tile + 6.5f * unit, room = x + width - 9f * unit - textX;
+        boardText(canvas, toastTitle, textX, y + (toastText == null ? 21.4f : 16.6f) * unit, titleSize, BOARD_ORANGE, Paint.Align.LEFT, room);
+        if (toastText != null) boardText(canvas, toastText, textX, y + 26.5f * unit, textSize, BOARD_DARK, Paint.Align.LEFT, room);
         boardAlpha = keep;
+    }
+
+    private boolean toastBad() {
+        return !toastCoin && (toastTitle.endsWith(" REFUNDED") || toastTitle.startsWith("RUN NOT") || toastTitle.startsWith("ALREADY"));
+    }
+
+    private int toastTwist() {
+        if (toastTitle.endsWith(" is off")) {
+            for (int i = 1; i < Challenges.TWIST_NAMES.length; i++) if (toastTitle.startsWith(Challenges.TWIST_NAMES[i])) return i;
+        }
+        return 0;
     }
 
     private static float lookHash(int seed, int k) {
@@ -10584,6 +11422,11 @@ class GameView extends View implements Choreographer.FrameCallback {
     private static final String ENHANCED_ART = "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";
     private static final String REGULAR_ART = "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";
 
+    void previewIcon(boolean shown) {
+        settingHideSettingsIcon = !shown;
+        invalidate();
+    }
+
     void previewBlur(boolean blur) {
         settingMenuBlur = blur;
         if (!blur) for (SoftBack back : softBack) back.release();
@@ -13307,6 +14150,32 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private int lightRest;
     private float lightDrift, lightPile;
+    private final SnowField snowField = new SnowField();
+
+    private final Pipe[] shownPipes = new Pipe[LightScene.PIPES];
+
+    private void describeSnow(LightScene scene, float step, int count, boolean pipesHidden, float zoom, float baseX, float alongY, float baseY) {
+        if (scene.pile <= 0f && scene.snow <= 0f) {
+            snowField.clear();
+            scene.flurryCount = 0;
+            scene.snowTop = 0f;
+            return;
+        }
+        snowField.begin(isPaused ? 0f : step, scene.unit, screenWidth, groundTopY(), lightGround, scene.pile, scene.snow > 0f);
+        for (int i = 0; i < pipes.size() && !pipesHidden; i++) {
+            Pipe pipe = pipes.get(i);
+            float wide = pipe.width * settingPipeWidth;
+            if (pipe.x + pipe.width < -wide || pipe.x > screenWidth + wide) continue;
+            snowField.pipe(pipe, pipe.x + pipe.width / 2f - wide / 2f, wide, pipe.getBottomPipeY(pipeGap), pipe.getTopPipeY() + pipe.height);
+        }
+        boolean crashed = gameState == GameState.GAME_OVER || gameState == GameState.PANEL_SLIDING;
+        snowField.bird(birdX, birdY, 11f * scale * Math.abs(settingBirdSize), crashed);
+        for (int i = 0; i < count; i++) {
+            snowField.row(scene, i, shownPipes[i], zoom);
+            shownPipes[i] = null;
+        }
+        snowField.show(scene, zoom, baseX, alongY, baseY);
+    }
 
     private boolean drawLit(Canvas canvas, boolean shaking) {
         if (light == null || !light.usable()) return false;
@@ -13375,7 +14244,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             float half = pipe.width * settingPipeWidth / 2f;
             float middle = pipe.x + pipe.width / 2f;
             float gapTop = (pipe.getTopPipeY() + pipe.height) * alongY + baseY, gapBottom = pipe.getBottomPipeY(pipeGap) * alongY + baseY;
-            if (scene.addPipe(count, middle * zoom + baseX, half * zoom, gapTop, gapBottom)) count++;
+            if (scene.addPipe(count, middle * zoom + baseX, half * zoom, gapTop, gapBottom)) shownPipes[count++] = pipe;
         }
         scene.headTall = pipeKit.headHeight * zoom;
         scene.bodyShare = pipeKit.bodyWidth / Math.max(1f, pipeKit.headWidth);
@@ -13405,12 +14274,13 @@ class GameView extends View implements Choreographer.FrameCallback {
         lightGaze += lookSpeed * Math.min(0.05f, step);
         scene.tile = tile;
         scene.scroll = lightScroll;
-        scene.groundScroll = lightGround;
+        scene.groundScroll = lightGround - shiftX;
         scene.look = lightGaze;
 
         boolean rainy = settingWeatherEffect == WEATHER_RAIN || settingWeatherEffect == WEATHER_STORM;
         float ease = 1f - (float) Math.exp(-step * 1.8f);
         if (lightFirst) ease = 1f;
+        if (lightFirst && filmMode && settingWeatherEffect == WEATHER_SNOW) lightPile = Math.max(lightPile, 0.7f);
         lightFirst = false;
         lightWet += ((rainy ? 1f : 0f) - lightWet) * ease;
         lightStorm += ((settingWeatherEffect == WEATHER_STORM ? 1f : 0f) - lightStorm) * ease;
@@ -13422,8 +14292,9 @@ class GameView extends View implements Choreographer.FrameCallback {
         scene.heavy = weatherSystem.heavyRain;
         scene.weather(isPaused ? 0f : step);
         lightDrift = scene.drift;
-        lightPile = Math.max(0f, Math.min(1f, lightPile + (scene.snow > 0f ? isPaused ? 0f : step / 80f : -step / 5f)));
+        lightPile = Math.max(0f, Math.min(1f, lightPile + (scene.snow > 0f ? isPaused ? 0f : step / 50f : -step / 5f)));
         scene.pile = lightPile < 0.01f ? 0f : 0.10f + 0.90f * lightPile;
+        describeSnow(scene, step, count, pipesHidden, zoom, baseX, alongY, baseY);
         weatherSystem.describeBolts(scene, zoom, baseX, alongY, baseY);
 
         float night = nightBackground ? 1f : 0f, strength = 1f;
@@ -13436,11 +14307,6 @@ class GameView extends View implements Choreographer.FrameCallback {
         } else {
             skyFor = null;
             skyTint[0] = skyTint[1] = skyTint[2] = 1f;
-            if (settingDynamicDayNightEnabled) {
-                float amount = (float) (1 - Math.cos(dayNightCycleProgress * 2 * Math.PI)) / 2f;
-                strength = clamp01(Math.abs(amount - 0.5f) * 5f);
-                night = amount;
-            }
             scene.style = -1;
             scene.phase = 0;
             scene.plain = 1f;
@@ -13453,7 +14319,16 @@ class GameView extends View implements Choreographer.FrameCallback {
         scene.dim = wornSky != null ? night * 0.25f : moon ? 0.35f + 0.65f * strength : 0.55f * (1f - strength);
         scene.blur = blurShown;
         lightNight = night;
-        scene.tone(lightLook, moon, night, strength, settingWeatherEffect == WEATHER_SNOW, flip < 0f, wornSky == null ? null : skyTint, skyLow, skyHigh);
+        if (wornSky == null && settingDynamicDayNightEnabled) {
+            scene.nightArt = false;
+            scene.plainArt = unscaledBgDay;
+            scene.plainOther = unscaledBgNight;
+            scene.cycle(lightLook, dayNightCycleProgress, settingWeatherEffect == WEATHER_SNOW, flip < 0f, false);
+            lightNight = scene.night;
+        } else {
+            scene.tone(lightLook, moon, night, strength, settingWeatherEffect == WEATHER_SNOW, flip < 0f, wornSky == null ? null : skyTint, skyLow, skyHigh);
+            scene.still();
+        }
         scene.hitX = scene.birdX;
         scene.hitY = scene.birdY;
         scene.hitAge = lightHitAt == 0L ? 99f : Math.max(0f, (frameNanos() - lightHitAt) / 1e9f);
@@ -13945,6 +14820,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
     }
 
+    private final Rect groundEdge = new Rect();
+
     private void drawGround(Canvas canvas) {
         float groundDrawWidth = groundBitmap.getWidth();
         float groundTop = groundTopY();
@@ -13957,9 +14834,14 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (startGroundX > 0) startGroundX -= groundDrawWidth;
 
             pixelPaint.setAlpha(255 / (sample + 1));
-            for (float x = startGroundX; x < screenWidth; x += groundDrawWidth) {
+            boolean spare = inkLit && shakeTimer > 0f;
+            for (float x = spare ? startGroundX - groundDrawWidth : startGroundX; x < screenWidth + (spare ? groundDrawWidth : 0f); x += groundDrawWidth) {
                 groundDestRect.set(x, groundTop, x + groundDrawWidth, screenHeight);
                 canvas.drawBitmap(land, null, groundDestRect, pixelPaint);
+                if (!spare) continue;
+                groundEdge.set(0, land.getHeight() - 4, land.getWidth(), land.getHeight());
+                groundDestRect.set(x, screenHeight, x + groundDrawWidth, screenHeight + 40f * scale);
+                canvas.drawBitmap(land, groundEdge, groundDestRect, pixelPaint);
             }
         }
         pixelPaint.setAlpha(255);

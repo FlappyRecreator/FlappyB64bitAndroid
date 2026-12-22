@@ -93,7 +93,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.slider.LabelFormatter;
 import com.google.android.material.slider.Slider;
-import com.google.android.material.snackbar.Snackbar;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
@@ -236,6 +235,11 @@ public class SettingsActivity extends AppCompatActivity {
     public static final int SETUP_STYLE = 1;
     public static final int SETUP_PHYSICS = 2;
     public static final int SETUP_BLUR = 3;
+    public static final int SETUP_ICON = 4;
+    static final String FIRST_KEPT = "firstKept", FIRST_ORIGINAL = "firstOriginal", FIRST_CLASSIC = "firstClassic", FIRST_BLUR = "firstBlur", FIRST_LIGHTS = "firstLights", FIRST_NO_ICON = "firstNoIcon";
+    public static final String PREF_RESET_TO = "pref_reset_to";
+    public static final String PREF_RESET_KEEP_GRAPHICS = "pref_reset_keep_graphics";
+    public static final String PREF_RESET_KEEP_CONTROLS = "pref_reset_keep_controls";
     public static final String PREF_FIXED_STEP_RATE = "pref_fixed_step_rate";
     public static final String PREF_FIXED_STEP_TIMING = "pref_fixed_step_timing";
     public static final String PREF_FRAME_RATE_LIMIT = "pref_frame_rate_limit";
@@ -3640,10 +3644,6 @@ public class SettingsActivity extends AppCompatActivity {
     private static final int COLOR_PRIMARY_RIPPLE = 0x33FFD23F;
     private static final int COLOR_SELECTION = 0x66FFD23F;
     private static final int COLOR_SKY = 0xFF63D2E0;
-    private static final int COLOR_CAPTION = 0xE60D1321;
-    private static final int COLOR_SNACKBAR = 0xFFE8ECF6;
-    private static final int COLOR_ON_SNACKBAR = 0xFF0D1321;
-    private static final int COLOR_SNACKBAR_ACTION = 0xFF7A5900;
     private static final int COLOR_ON_ACCENT = 0xFF101522;
 
     private static final int[] TAB_ORDER = {ALL_PAGE, CLASSIC_PAGE, GRAPHICS_PAGE, 0, 1, 2, 3, SCORING_PAGE, 5, 4, SOUND_PAGE, CONTROLS_PAGE,
@@ -3676,10 +3676,12 @@ public class SettingsActivity extends AppCompatActivity {
     private NestedScrollView scrollView;
     private ViewGroup content;
     private TextView caption;
+    private ToastCard.Plate captionPlate;
     private TextView highScoreSummary;
     private TextView classicSummary;
     private int currentPage;
     private int lastWidth = -1;
+    private int tallest;
     private int lastHeight = -1;
 
     private ToggleSetting wingAnimation;
@@ -3697,6 +3699,7 @@ public class SettingsActivity extends AppCompatActivity {
     private NumberSetting drunkStrength;
     private ToggleSetting crashFlash;
     private ToggleSetting fixedStep;
+    private ChoiceSetting resetTo;
     private ToggleSetting birdTilt;
     private NumberSetting maxFall;
     private ToggleSetting sound;
@@ -3724,7 +3727,7 @@ public class SettingsActivity extends AppCompatActivity {
     private String changeSource;
 
     private final Runnable saveRunnable = () -> flushSave();
-    private final Runnable hideCaptionRunnable = () -> caption.animate().alpha(0f).setDuration(250L).start();
+    private final Runnable hideCaptionRunnable = () -> caption.animate().alpha(0f).translationY(dp(8)).setInterpolator(null).setDuration(220L).start();
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -3913,7 +3916,17 @@ public class SettingsActivity extends AppCompatActivity {
 
         View badge = findViewById(R.id.preview_badge);
         badge.setBackground(rounded(COLOR_SKY, dp(12)));
-        caption.setBackground(rounded(COLOR_CAPTION, dp(16)));
+        captionPlate = new ToastCard.Plate(getResources().getDisplayMetrics().density, 18f, true);
+        caption.setBackground(captionPlate);
+        caption.setPadding(dp(44), dp(10), dp(25), dp(10));
+        caption.setMinHeight(dp(56));
+        caption.setIncludeFontPadding(false);
+        caption.setGravity(Gravity.CENTER_VERTICAL);
+        FrameLayout.LayoutParams captionPlace = (FrameLayout.LayoutParams) caption.getLayoutParams();
+        captionPlace.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        captionPlace.leftMargin = captionPlace.rightMargin = captionPlace.bottomMargin = dp(2);
+        captionPlace.topMargin = 0;
+        caption.setLayoutParams(captionPlace);
 
         TextView presetsTab = findViewById(R.id.tab_presets);
         for (int i = 0; i < TAB_COUNT; i++) {
@@ -4240,10 +4253,12 @@ public class SettingsActivity extends AppCompatActivity {
 
     private void applyPaneLayout(int width, int height) {
         if (width <= 0 || height <= 0) return;
+        if (width != lastWidth) tallest = 0;
         lastWidth = width;
         lastHeight = height;
+        tallest = Math.max(tallest, height);
 
-        boolean sideBySide = width > height && width >= dp(520);
+        boolean sideBySide = width > tallest && width >= dp(520);
         panes.setOrientation(sideBySide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
 
         LinearLayout.LayoutParams previewParams = (LinearLayout.LayoutParams) previewPane.getLayoutParams();
@@ -4263,7 +4278,7 @@ public class SettingsActivity extends AppCompatActivity {
             previewParams.height = ViewGroup.LayoutParams.WRAP_CONTENT;
             settingsParams.width = ViewGroup.LayoutParams.MATCH_PARENT;
             settingsParams.height = 0;
-            cardParams.height = Math.max(dp(120), Math.min(Math.round(height * 0.30f), dp(300)));
+            cardParams.height = Math.max(dp(120), Math.min(Math.min(Math.round(tallest * 0.30f), Math.round(height * 0.55f)), dp(300)));
             cardParams.weight = 0f;
             cardParams.bottomMargin = dp(6);
         }
@@ -4337,21 +4352,22 @@ public class SettingsActivity extends AppCompatActivity {
 
     private void showCaption(String text) {
         caption.animate().cancel();
+        int cut = text.indexOf(": ");
+        String value = cut < 0 ? text : text.substring(cut + 2);
+        captionPlate.dress(value.startsWith("off") ? ToastCard.OFF : ToastCard.DONE);
         caption.setText(text);
-        caption.setAlpha(1f);
+        if (caption.getAlpha() < 0.05f) {
+            caption.setTranslationY(dp(14));
+            caption.setScaleX(0.94f);
+            caption.setScaleY(0.94f);
+        }
+        caption.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setInterpolator(new OvershootInterpolator(1.4f)).setDuration(260L).start();
         root.removeCallbacks(hideCaptionRunnable);
         root.postDelayed(hideCaptionRunnable, CAPTION_VISIBLE_MS);
     }
 
     private void announce(String message, String actionLabel, View.OnClickListener action) {
-        Snackbar bar = Snackbar.make(root, message, actionLabel == null ? Snackbar.LENGTH_SHORT : Snackbar.LENGTH_LONG);
-        bar.setBackgroundTint(COLOR_SNACKBAR);
-        bar.setTextColor(COLOR_ON_SNACKBAR);
-        if (actionLabel != null) {
-            bar.setAction(actionLabel, action);
-            bar.setActionTextColor(COLOR_SNACKBAR_ACTION);
-        }
-        bar.show();
+        ToastCard.show((FrameLayout) root, message, actionLabel, action, 0);
     }
 
     private void confirm(String title, String message, String positive, Runnable onConfirmed) {
@@ -4795,7 +4811,7 @@ public class SettingsActivity extends AppCompatActivity {
         LinearLayout quick = addGroup(start, "Start here");
         replayHeroRow(quick);
         actionRow(quick, "button_reset_all_quick", "Reset to defaults",
-                "Puts every setting back to normal. Your high score and saved setups are kept", COLOR_PRIMARY);
+                "Puts every setting back to what you first picked", COLOR_PRIMARY);
 
         LinearLayout page;
         LinearLayout group;
@@ -5020,9 +5036,14 @@ public class SettingsActivity extends AppCompatActivity {
         for (int slot = 1; slot <= PROFILE_COUNT; slot++) slotRow(group, slot);
         group = addGroup(page, "Quick actions");
         actionRow(group, "button_randomize_all", "Randomize", "Shuffles looks, physics and modes", COLOR_ON);
-        actionRow(group, "button_reset_all", "Reset to defaults", "Saved setups and your high score are kept", COLOR_ON);
         actionRow(group, "button_reset_high_score", "Reset high score", "Current high score: 0", COLOR_ON);
         actionRow(group, "button_reset_profiles", "Delete saved setups", "Clears all three slots", COLOR_ERROR);
+        group = addGroup(page, "Reset");
+        actionRow(group, "button_reset_all", "Reset to defaults", "Saved setups and your high score are kept", COLOR_PRIMARY);
+        choiceRowWithNote(group, "row_reset_to", "Reset goes back to", "First picks", "First picks", "Standard", "My setup");
+        actionRow(group, "button_keep_reset", "Use my settings now as My setup", "Reset will bring back exactly how the game is right now", COLOR_ON);
+        toggleRow(group, "row_reset_keep_graphics", "Keep graphics when resetting", "Leaves enhanced graphics, looks and menu blur alone");
+        toggleRow(group, "row_reset_keep_controls", "Keep sound and controls when resetting", "Leaves volume, vibration and keys alone");
         group = addGroup(page, "Share and back up");
         actionRow(group, "button_export_settings", "Export to file", "Saves every setting as a .json file", COLOR_ON);
         actionRow(group, "button_import_settings", "Import from file", "Loads a settings file, and can be undone", COLOR_ON);
@@ -5688,6 +5709,10 @@ public class SettingsActivity extends AppCompatActivity {
                 new int[]{COLOR_SKY, 0xFF9C8CFF, COLOR_PRIMARY}, null);
         times(PREF_BG_SCROLL_SPEED, DEFAULT_BG_SCROLL_SPEED, 0f, 3f, 0f, 10f, rowView("row_bg_scroll"));
         times(PREF_GROUND_SCROLL_SPEED, DEFAULT_GROUND_SCROLL_SPEED, 0f, 3f, 0f, 10f, rowView("row_ground_scroll"));
+        resetTo = new ChoiceSetting(PREF_RESET_TO, 0, rowView("row_reset_to"), new int[]{0, 1, 2}, new int[]{COLOR_PRIMARY, COLOR_PRIMARY, COLOR_PRIMARY}, null);
+        resetTo.randomizable = false;
+        toggle(PREF_RESET_KEEP_GRAPHICS, false, rowView("row_reset_keep_graphics")).randomizable = false;
+        toggle(PREF_RESET_KEEP_CONTROLS, false, rowView("row_reset_keep_controls")).randomizable = false;
         weather = new ChoiceSetting(PREF_WEATHER_EFFECT, DEFAULT_WEATHER_EFFECT, rowView("row_weather"),
                 new int[]{0, 1, 2, 3},
                 new int[]{0xFF9BE15D, 0xFF5AA9F8, COLOR_PRIMARY, 0xFFE6EEFB}, null);
@@ -6482,6 +6507,7 @@ public class SettingsActivity extends AppCompatActivity {
         pipeColor.setEnabled(!randomPipeColors.value);
         refreshClassicSummary();
         refreshClassicTab();
+        refreshReset();
     }
 
     private void refreshClassicSummary() {
@@ -6585,10 +6611,9 @@ public class SettingsActivity extends AppCompatActivity {
         changeSource = message;
         change.run();
         for (Setting setting : settings) {
-            if (setting.key.startsWith("pref_profile_") && before.get(setting.key) != null) setting.restore(before.get(setting.key));
+            if ((setting.key.startsWith("pref_profile_") || setting.key.startsWith("pref_reset_")) && before.get(setting.key) != null) setting.restore(before.get(setting.key));
         }
         afterBulkChange();
-        showCaption(message);
         announce(message, "Undo", v -> {
             flushSave();
             changeSource = "undo of: " + message;
@@ -6615,6 +6640,7 @@ public class SettingsActivity extends AppCompatActivity {
 
         rowView("button_reset_all").setOnClickListener(v -> confirmReset());
         rowView("button_reset_all_quick").setOnClickListener(v -> confirmReset());
+        rowView("button_keep_reset").setOnClickListener(v -> keepReset());
 
         highScoreSummary = summaries.get("button_reset_high_score");
         classicSummary = summaries.get("button_classic_feel");
@@ -6651,12 +6677,99 @@ public class SettingsActivity extends AppCompatActivity {
                 }));
     }
 
+    private static final int RESET_FIRST = 0, RESET_STANDARD = 1, RESET_MINE = 2, RESET_SLOT = 9;
+
+    static void keepFirstChoices(SharedPreferences prefs) {
+        Map<String, ?> all = prefs.getAll();
+        if (all.containsKey(FIRST_KEPT) || !Boolean.TRUE.equals(all.get(KEY_PHYSICS_CHOSEN))) return;
+        int same = 0, total = 0;
+        for (Object[] entry : CLASSIC_VALUES) {
+            Object now = all.get((String) entry[1]);
+            total++;
+            if (now == null) continue;
+            if (entry[2] instanceof Boolean ? entry[2].equals(now)
+                    : now instanceof Number && Math.abs(((Number) now).floatValue() - ((Number) entry[2]).floatValue()) < 0.01f) same++;
+        }
+        boolean classic = same * 10 >= total * 8;
+        prefs.edit().putBoolean(FIRST_KEPT, true).putBoolean(FIRST_CLASSIC, classic)
+                .putBoolean(FIRST_ORIGINAL, classic && Boolean.FALSE.equals(all.get(PREF_SHOW_COINS)))
+                .putBoolean(FIRST_BLUR, Boolean.TRUE.equals(all.get(PREF_MENU_BLUR)))
+                .putBoolean(FIRST_LIGHTS, Boolean.TRUE.equals(all.get(PREF_LIGHTS)))
+                .putBoolean(FIRST_NO_ICON, Boolean.TRUE.equals(all.get(PREF_HIDE_SETTINGS_ICON))).apply();
+    }
+
+    private boolean first(String key) {
+        return Boolean.TRUE.equals(prefs.getAll().get(key));
+    }
+
+    private int resetTarget() {
+        int target = resetTo == null ? RESET_FIRST : resetTo.value;
+        return target == RESET_MINE && profile(RESET_SLOT).getAll().isEmpty() ? RESET_FIRST : target;
+    }
+
+    private String resetSummary() {
+        int target = resetTarget();
+        if (target == RESET_STANDARD) return "The game's own defaults";
+        if (target == RESET_MINE) return "The setup you kept";
+        if (!first(FIRST_KEPT)) return "What you picked when you first opened the game";
+        return (first(FIRST_ORIGINAL) ? "Original style" : first(FIRST_CLASSIC) ? "Classic physics" : "Default physics")
+                + ", " + (first(FIRST_LIGHTS) ? "enhanced" : "regular") + " graphics, blur " + (first(FIRST_BLUR) ? "on" : "off")
+                + ", settings button " + (first(FIRST_NO_ICON) ? "hidden" : "shown");
+    }
+
+    private void refreshReset() {
+        String text = resetSummary();
+        TextView note = summaries.get("row_reset_to"), quick = summaries.get("button_reset_all_quick");
+        if (note != null) note.setText(resetTo.value == RESET_MINE && resetTarget() != RESET_MINE ? "Nothing kept yet, so your first picks are used" : text);
+        if (quick != null) quick.setText("Goes back to: " + text.substring(0, 1).toLowerCase(Locale.US) + text.substring(1));
+    }
+
+    private void applyReset() {
+        int target = resetTarget();
+        boolean graphics = flag(PREF_RESET_KEEP_GRAPHICS), controls = flag(PREF_RESET_KEEP_CONTROLS);
+        Map<String, Object> kept = new HashMap<>();
+        for (Setting setting : settings) {
+            String key = setting.key;
+            boolean looks = key.equals(PREF_LIGHTS) || key.startsWith("pref_light_") || key.equals(PREF_MENU_BLUR);
+            boolean hands = key.equals(PREF_SOUND_ENABLED) || key.equals(PREF_SOUND_VOLUME) || key.equals(PREF_WEATHER_VOLUME) || key.startsWith("pref_haptic_")
+                    || key.equals(PREF_KEYBOARD_ENABLED) || key.equals(PREF_RIGHT_CLICK_PAUSES) || key.equals(PREF_HIDE_CURSOR) || setting instanceof KeySetting;
+            if (looks && graphics || hands && controls) kept.put(key, setting.capture());
+            setting.reset();
+        }
+        if (target == RESET_MINE) {
+            readAll(profile(RESET_SLOT).getAll());
+        } else if (target == RESET_FIRST && first(FIRST_KEPT)) {
+            if (first(FIRST_CLASSIC)) for (Object[] entry : CLASSIC_VALUES) setClassicValue((String) entry[1], entry[2]);
+            if (first(FIRST_ORIGINAL)) {
+                setFlag(PREF_SHOW_COINS, false);
+                setFlag(PREF_BOARD_STYLES, false);
+            }
+            setFlag(PREF_MENU_BLUR, first(FIRST_BLUR));
+            setFlag(PREF_HIDE_SETTINGS_ICON, first(FIRST_NO_ICON));
+            boolean lights = first(FIRST_LIGHTS) && lightsFit(this);
+            setFlag(PREF_LIGHTS, lights);
+            if (lights) setFlag(PREF_SCREEN_SHAKE_ENABLED, true);
+        }
+        restore(kept);
+    }
+
     private void confirmReset() {
-        confirm("Reset to defaults",
-                "Every setting goes back to its default. Saved setups and your high score are kept.", "Reset",
-                () -> applyBulkChange(() -> {
-                    for (Setting setting : settings) setting.reset();
-                }, "Settings reset to defaults"));
+        confirm("Reset to defaults", resetSummary() + ".\n\nEvery setting goes back to this. Saved setups, your high score and your items are kept. You can change what reset goes back to under Presets.", "Reset",
+                () -> applyBulkChange(this::applyReset, "Settings reset to defaults"));
+    }
+
+    private void keepReset() {
+        flushSave();
+        SharedPreferences.Editor editor = profile(RESET_SLOT).edit();
+        editor.clear();
+        for (Setting setting : settings) setting.write(editor);
+        editor.apply();
+        resetTo.value = RESET_MINE;
+        show(resetTo);
+        scheduleSave(resetTo);
+        refreshReset();
+        ActivityLog.add(this, "FILE", "Current settings kept for reset");
+        announce("Reset now goes back to this setup", null, null);
     }
 
     private int storedHighScore() {
@@ -6707,6 +6820,7 @@ public class SettingsActivity extends AppCompatActivity {
         addTexts(row, "button_replays_quick", "Watch replays", "Every round is recorded. Watch it again or save it as a video", true, COLOR_PRIMARY);
         replayHeroBadge = newText("NEW", 11, COLOR_ON_PRIMARY_CONTAINER, pixelBold != null ? pixelBold : pixelFont);
         replayHeroBadge.setLetterSpacing(0.08f);
+        replayHeroBadge.setMaxLines(1);
         replayHeroBadge.setBackground(rounded(COLOR_PRIMARY_CONTAINER, dp(10)));
         replayHeroBadge.setPadding(dp(10), dp(3), dp(10), dp(3));
         LinearLayout.LayoutParams badgeParams = linear(WRAP, WRAP);
@@ -6805,7 +6919,7 @@ public class SettingsActivity extends AppCompatActivity {
 
     private boolean isPersonal(Setting setting) {
         String key = setting.key;
-        return key.equals(PREF_SOUND_ENABLED) || key.equals(PREF_HAPTIC_FEEDBACK_ENABLED) || key.startsWith("pref_haptic_")
+        return key.startsWith("pref_reset_") || key.equals(PREF_SOUND_ENABLED) || key.equals(PREF_HAPTIC_FEEDBACK_ENABLED) || key.startsWith("pref_haptic_")
                 || key.equals(PREF_HIDE_SETTINGS_ICON) || key.equals(PREF_PAUSE_BUTTON_ENABLED)
                 || key.equals(PREF_SHOW_TAP_GUIDE) || key.equals(PREF_SHOW_GET_READY) || key.equals(PREF_SHOW_SCORE)
                 || key.equals(PREF_AUTO_PAUSE_ENABLED) || key.equals(PREF_SOUND_VOLUME)
@@ -7710,7 +7824,6 @@ public class SettingsActivity extends AppCompatActivity {
         message = changed == 0 ? "No settings changed" : changed == 1 ? "1 setting changed" : changed + " settings changed";
         ActivityLog.add(this, "FILE", (fromEditor ? "Edit as text applied: " : "Settings text imported: ") + message.toLowerCase(Locale.US)
                 + (parsed.problems.isEmpty() ? "" : ", " + parsed.problems.size() + " line(s) skipped or limited"));
-        showCaption(message);
         if (changed > 0) {
             announce(message, "Undo", v -> {
                 flushSave();
@@ -9124,6 +9237,8 @@ public class SettingsActivity extends AppCompatActivity {
         private WorldLight light;
         private boolean inkLit, litFirst = true;
         private float litWet, litStorm, litScroll, litGround, litBackX, litGroundX, gaze, gazeSpeed, litDrift, litPile;
+        private final SnowField snowField = new SnowField();
+        private final PreviewPipe[] shownPipes = new PreviewPipe[LightScene.PIPES];
         private final float[] litBolts = new float[LightScene.BOLTS * 4];
         private int litBoltCount, litSerial;
         private double litHitAt = -99, litDrawnAt, nextFlashDemo;
@@ -9363,7 +9478,7 @@ public class SettingsActivity extends AppCompatActivity {
             for (int i = 0; i < pipes.size(); i++) {
                 PreviewPipe pipe = pipes.get(i);
                 float top = gapTop(pipe) * flip + baseY, bottom = (gapTop(pipe) + pipeGap) * flip + baseY;
-                if (to.addPipe(count, pipe.x + pipeWidth / 2f + shiftX, half, top, bottom)) count++;
+                if (to.addPipe(count, pipe.x + pipeWidth / 2f + shiftX, half, top, bottom)) shownPipes[count++] = pipe;
             }
             to.headTall = 24f * scale;
             to.bodyShare = 48f / 52f;
@@ -9388,7 +9503,7 @@ public class SettingsActivity extends AppCompatActivity {
             gaze += gazeSpeed * Math.min(0.05f, step);
             to.tile = tile;
             to.scroll = litScroll;
-            to.groundScroll = litGround;
+            to.groundScroll = litGround - shiftX;
             to.look = gaze;
             int falling = weatherNow();
             float ease = litFirst ? 1f : 1f - (float) Math.exp(-step * 2.6f);
@@ -9405,6 +9520,21 @@ public class SettingsActivity extends AppCompatActivity {
             litDrift = to.drift;
             litPile = Math.max(0f, Math.min(1f, litPile + (falling == WEATHER_SNOW ? step / 14f : -step / 2f)));
             to.pile = litPile < 0.01f ? 0f : 0.10f + 0.90f * litPile;
+            if (to.pile > 0f || to.snow > 0f) {
+                snowField.begin(step, to.unit, width, groundTop, litGround, to.pile, to.snow > 0f);
+                for (int i = 0; i < pipes.size(); i++) {
+                    PreviewPipe pipe = pipes.get(i);
+                    if (pipe.x + half + pipeWidth < 0f || pipe.x - half > width) continue;
+                    snowField.pipe(pipe, pipe.x + pipeWidth / 2f - half, half * 2f, gapTop(pipe) + pipeGap, gapTop(pipe));
+                }
+                snowField.bird(birdX, birdY, 11f * scale * Math.max(0.1f, config.birdSize), false);
+                for (int i = 0; i < count; i++) snowField.row(to, i, shownPipes[i], 1f);
+                snowField.show(to, 1f, shiftX, flip, baseY);
+            } else {
+                snowField.clear();
+                to.flurryCount = 0;
+                to.snowTop = 0f;
+            }
             to.boltCount = 0;
             if (falling == WEATHER_STORM || clock - litHitAt < 2.4) {
                 to.boltCount = litBoltCount;
@@ -9414,16 +9544,32 @@ public class SettingsActivity extends AppCompatActivity {
                     to.bolts[i + 1] = litBolts[i + 1] * flip + baseY;
                 }
             }
-            float night = nightNow(), strength = scene == 0 && config.dayNight ? Math.max(0f, Math.min(1f, Math.abs(night - 0.5f) * 5f)) : 1f;
-            boolean moon = night > 0.5f;
-            to.style = -1;
-            to.phase = 0;
-            to.plain = 1f;
-            to.nightArt = moon;
-            to.plainArt = moon ? sourceNight : sourceDay;
-            to.dim = moon ? 0.35f + 0.65f * strength : 0.55f * (1f - strength);
+            float sun = scene == 0 && config.dayNight ? dayNightProgress : nightNow() > 0.5f ? 0.5f : 0f;
+            boolean turning = scene == 0 && config.dayNight;
+            if (skyShare < 0f || turning) {
+                skyShare = sun;
+            } else {
+                float left = (sun - skyShare + 1f) % 1f;
+                if (left > 0.0005f) skyShare = (skyShare + Math.min(left, step * Math.max(0.12f, Math.min(0.30f, left * 1.4f)))) % 1f;
+                if ((sun - skyShare + 1f) % 1f < 0.0006f) skyShare = sun;
+            }
             to.blur = 0f;
-            to.tone(lightLook, moon, night, strength, falling == WEATHER_SNOW, flip < 0f, null, null, null);
+            if (turning || skyShare != sun) {
+                to.nightArt = false;
+                to.plainArt = sourceDay;
+                to.plainOther = sourceNight;
+                to.cycle(lightLook, skyShare, falling == WEATHER_SNOW, flip < 0f, !turning);
+            } else {
+                boolean moon = sun > 0.25f;
+                to.style = -1;
+                to.phase = 0;
+                to.plain = 1f;
+                to.nightArt = moon;
+                to.plainArt = moon ? sourceNight : sourceDay;
+                to.dim = moon ? 1f : 0f;
+                to.tone(lightLook, moon, moon ? 1f : 0f, 1f, falling == WEATHER_SNOW, flip < 0f, null, null, null);
+                to.still();
+            }
             to.hitX = to.birdX;
             to.hitY = to.birdY;
             to.hitAge = (float) Math.min(99.0, clock - litHitAt);
@@ -9433,9 +9579,19 @@ public class SettingsActivity extends AppCompatActivity {
         private void drawCorners(Canvas canvas) {
             float round = 28f * getResources().getDisplayMetrics().density;
             if (corners.isEmpty()) {
-                corners.setFillType(Path.FillType.EVEN_ODD);
-                corners.addRect(0f, 0f, width, height, Path.Direction.CW);
-                corners.addRoundRect(new RectF(0f, 0f, width, height), round, round, Path.Direction.CW);
+                float[][] spots = {{0f, 0f, 1f, 1f}, {width, 0f, -1f, 1f}, {width, height, -1f, -1f}, {0f, height, 1f, -1f}};
+                for (float[] spot : spots) {
+                    float x = spot[0], y = spot[1], toX = round * spot[2], toY = round * spot[3];
+                    corners.moveTo(x - spot[2], y - spot[3]);
+                    corners.lineTo(x + toX, y - spot[3]);
+                    corners.lineTo(x + toX, y);
+                    for (int i = 1; i <= 14; i++) {
+                        double turn = Math.PI / 2 * i / 14;
+                        corners.lineTo(x + toX * (1f - (float) Math.sin(turn)), y + toY * (1f - (float) Math.cos(turn)));
+                    }
+                    corners.lineTo(x - spot[2], y + toY);
+                    corners.close();
+                }
             }
             canvas.drawPath(corners, cornerPaint);
         }
@@ -9580,7 +9736,6 @@ public class SettingsActivity extends AppCompatActivity {
         private static Bitmap rescale(Bitmap previous, Bitmap source, float targetWidth, float targetHeight) {
             if (source == null) return null;
             Bitmap scaled = Bitmap.createScaledBitmap(source, Math.max(1, (int) targetWidth), Math.max(1, (int) targetHeight), false);
-            if (previous != null && previous != source && previous != scaled) previous.recycle();
             return scaled;
         }
 
@@ -9623,6 +9778,7 @@ public class SettingsActivity extends AppCompatActivity {
         @Override
         protected void onSizeChanged(int w, int h, int oldWidth, int oldHeight) {
             super.onSizeChanged(w, h, oldWidth, oldHeight);
+            if (ready && w == width && h == height) return;
             width = w;
             height = h;
             ready = false;
@@ -9639,6 +9795,8 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         private void rebuild() {
+            float before = scale, baseBefore = birdBaseX;
+            boolean carry = before > 0f && !pipes.isEmpty() && day != null;
             scale = height / (float) SOURCE_HEIGHT;
             fx = scale / REFERENCE_SCALE;
 
@@ -9649,9 +9807,7 @@ public class SettingsActivity extends AppCompatActivity {
             Matrix flip = new Matrix();
             flip.setScale(1f, -1f);
             if (sourcePipeDown == null) sourcePipeDown = Bitmap.createBitmap(sourcePipe, 0, 0, sourcePipe.getWidth(), sourcePipe.getHeight(), flip, false);
-            Bitmap previousDown = pipeDown;
             pipeDown = Bitmap.createBitmap(pipeUp, 0, 0, pipeUp.getWidth(), pipeUp.getHeight(), flip, true);
-            if (previousDown != null && previousDown != pipeDown) previousDown.recycle();
             for (int color = 0; color < 3; color++) {
                 for (int frame = 0; frame < 3; frame++) {
                     birds[color][frame] = rescale(birds[color][frame], sourceBirds[color][frame], scale);
@@ -9676,16 +9832,37 @@ public class SettingsActivity extends AppCompatActivity {
             weather.setType(weatherNow());
             corners.reset();
 
-            rollSpeed();
-            tune();
-            spawnPipes();
-            birdX = birdBaseX;
-            birdY = groundTop / 2f;
-            birdVelocity = 0f;
-            birdRotation = 0f;
             trailCount = 0;
-            backgroundX = 0f;
-            groundX = 0f;
+            held = false;
+            stepAccumulator = 0f;
+            if (carry) {
+                float ratio = scale / before;
+                tune();
+                pipeGap = gapAim;
+                pipeSpacing = spacingAim;
+                for (int i = 0; i < pipes.size(); i++) {
+                    PreviewPipe pipe = pipes.get(i);
+                    pipe.x = birdBaseX + (pipe.x - baseBefore) * ratio;
+                    pipe.offset *= ratio;
+                }
+                moveRange *= ratio;
+                birdX = birdBaseX;
+                birdY *= ratio;
+                birdVelocity *= ratio;
+                backgroundX = backgroundX * ratio % day.getWidth();
+                groundX = groundX * ratio % ground.getWidth();
+                relayoutPipes();
+            } else {
+                rollSpeed();
+                tune();
+                spawnPipes();
+                birdX = birdBaseX;
+                birdY = groundTop / 2f;
+                birdVelocity = 0f;
+                birdRotation = 0f;
+                backgroundX = 0f;
+                groundX = 0f;
+            }
             remember();
         }
 
@@ -9718,9 +9895,13 @@ public class SettingsActivity extends AppCompatActivity {
             float gapSqueeze = Math.max(smallestGap, 1f - Math.max(0, config.gapShrink) / 100f * tensOfPoints);
             tunedScore = score;
 
-            pipeGap = 48f * scale * 2.2f * Math.max(0.1f, config.pipeGap) * gapSqueeze;
+            gapAim = 48f * scale * 2.2f * Math.max(0.1f, config.pipeGap) * gapSqueeze;
             float spacing = SOURCE_WIDTH * 0.68f * scale * Math.max(0.1f, config.pipeSpacing);
-            pipeSpacing = Math.max(spacing, width / (float) (MAX_PIPES - 3));
+            spacingAim = Math.max(spacing, width / (float) (MAX_PIPES - 3));
+            if (pipes.isEmpty()) {
+                pipeGap = gapAim;
+                pipeSpacing = spacingAim;
+            }
             pipeSpeed = PIPE_SPEED_PER_FRAME * scale * TARGET_FPS * config.gameSpeed * speedVariation * direction * speedRamp;
             if (config.birdPosition == DEFAULT_BIRD_POSITION) {
                 birdBaseX = config.reversePipes ? width * 2f / 3f : width / 3f;
@@ -9762,26 +9943,25 @@ public class SettingsActivity extends AppCompatActivity {
             }
             final float direction = config.reversePipes ? -1f : 1f;
             Collections.sort(pipes, (a, b) -> Float.compare(a.x * direction, b.x * direction));
-            float anchor = pipes.get(0).x;
-            int count = requiredPipes();
-            while (pipes.size() > count) pipes.remove(pipes.size() - 1);
+            int count = requiredPipes(), middle = 0;
+            for (int i = 1; i < pipes.size(); i++) if (Math.abs(pipes.get(i).x - birdX) < Math.abs(pipes.get(middle).x - birdX)) middle = i;
+            float anchor = pipes.get(middle).x;
+            while (pipes.size() > count && middle < pipes.size() - 1) pipes.remove(pipes.size() - 1);
             while (pipes.size() < count) {
                 PreviewPipe pipe = new PreviewPipe();
                 pipe.randomize(random);
                 pipes.add(pipe);
             }
-            for (int i = 0; i < pipes.size(); i++) pipes.get(i).x = anchor + i * pipeSpacing * direction;
+            for (int i = 0; i < pipes.size(); i++) pipes.get(i).x = anchor + (i - middle) * pipeSpacing * direction;
         }
 
         void onConfigChanged() {
             if (!ready) return;
             boolean reverseChanged = config.reversePipes != lastReverse;
-            boolean spacingChanged = config.pipeSpacing != lastSpacing;
             if (config.speedVariation != lastSpeedVariation) rollSpeed();
             if (config.speedRamp != lastRamp || config.gapShrink != lastShrink) restartScore();
             tune();
             if (reverseChanged) spawnPipes();
-            else if (spacingChanged) relayoutPipes();
             if (config.weather != lastWeather) {
                 weather.setType(weatherNow());
                 if (config.weather == WEATHER_STORM) strike();
@@ -9883,23 +10063,93 @@ public class SettingsActivity extends AppCompatActivity {
             lastFrameNanos = frameTimeNanos;
             if (delta <= 0f || !ready) return;
             if (config.fixedStep) {
-                stepAccumulator += Math.min(delta, 8f / 60f);
+                stepAccumulator += Math.min(delta, 6f / 60f);
                 int steps = 0;
-                while (stepAccumulator >= 1f / 60f && steps < 8) {
-                    update(1f / 60f);
-                    stepAccumulator -= 1f / 60f;
+                while (stepAccumulator >= STEP_SEC && steps < 8) {
+                    pastBirdX = birdX;
+                    pastBirdY = birdY;
+                    pastBirdRotation = birdRotation;
+                    for (int i = 0; i < pipes.size(); i++) pipes.get(i).past = pipes.get(i).offset;
+                    held = true;
+                    update(STEP_SEC);
+                    stepAccumulator -= STEP_SEC;
                     steps++;
                 }
-                if (steps == 0) return;
             } else {
+                held = false;
                 stepAccumulator = 0f;
                 update(Math.min(delta, MAX_FRAME_DELTA));
             }
             invalidate();
         }
 
+        private static final float STEP_SEC = 1f / 60f;
+        private float pastBirdX, pastBirdY, pastBirdRotation, keptBirdX, keptBirdY, keptBirdRotation, keptBackX, keptGroundX;
+        private double keptClock;
+        private boolean held, showing;
+        private float gapAim, spacingAim, skyShare = -1f, nightEase = -1f;
+
+        private void showBetween() {
+            showing = held && config.fixedStep && stepAccumulator < STEP_SEC;
+            if (!showing) return;
+            float lag = STEP_SEC - Math.max(0f, stepAccumulator), back = lag / STEP_SEC;
+            keptBirdX = birdX;
+            keptBirdY = birdY;
+            keptBirdRotation = birdRotation;
+            keptBackX = backgroundX;
+            keptGroundX = groundX;
+            keptClock = clock;
+            clock -= lag;
+            if (Math.abs(pastBirdY - birdY) < height * 0.2f) {
+                birdX += (pastBirdX - birdX) * back;
+                birdY += (pastBirdY - birdY) * back;
+                birdRotation += (pastBirdRotation - birdRotation) * back;
+            }
+            backgroundX = (backgroundX + pipeSpeed * config.bgScroll * lag) % day.getWidth();
+            groundX = (groundX + pipeSpeed * config.groundScroll * lag) % ground.getWidth();
+            for (int i = 0; i < pipes.size(); i++) {
+                PreviewPipe pipe = pipes.get(i);
+                pipe.keptX = pipe.x;
+                pipe.keptOffset = pipe.offset;
+                pipe.x += pipeSpeed * lag;
+                pipe.offset += (pipe.past - pipe.offset) * back;
+            }
+        }
+
+        private void showNow() {
+            if (!showing) return;
+            showing = false;
+            birdX = keptBirdX;
+            birdY = keptBirdY;
+            birdRotation = keptBirdRotation;
+            backgroundX = keptBackX;
+            groundX = keptGroundX;
+            clock = keptClock;
+            for (int i = 0; i < pipes.size(); i++) {
+                PreviewPipe pipe = pipes.get(i);
+                pipe.x = pipe.keptX;
+                pipe.offset = pipe.keptOffset;
+            }
+        }
+
+        private void settleLayout(float dt) {
+            float ease = 1f - (float) Math.exp(-dt * 11f);
+            if (pipeGap != gapAim) {
+                pipeGap += (gapAim - pipeGap) * ease;
+                if (Math.abs(gapAim - pipeGap) < 0.25f) pipeGap = gapAim;
+            }
+            if (pipeSpacing != spacingAim) {
+                pipeSpacing += (spacingAim - pipeSpacing) * ease;
+                if (Math.abs(spacingAim - pipeSpacing) < 0.25f) pipeSpacing = spacingAim;
+                relayoutPipes();
+            }
+        }
+
         private void update(float dt) {
             clock += dt;
+            settleLayout(dt);
+            float dark = nightNow() > 0.5f ? 1f : 0f;
+            nightEase = nightEase < 0f ? dark : nightEase + Math.max(-dt * 1.2f, Math.min(dt * 1.2f, dark - nightEase));
             float previousX = birdX;
             float previousY = birdY;
             float previousRotation = birdRotation;
@@ -9943,7 +10193,7 @@ public class SettingsActivity extends AppCompatActivity {
             if (config.birdTrail) recordTrail();
 
             if (weatherNow() > 0) {
-                weather.update(dt, pipeSpeed * 0.1f, birdRect);
+                weather.update(dt, pipeSpeed * 0.1f, birdRect, light != null && light.lit());
                 if (weatherNow() == WEATHER_STORM && random.nextFloat() < LIGHTNING_PER_SEC * dt) strike();
             }
             updateBlur(dt, previousX, previousY, previousRotation);
@@ -10331,7 +10581,15 @@ public class SettingsActivity extends AppCompatActivity {
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             if (!ready) return;
+            showBetween();
+            try {
+                drawAll(canvas);
+            } finally {
+                showNow();
+            }
+        }
 
+        private void drawAll(Canvas canvas) {
             boolean shaking = shakeTimer > 0f;
             float shiftX = 0f, shiftY = 0f;
             if (shaking) {
@@ -10370,12 +10628,10 @@ public class SettingsActivity extends AppCompatActivity {
 
         private void drawBackground(Canvas canvas) {
             int samples = blurSamples(backgroundBlur);
-            if (!config.dayNight || scene > 0) {
-                boolean isNight = nightNow() > 0.5f;
-                drawExposedBackground(canvas, isNight ? night : day, samples);
-                return;
-            }
-            float amount = (float) (1 - Math.cos(dayNightProgress * 2 * Math.PI)) / 2f;
+            boolean turning = config.dayNight && scene == 0;
+            if (nightEase < 0f) nightEase = nightNow() > 0.5f ? 1f : 0f;
+            float ease = nightEase * nightEase * (3f - 2f * nightEase);
+            float amount = turning ? (float) (1 - Math.cos(dayNightProgress * 2 * Math.PI)) / 2f : ease;
             int nightAlpha = Math.max(0, Math.min(255, (int) (amount * 255)));
             if (nightAlpha < 255) drawExposedBackground(canvas, day, samples);
             if (nightAlpha == 255) {
@@ -10493,6 +10749,10 @@ public class SettingsActivity extends AppCompatActivity {
                 for (float x = start - tile; x < width + tile; x += tile) {
                     destination.set(x, groundTop, x + tile, height);
                     canvas.drawBitmap(inkLit ? sourceGround : ground, null, destination, pixelPaint);
+                    if (!inkLit || shakeTimer <= 0f) continue;
+                    edgeSource.set(0, sourceGround.getHeight() - 4, sourceGround.getWidth(), sourceGround.getHeight());
+                    destination.set(x, height, x + tile, height + 40f * scale);
+                    canvas.drawBitmap(sourceGround, edgeSource, destination, pixelPaint);
                 }
             }
             pixelPaint.setAlpha(255);
@@ -10660,6 +10920,7 @@ public class SettingsActivity extends AppCompatActivity {
             float offset;
             int randomColor;
             boolean scored;
+            float past, keptX, keptOffset;
 
             void randomize(Random random) {
                 heightRoll = random.nextFloat();
@@ -10842,9 +11103,9 @@ public class SettingsActivity extends AppCompatActivity {
                 strikeFrom(width + away, height * 0.2f, targetX, targetY);
             }
 
-            void update(float dt, float wind, Rect bird) {
-                float decay = (float) Math.pow(0.9, dt * TARGET_FPS);
-                for (int i = 0; i < LAYER_SIZE; i++) {
+            void update(float dt, float wind, Rect bird, boolean still) {
+                float decay = still ? 1f : (float) Math.pow(0.9, dt * TARGET_FPS);
+                for (int i = 0; i < LAYER_SIZE && !still; i++) {
                     move(front[i], dt, wind, bird, decay);
                     move(back[i], dt, wind * 0.5f, bird, decay);
                 }
@@ -10937,6 +11198,213 @@ public class SettingsActivity extends AppCompatActivity {
                     canvas.drawRect(-overscan, -overscan, width + overscan, height + overscan, flashPaint);
                 }
             }
+        }
+    }
+}
+
+final class ToastCard extends LinearLayout {
+    static final int DONE = 0, OFF = 1, WARN = 2;
+    private static final String[] TROUBLE = {"could not", "couldn't", "no app", "no browser", "no file", "too big", "is empty", "may not", "aren't", " first", "not a ", "won't"};
+    private static final String[] QUIET = {" off", "removed", "deleted", "cleared", "reset", "removing", "no settings"};
+    private static final String MARK = "toastCard";
+
+    private final float density;
+    private final Runnable leave = this::dismiss;
+    private boolean leaving;
+
+    private ToastCard(FrameLayout root, String message, String action, OnClickListener listener) {
+        super(root.getContext());
+        density = getResources().getDisplayMetrics().density;
+        setTag(MARK);
+        setOrientation(HORIZONTAL);
+        setGravity(Gravity.CENTER_VERTICAL);
+        setMinimumHeight(dp(72));
+        Plate plate = new Plate(density, 26f, false);
+        plate.dress(kind(message));
+        setBackground(plate);
+        setPadding(dp(60), dp(20), dp(action == null ? 30 : 18), dp(20));
+        TextView text = new TextView(getContext());
+        text.setText(message);
+        text.setTextColor(0xFFE8ECF6);
+        text.setTextSize(14f);
+        text.setIncludeFontPadding(false);
+        text.setGravity(Gravity.CENTER_VERTICAL);
+        text.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        text.setMaxLines(4);
+        int room = Math.min(root.getWidth() > 0 ? root.getWidth() : getResources().getDisplayMetrics().widthPixels, dp(520));
+        text.setMaxWidth(Math.max(dp(90), room - dp(60 + 30) - (action == null ? 0 : dp(34) + Math.round(action.length() * 9f * density))));
+        addView(text, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        if (action != null) {
+            TextView button = new TextView(getContext());
+            button.setText(action);
+            button.setTextColor(0xFF2B2100);
+            button.setTextSize(14f);
+            button.setMaxLines(1);
+            button.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            button.setGravity(Gravity.CENTER);
+            button.setPadding(dp(16), 0, dp(16), 0);
+            button.setIncludeFontPadding(false);
+            GradientDrawable gold = new GradientDrawable();
+            gold.setColor(0xFFFFD23F);
+            gold.setCornerRadius(dp(18));
+            button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33000000), gold, null));
+            button.setFocusable(true);
+            button.setOnClickListener(v -> {
+                if (leaving) return;
+                dismiss();
+                if (listener != null) listener.onClick(v);
+            });
+            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(36));
+            place.setMarginStart(dp(14));
+            addView(button, place);
+        }
+        setOnClickListener(v -> dismiss());
+        setFocusable(false);
+    }
+
+    static void show(FrameLayout root, String message, String action, OnClickListener listener, int under) {
+        for (int i = root.getChildCount() - 1; i >= 0; i--) {
+            View old = root.getChildAt(i);
+            if (old instanceof ToastCard) ((ToastCard) old).dismiss();
+        }
+        ToastCard card = new ToastCard(root, message, action, listener);
+        FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        place.bottomMargin = under;
+        root.addView(card, place);
+        card.setElevation(card.dp(12));
+        card.setAlpha(0f);
+        card.setTranslationY(card.dp(46));
+        card.setScaleX(0.92f);
+        card.setScaleY(0.92f);
+        card.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setInterpolator(new OvershootInterpolator(1.3f)).setDuration(320L).start();
+        card.postDelayed(card.leave, action == null ? 2200L + message.length() * 18L : 5200L);
+    }
+
+    private static int kind(String message) {
+        String low = message.toLowerCase(Locale.US);
+        for (String word : TROUBLE) if (low.contains(word)) return WARN;
+        for (String word : QUIET) if (low.contains(word)) return OFF;
+        return DONE;
+    }
+
+    private int dp(float value) {
+        return Math.round(value * density);
+    }
+
+    private void dismiss() {
+        if (leaving) return;
+        leaving = true;
+        removeCallbacks(leave);
+        animate().cancel();
+        animate().alpha(0f).translationY(getTranslationY() + dp(26)).scaleX(0.95f).scaleY(0.95f).setInterpolator(null).setDuration(190L).withEndAction(() -> {
+            if (getParent() instanceof ViewGroup) ((ViewGroup) getParent()).removeView(this);
+        }).start();
+    }
+
+    static final class Plate extends Drawable {
+        private static final int SHADES = 6;
+        private static final int FACE = 0xFF253049;
+        private static final int[] BADGE = {0xFFFFD23F, 0xFF3A4766, 0xFFFF8A80}, GLYPH = {0xFF2B2100, 0xFFE8ECF6, 0xFF3A0D0A};
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF shape = new RectF(), tile = new RectF(), glow = new RectF();
+        private final Path glyph = new Path();
+        private final float density, round, pad;
+        private final boolean small;
+        private int kind, show = 255;
+
+        Plate(float density, float round, boolean small) {
+            this.density = density;
+            this.round = round * density;
+            this.small = small;
+            pad = 10f * density;
+        }
+
+        void dress(int kind) {
+            if (this.kind == kind) return;
+            this.kind = kind;
+            shade();
+            invalidateSelf();
+        }
+
+        protected void onBoundsChange(Rect bounds) {
+            shade();
+        }
+
+        private void shade() {
+            Rect bounds = getBounds();
+            if (bounds.isEmpty()) return;
+            shape.set(bounds.left + pad, bounds.top + pad, bounds.right - pad, bounds.bottom - pad);
+            float side = (small ? 18f : 26f) * density, left = shape.left + (small ? 9f : 13f) * density;
+            tile.set(left, shape.centerY() - side / 2f, left + side, shape.centerY() + side / 2f);
+        }
+
+        private void fill(Canvas canvas, RectF at, float corner, int color) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(color);
+            paint.setAlpha(Color.alpha(color) * show / 255);
+            canvas.drawRoundRect(at, corner, corner, paint);
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            if (shape.right <= shape.left) return;
+            for (int i = SHADES; i > 0; i--) {
+                float out = pad * 0.8f * i / SHADES;
+                glow.set(shape.left - out * 0.7f, shape.top - out * 0.2f, shape.right + out * 0.7f, shape.bottom + out);
+                fill(canvas, glow, round + out * 0.7f, 0x0B000000);
+            }
+            fill(canvas, shape, round, FACE);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1f, density));
+            paint.setColor(0x1FFFFFFF);
+            paint.setAlpha(0x1F * show / 255);
+            glow.set(shape);
+            glow.inset(density * 0.5f, density * 0.5f);
+            canvas.drawRoundRect(glow, round, round, paint);
+            fill(canvas, tile, tile.width() / 2f, BADGE[kind]);
+            drawGlyph(canvas, GLYPH[kind]);
+        }
+
+        private void drawGlyph(Canvas canvas, int color) {
+            float x = tile.centerX(), y = tile.centerY(), unit = tile.width() / 22f;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeWidth(2.4f * unit);
+            paint.setColor(color);
+            paint.setAlpha(Color.alpha(color) * show / 255);
+            glyph.reset();
+            if (kind == DONE) {
+                glyph.moveTo(x - 5f * unit, y + 0.4f * unit);
+                glyph.lineTo(x - 1.4f * unit, y + 4f * unit);
+                glyph.lineTo(x + 5.4f * unit, y - 4f * unit);
+            } else if (kind == OFF) {
+                glyph.moveTo(x - 5f * unit, y);
+                glyph.lineTo(x + 5f * unit, y);
+            } else {
+                glyph.moveTo(x, y - 5.6f * unit);
+                glyph.lineTo(x, y + 0.8f * unit);
+                glyph.moveTo(x, y + 5.4f * unit);
+                glyph.lineTo(x, y + 5.5f * unit);
+            }
+            canvas.drawPath(glyph, paint);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            show = alpha;
+            invalidateSelf();
+        }
+
+        @Override
+        public void setColorFilter(ColorFilter filter) {
+            paint.setColorFilter(filter);
+            invalidateSelf();
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
         }
     }
 }
