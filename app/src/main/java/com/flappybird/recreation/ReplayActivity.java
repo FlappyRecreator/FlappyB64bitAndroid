@@ -3522,10 +3522,11 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
 
     private static final int[] RAY_STEPS = {22, 14, 9};
     private static final float[] SHARE = {1f, 1f, 0.75f};
+    private static final float SHARP_SIDE = 1260f;
     private static final int CHECK_FRAMES = 150;
     private static final int IDLE_FRAMES = 3600;
     private static final int DROPS = 900;
-    private static final int BOLT_POINTS = 6000;
+    private static final int BOLT_POINTS = 6000, ARC_POINTS = 1400;
     private static final String[] SPRITE_PARTS = {"aUv", "aStep", "aBox", "aRim", "aTint"};
     private static final int[] SPRITE_SIZES = {2, 2, 4, 4, 4};
     private static int rememberedTier;
@@ -3630,6 +3631,10 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "uniform float uFlash;\n"
             + "uniform vec2 uStrike;\n"
             + "uniform float uTime;\n"
+            + "uniform float uGain;\n"
+            + "uniform float uSunny;\n"
+            + "uniform float uSunSize;\n"
+            + "uniform float uHazy;\n"
             + "uniform float uClouds;\n"
             + "uniform vec2 uGround;\n"
             + "const vec3 SPARK = vec3(0.74, 0.84, 1.0);\n"
@@ -3673,16 +3678,16 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "  float calm = 1.0 - uWet * 0.8;\n"
             + "  float clear = 1.0;\n"
             + "  vec4 orb = vec4(0.0);\n"
-            + "  vec2 near_ = vec2((p.x - sun.x) / uTile * uGrid.x, (p.y - sun.y) / cell) + uSunArt;\n"
+            + "  vec2 near_ = vec2((p.x - sun.x) / uTile * uGrid.x, (p.y - sun.y) / cell) / uSunSize + uSunArt;\n"
             + "  if (near_.x > 0.0 && near_.x < uGrid.x && near_.y > 0.0) orb = layer(1.0, near_);\n"
-            + "  sky = mix(sky, orb.rgb * (0.94 + mix(0.12, 0.45, uNight) * uPower) * mix(vec3(1.0), vec3(0.4), uStorm), orb.a);\n"
-            + "  float disk = fall(0.0375, 0.0345, fromSun) * uDisk * (1.0 - uWet * 0.92);\n"
-            + "  sky = mix(sky, mix(uWarm, vec3(1.0), 0.45) * mix(1.02, 1.35, uNight), disk);\n"
+            + "  sky = mix(sky, orb.rgb * (0.94 + mix(0.12, 0.45, uGain) * uPower) * mix(vec3(1.0), vec3(0.4), uStorm), orb.a);\n"
+            + "  float disk = fall(0.0372 * uSunSize, 0.0348 * uSunSize, fromSun) * uDisk * (1.0 - uWet * 0.92);\n"
+            + "  sky = mix(sky, mix(uWarm, vec3(1.0), 0.45) * mix(1.02, 1.35, uGain) * (0.70 + 0.30 * uSunny) * (1.0 - 0.07 * smoothstep(0.012, 0.037, fromSun / uSunSize) * (1.0 - uNight)), disk);\n"
             + "  vec4 puff = texture2D(uSky, vec2(v.x, 1.0 - v.y));\n"
             + "  float hide = 1.0 - orb.a * (1.0 - max(uStorm, uWet * 0.8)) * 0.6;\n"
             + "  sky = sky * (1.0 - puff.a * hide) + puff.rgb * hide;\n"
             + "  clear = 1.0 - puff.a * 0.75;\n"
-            + "  sky += SPARK * uFlash * 0.07;\n"
+            + "  sky += SPARK * uFlash * 0.20;\n"
             + "  vec4 hit = vec4(0.0);\n"
             + "  float depth = 0.0;\n"
             + "  vec2 at = vec2(0.0);\n"
@@ -3709,21 +3714,21 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "    vec3 ambient = mix(vec3(0.60, 0.67, 0.78), vec3(0.42, 0.50, 0.70), uDim);\n"
             + "    ambient *= mix(1.0, 0.40, uStorm) * mix(1.0, 0.80, uWet);\n"
             + "    vec3 key = uWarm * uPower * calm * mix(0.55, 0.45, uNight);\n"
-            + "    c = hit.rgb * (ambient + key * (0.18 + mix(0.72, 0.95, uNight) * lit));\n"
-            + "    c += (hit.rgb * 0.5 + 0.2) * uWarm * (1.0 - a) * uPower * calm * mix(0.18, 0.34, uNight);\n"
+            + "    c = hit.rgb * (ambient + key * (0.18 + mix(0.72, 0.95, uGain) * lit));\n"
+            + "    c += (hit.rgb * 0.5 + 0.2) * uWarm * (1.0 - a) * uPower * calm * mix(0.18, 0.34, uGain);\n"
             + "    c *= 0.90 + 0.14 * (1.0 - up);\n"
             + "    float lamp = smoothstep(0.16, 0.42, hit.r - hit.b) * smoothstep(0.55, 0.85, hit.r) * max(uNight, uStorm * 0.8);\n"
             + "    c = mix(c, hit.rgb * 1.25, lamp * 0.85);\n"
             + "    float far = (5.0 - depth) / 3.0;\n"
             + "    float sink = smoothstep(0.52, 0.86, p.y / uSize.y);\n"
-            + "    float mist = clamp(far * (0.05 + 0.27 * sink) + uWet * (0.10 + 0.24 * far), 0.0, 0.82);\n"
+            + "    float mist = clamp((far * (0.05 + 0.27 * sink) + uWet * (0.10 + 0.24 * far)) * uHazy + max(uHazy - 1.0, 0.0) * 0.28 * (0.35 + far), 0.0, 0.88);\n"
             + "    vec3 air = mix(uFog, uWarm, clamp(aura * 0.9, 0.0, 0.7)) * mix(vec3(1.0), vec3(0.48, 0.54, 0.72), uDim);\n"
             + "    air = mix(air, vec3(0.13, 0.155, 0.205), uStorm);\n"
             + "    air = mix(air, vec3(light(air)) * vec3(0.86, 0.93, 1.0), uWet * 0.6 * (1.0 - uStorm));\n"
             + "    c = mix(c, air + SPARK * uFlash * 0.35, mist * (1.0 - lamp * 0.7));\n"
             + "    vec2 bolt = (uStrike * uSize - p) / uSize.y;\n"
             + "    float edge = 1.0 - layer(depth, at + normalize(bolt + vec2(0.0, -0.6)) * 1.6 * uGrid.y / 256.0).a;\n"
-            + "    c += (hit.rgb * 0.6 + 0.1) * SPARK * uFlash * (0.28 + 1.3 * edge) * exp(-length(bolt) * 0.8);\n"
+            + "    c += (hit.rgb * 0.95 + 0.10) * SPARK * uFlash * (0.62 + 1.6 * edge) * exp(-length(bolt) * 0.55);\n"
             + "    c = mix(sky, c, cover);\n"
             + "    clear *= 1.0 - cover;\n"
             + "  }\n"
@@ -3750,6 +3755,9 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "uniform vec2 uStrike;\n"
             + "uniform float uTime;\n"
             + "uniform float uClouds;\n"
+            + "uniform float uGain;\n"
+            + "uniform float uSunny;\n"
+            + "uniform float uPuffs;\n"
             + "uniform vec2 uGround;\n"
             + "const vec3 SPARK = vec3(0.74, 0.84, 1.0);\n"
             + "float light(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\n"
@@ -3770,7 +3778,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "  vec2 q = vec2(p.x + uScroll * 0.16 * uDepth, p.y + uLook * uDepth * uSize.y * 0.003) / uSize.y;\n"
             + "  vec2 c = vec2(q.x, q.y * (1.0 + 1.6 * high) * 1.5);\n"
             + "  float t = uTime * (1.0 + 2.6 * uStorm);\n"
-            + "  float edge = mix(mix(0.53, 0.44, uWet), 0.24, uStorm) + 0.10 * abs(high - 0.38) * (1.0 - uStorm);\n"
+            + "  float edge = mix(mix(0.53, 0.44, uWet), 0.24, uStorm) + 0.10 * abs(high - 0.38) * (1.0 - uStorm) - (uPuffs - 1.0) * 0.17 * (1.0 - uStorm);\n"
             + "  float d = cover(c, t);\n"
             + "  float mass = smoothstep(edge, edge + mix(0.16, 0.42, uStorm), d) * uClouds;\n"
             + "  float heavy = max(uStorm, uWet * 0.86) * uClouds;\n"
@@ -3791,12 +3799,12 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "  vec3 dull = mix(vec3(0.36, 0.43, 0.50), vec3(0.80, 0.86, 0.90), clamp(glow * 1.1 + 0.16 * high, 0.0, 1.0)) * mix(vec3(1.0), vec3(0.25, 0.30, 0.42), max(uNight, uDim));\n"
             + "  puff = mix(puff, dull, uWet * 0.86 * (1.0 - uStorm));\n"
             + "  float strike = length((p - uStrike * uSize) / uSize.y * vec2(1.0, 0.8));\n"
-            + "  vec3 burst = SPARK * vec3(0.86, 0.94, 1.0) * uFlash * (0.16 + 1.10 * exp(-strike * 3.6)) * (0.22 + 1.0 * d * glow);\n"
-            + "  puff += burst * clamp(1.05 - light(puff), 0.25, 1.0);\n"
+            + "  vec3 burst = SPARK * vec3(0.86, 0.94, 1.0) * uFlash * (0.34 + 1.45 * exp(-strike * 3.2)) * (0.26 + 1.05 * d * glow);\n"
+            + "  puff += burst * clamp(1.10 - light(puff), 0.32, 1.0);\n"
             + "  float low = 1.0 - smoothstep(0.62, 0.95, high) * (1.0 - max(uStorm * 0.75, uWet * 0.55));\n"
             + "  mass *= low * mix(0.88, 0.97, uStorm);\n"
-            + "  vec3 halo = uWarm * (exp(-fromSun * 3.2) * mix(0.085, 0.17, uNight) + exp(-fromSun * 13.0) * mix(0.22, 0.42, uNight)) * uPower * calm;\n"
-            + "  halo *= clamp(1.35 - light(sky) * 1.10 + exp(-fromSun * 9.0) * 0.4, 0.2, 1.0) * (1.0 - mass * 0.8);\n"
+            + "  vec3 halo = uWarm * (exp(-fromSun * 3.2) * mix(0.085, 0.17, uGain) + exp(-fromSun * 13.0) * mix(0.22, 0.42, uGain) + exp(-fromSun * 21.0) * 0.55 * (1.0 - uGain)) * uPower * calm;\n"
+            + "  halo *= uSunny * clamp(1.35 - light(sky) * 1.10 + exp(-fromSun * 9.0) * 0.4, 0.2, 1.0) * (1.0 - mass * 0.8);\n"
             + "  float grain = (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 200.0;\n"
             + "  gl_FragColor = vec4(clamp(puff, 0.0, 1.0) * mass + halo + grain, mass);\n"
             + "}\n";
@@ -3872,6 +3880,8 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "uniform vec4 uMix;\n"
             + "uniform vec4 uGrade;\n"
             + "uniform float uLamp;\n"
+            + "uniform float uGain;\n"
+            + "uniform vec4 uBlast;\n"
             + "const vec3 SPARK = vec3(0.74, 0.84, 1.0);\n"
             + "vec4 back(vec2 p) { return texture2D(uBack, vec2(p.x, 1.0 - p.y)); }\n"
             + "float light(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\n"
@@ -3897,6 +3907,19 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "  vec2 one = 1.0 / uSize;\n"
             + "  float bead_ = 0.0;\n"
             + "  float gleam = 0.0;\n"
+            + "  float ring = 0.0;\n"
+            + "  float burst = 0.0;\n"
+            + "  if (uBlast.w > 0.0) {\n"
+            + "    vec2 off = (p - uBlast.xy) / uSize.y;\n"
+            + "    float r = length(off);\n"
+            + "    float life = max(0.0, 1.0 - uBlast.z / 0.85);\n"
+            + "    float front_ = (r - 0.05 - 1.35 * (1.0 - exp(-uBlast.z * 2.2))) / 0.055;\n"
+            + "    ring = exp(-front_ * front_) * life * life * min(1.0, uBlast.w);\n"
+            + "    burst = (exp(-uBlast.z * 5.0) + 0.75 * step(0.16, uBlast.z) * exp(-(uBlast.z - 0.16) * 6.5)) * uBlast.w;\n"
+            + "    burst = burst * (0.20 + 1.35 * exp(-r * 4.2)) + 0.30 * uBlast.w * exp(-r * 11.0) * max(0.0, 1.0 - uBlast.z / 2.2);\n"
+            + "    s -= off / max(r, 0.01) * ring * 0.028 * vec2(uSize.y / uSize.x, 1.0);\n"
+            + "    p = s * uSize;\n"
+            + "  }\n"
             + "#ifdef LENS\n"
             + "  vec2 q = p / uSize.y;\n"
             + "  vec3 drop = bead(q * 5.0, uTime);\n"
@@ -3932,7 +3955,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "  vec3 bolt = normalize(vec3((uStrike * uSize - p) / uSize.y, 0.45));\n"
             + "  vec3 fill_ = mix(mix(vec3(0.62, 0.66, 0.72), vec3(0.34, 0.41, 0.60), uNight), vec3(0.35, 0.40, 0.49), uStorm);\n"
             + "  vec3 key = uWarm * uPower * mix(1.0, 0.62, uNight) * day;\n"
-            + "  vec3 body = near * (fill_ + key * mix(0.36, 0.52, uNight) + SPARK * uFlash * 0.7);\n"
+            + "  vec3 body = near * (fill_ + key * mix(0.36, 0.52, uGain) + SPARK * uFlash * 0.7);\n"
             + "  vec3 shine = vec3(0.0);\n"
             + "  float ground = 0.0;\n"
             + "#ifndef CALM\n"
@@ -3962,7 +3985,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "          float foot = 1.0 - 0.42 * exp(-max(-side, 0.0) / (unit * 16.0)) * uMix.z;\n"
             + "          float mouth = 1.0 - 0.30 * smoothstep(0.0, uSize.y * 0.55, past) * uMix.z;\n"
             + "          float flash = max(dot(normal, bolt), 0.0);\n"
-            + "          body = near * (fill_ * (0.62 + 0.38 * normal.z) + key * wrap * mix(0.50, 0.92, uNight) + SPARK * uFlash * (0.20 + 0.85 * flash)) * under * foot * mouth;\n"
+            + "          body = near * (fill_ * (0.62 + 0.38 * normal.z) + key * wrap * mix(0.50, 0.92, uGain) + SPARK * uFlash * (0.20 + 0.85 * flash)) * under * foot * mouth;\n"
             + "          float fresnel = pow(1.0 - normal.z, 2.5);\n"
             + "          vec2 mirror = vec2((pipe.x + sign(bend) * half_ * (1.0 + 5.0 * (1.0 - normal.z))) * one.x, s.y);\n"
             + "          body = mix(body, back(mirror).rgb * 1.08, fresnel * (0.42 + 0.30 * uWet) * uMix.w);\n"
@@ -3970,7 +3993,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "          gap /= uBird.z * vec2(1.25, 1.05);\n"
             + "          body *= 1.0 - 0.34 * exp(-dot(gap, gap) * 1.5) * uMix.z * uPower * day;\n"
             + "          float gloss = pow(max(dot(normal, halfway), 0.0), 60.0);\n"
-            + "          shine += uWarm * gloss * (mix(0.26, 0.50, uNight) + 0.35 * uWet) * under * uPower * mix(day, 1.0, 0.3);\n"
+            + "          shine += uWarm * gloss * (mix(0.26, 0.50, uGain) + 0.35 * uWet) * under * uPower * mix(day, 1.0, 0.3);\n"
             + "          shine += SPARK * pow(max(dot(normal, normalize(bolt + vec3(0.0, 0.0, 1.0))), 0.0), 26.0) * uFlash * 0.55;\n"
             + "          float bevel = head * (fall(unit * 2.0, 0.0, past) + 0.6 * fall(unit * 2.0, 0.0, uHeadSize.x - past));\n"
             + "          shine += uWarm * bevel * 0.16 * (0.3 + lit) * uPower;\n"
@@ -3989,14 +4012,14 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "    vec2 flat_ = fromBird * 0.72;\n"
             + "    vec3 normal = normalize(vec3(flat_, sqrt(max(0.10, 1.0 - dot(flat_, flat_)))));\n"
             + "    float wrap = max(dot(normal, lamp) * 0.72 + 0.28, 0.0);\n"
-            + "    vec3 plump = near * (fill_ * (0.94 + 0.42 * uStorm + 0.18 * uNight) + key * wrap * mix(0.40, 0.82, uNight) + SPARK * uFlash * (0.3 + 1.2 * max(dot(normal, bolt), 0.0)));\n"
+            + "    vec3 plump = near * (fill_ * (0.94 + 0.42 * uStorm + 0.18 * uNight) + key * wrap * mix(0.40, 0.82, uGain) + SPARK * uFlash * (0.3 + 1.2 * max(dot(normal, bolt), 0.0)));\n"
             + "    float over = fall(1.7, 1.2, reach);\n"
             + "    body = mix(body, plump, over);\n"
-            + "    shine += uWarm * pow(max(dot(normal, halfway), 0.0), 24.0) * mix(0.10, 0.26, uNight) * uPower * over;\n"
+            + "    shine += uWarm * pow(max(dot(normal, halfway), 0.0), 24.0) * mix(0.10, 0.26, uGain) * uPower * over;\n"
             + "  }\n"
             + "  if (inGround > 0.5) {\n"
             + "    float skim = 1.0 - smoothstep(0.0, 0.85, depth);\n"
-            + "    body = near * (fill_ * (0.80 + 0.20 * skim) + key * (mix(0.16, 0.24, uNight) + mix(0.26, 0.36, uNight) * skim) + SPARK * uFlash * 0.75 * skim);\n"
+            + "    body = near * (fill_ * (0.80 + 0.20 * skim) + key * (mix(0.16, 0.24, uGain) + mix(0.26, 0.36, uGain) * skim) + SPARK * uFlash * 0.75 * skim);\n"
             + "    float high = clamp(-(uBird.y - uGround.x) * uGround.y / tall, 0.0, 1.0);\n"
             + "    vec2 spot = vec2(p.x - uBird.x - (uBird.x - sun.x) / uSize.y * (high * tall * 0.30 + side), side - unit * 13.0);\n"
             + "    spot /= vec2(uBird.z * (1.05 + 1.2 * high), uBird.z * (0.30 + 0.30 * high));\n"
@@ -4019,9 +4042,9 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "  if (f.a > 0.02 && inGround < 0.5) {\n"
             + "    float open = 1.0 - front(s + toSun * one * unit * 1.7).a;\n"
             + "    float back_ = 1.0 - front(s + normalize(bolt.xy + 0.001) * one * unit * 1.9).a;\n"
-            + "    float keep = smoothstep(0.24, 0.62, light(near));\n"
-            + "    shine += uWarm * open * mix(0.16, 0.40, uNight) * keep * uPower * day;\n"
-            + "    shine += SPARK * back_ * uFlash * 0.95;\n"
+            + "    float keep = smoothstep(0.24, 0.62, light(near)) * smoothstep(0.5, 0.95, f.a);\n"
+            + "    shine += uWarm * open * mix(0.16, 0.40, uGain) * keep * uPower * day;\n"
+            + "    shine += SPARK * back_ * uFlash * 0.95 * smoothstep(0.75, 1.0, f.a);\n"
             + "  }\n"
             + "#endif\n"
             + "  c = far * (1.0 - f.a) + (body + shine) * f.a;\n"
@@ -4030,12 +4053,15 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "  vec4 air = texture2D(uGlow, vec2(s.x, 1.0 - s.y));\n"
             + "  float beams = air.a;\n"
             + "  vec3 room = clamp(1.22 - c, 0.0, 1.0);\n"
-            + "  c += uWarm * room * beams * uPower * day * (1.0 - 0.45 * f.a) * mix(0.24, 0.39, uNight) * uMix.x;\n"
-            + "  c += air.rgb * room * (0.42 + 1.38 * uNight + 1.28 * uStorm * (1.0 - uNight)) * uMix.y;\n"
+            + "  c += uWarm * room * beams * uPower * day * (1.0 - 0.45 * f.a) * mix(0.24, 0.39, uGain) * uMix.x;\n"
+            + "  c += air.rgb * room * (0.42 + 1.38 * uNight + 1.28 * uStorm * (1.0 - uNight) + 0.62 * uGain * (1.0 - uNight)) * uMix.y * (1.0 - 0.62 * min(1.0, uFlash + burst * 0.7));\n"
             + "#ifdef LENS\n"
             + "  c = mix(c, c * (0.82 + 0.35 * smoothstep(-0.6, 0.8, drop.y)), bead_ * 0.7);\n"
             + "  c += (vec3(0.30) + SPARK * uFlash * 0.4) * gleam;\n"
             + "#endif\n"
+            + "  float column = abs(p.x - uStrike.x * uSize.x) / uSize.y;\n"
+            + "  c *= 1.0 + uFlash * (0.30 + 0.42 * exp(-column * 2.6)) + burst * 0.85;\n"
+            + "  c += SPARK * (uFlash * (0.035 + 0.09 * exp(-column * 4.0)) + burst * 0.62 + ring * 0.55);\n"
             + "  c = max(c, 0.0) * uLamp;\n"
             + "  c = mix(vec3(light(c)), c, uGrade.x);\n"
             + "  c *= mix(vec3(1.0), vec3(1.07, 1.0, 0.90), uGrade.z);\n"
@@ -4221,10 +4247,14 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "uniform float uShow;\n"
             + "void main() {\n"
             + "  float x = abs(q.x);\n"
-            + "  float core = fall(0.13, 0.05, x);\n"
-            + "  float glow = exp(-x * x * 14.0) * 0.42 + exp(-x * 4.5) * 0.20 * (1.0 - x);\n"
+            + "  float core = fall(0.115, 0.045, x);\n"
+            + "  float glow = exp(-x * x * 26.0) * 0.85 + exp(-x * 4.2) * 0.42 * (1.0 - x) * (1.0 - x);\n"
             + "  float show = uShow * q.z;\n"
-            + "  gl_FragColor = vec4((vec3(1.0) * core * 1.3 + vec3(0.48, 0.62, 1.0) * glow) * show, 1.0);\n"
+            + "  if (q.y > 0.5) {\n"
+            + "    core = 0.0;\n"
+            + "    glow = (exp(-x * x * 14.0) * 0.75 + 0.30 * (1.0 - x)) * (1.0 - x) * (1.0 - x);\n"
+            + "  }\n"
+            + "  gl_FragColor = vec4((vec3(1.0) * core * 1.8 + vec3(0.50, 0.63, 1.0) * glow) * show, 1.0);\n"
             + "}\n";
 
     private static final class Kit {
@@ -4283,8 +4313,11 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
     private final int[] artShown = {Integer.MIN_VALUE, Integer.MIN_VALUE};
     private int outWide, outTall;
     private int builtTier = -1;
-    private int shownFrames, builtPages = -1, turnNumber, crestRow;
-    private int boltPoints, boltSerial = -1;
+    private int beat, shownFrames, builtPages = -1, turnNumber, crestRow;
+    private final float[] path = new float[160];
+    private int boltPoints, boltSerial = -1, arcPoints, arcTurn = -1, poured;
+    private final FloatBuffer arcMesh = direct(ARC_POINTS * 6);
+    private FloatBuffer pour;
     private float boltTime = -99f, strikeX = 0.5f, strikeY = 0.1f;
     private boolean noRain, noDust, noBolt;
     private final float[] span = new float[LightScene.PIPES * 2 + 2];
@@ -4299,7 +4332,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
     private final HashMap<Integer, Bitmap> art = new HashMap<>();
     private final HashMap<Integer, Integer> crests = new HashMap<>();
     private final HashSet<Integer> asking = new HashSet<>();
-    private int sizedTier = -1;
+    private int sizedTier = -1, sizedFor = -1;
     private int asked, missed, settle;
 
     private static final class Skin {
@@ -4359,10 +4392,14 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
     public Canvas begin(int width, int height) {
         if (broken || width <= 0 || height <= 0) return null;
         int now = quality();
-        if (sizedTier != now) {
-            sizedTier = now;
-            if (SHARE[now] >= 1f) getHolder().setSizeFromLayout();
-            else getHolder().setFixedSize(Math.max(8, Math.round(width * SHARE[now])), Math.max(8, Math.round(height * SHARE[now])));
+        float share = SHARE[now];
+        if (filling.scene.quality != 1) share *= Math.min(1f, SHARP_SIDE / Math.min(width, height));
+        int wanted = share >= 1f ? -1 : Math.max(8, Math.round(width * share)) * 16384 + Math.max(8, Math.round(height * share));
+        sizedTier = now;
+        if (sizedFor != wanted) {
+            sizedFor = wanted;
+            if (wanted < 0) getHolder().setSizeFromLayout();
+            else getHolder().setFixedSize(wanted / 16384, wanted % 16384);
         }
         pen.open(filling);
         return pen;
@@ -4623,6 +4660,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
     private void makePages(int now) {
         if (builtPages == now) return;
         builtPages = now;
+        beat = 0;
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
         for (int i = 0; i < PAGES; i++) {
             int shrink = i == BACK && now > 0 ? 2 : SHRINK[i];
@@ -4880,22 +4918,37 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         boltTime = s.time;
         Random dice = new Random(boltSerial * 31L + 5L);
         boltMesh.clear();
-        boltPoints = 0;
-        float lowest = 1f;
+        pour = boltMesh;
+        poured = 0;
+        boolean hit = s.hitPower > 0f && s.hitAge < 0.4f;
+        float broad = hit ? 1.9f : 1.45f;
+        int stops = 0;
+        for (int i = 0; i < s.boltCount && stops < path.length / 2 - 1; i++) {
+            float x1 = s.bolts[i * 4], y1 = s.bolts[i * 4 + 1];
+            if (i > 0 && (Math.abs(x1 - path[stops * 2 - 2]) > 0.5f || Math.abs(y1 - path[stops * 2 - 1]) > 0.5f)) continue;
+            if (i == 0) {
+                path[0] = x1;
+                path[1] = y1;
+                stops = 1;
+            }
+            path[stops * 2] = s.bolts[i * 4 + 2];
+            path[stops * 2 + 1] = s.bolts[i * 4 + 3];
+            stops++;
+        }
+        ribbon(stops, s.unit * (hit ? 64f : 42f), 1f, 1f);
         for (int i = 0; i < s.boltCount; i++) {
             float x1 = s.bolts[i * 4], y1 = s.bolts[i * 4 + 1], x2 = s.bolts[i * 4 + 2], y2 = s.bolts[i * 4 + 3];
             if (i == 0) strikeX = (x1 + x2) / 2f / s.width;
-            lowest = Math.max(lowest, y2);
             boolean branch = i + 1 < s.boltCount && s.bolts[i * 4 + 4] == x1 && s.bolts[i * 4 + 5] == y1;
             branch |= i > 0 && s.bolts[i * 4 - 2] != x1;
-            crackle(dice, x1, y1, x2, y2, s.unit * (branch ? 7f : 15f), branch ? 0.55f : 1f, 5);
+            crackle(dice, x1, y1, x2, y2, s.unit * broad * (branch ? 7f : 15f), branch ? 0.55f : 1f, 5);
             if (dice.nextFloat() < 0.55f) {
                 float length = (0.5f + dice.nextFloat()) * (float) Math.hypot(x2 - x1, y2 - y1);
                 double angle = Math.atan2(y2 - y1, x2 - x1) + (dice.nextFloat() - 0.5f) * 2.0;
                 float x = x2, y = y2;
                 for (int k = 0; k < 3; k++) {
                     float nx = x + (float) Math.cos(angle) * length * 0.5f, ny = y + (float) Math.sin(angle) * length * 0.5f;
-                    crackle(dice, x, y, nx, ny, s.unit * (5.5f - k * 1.4f), 0.5f - k * 0.13f, 4);
+                    crackle(dice, x, y, nx, ny, s.unit * broad * (5.5f - k * 1.4f), 0.5f - k * 0.13f, 4);
                     angle += (dice.nextFloat() - 0.5f) * 1.2;
                     x = nx;
                     y = ny;
@@ -4903,36 +4956,65 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             }
         }
         strikeY = 0.24f;
+        boltPoints = poured;
         boltMesh.position(0);
     }
 
     private void crackle(Random dice, float x1, float y1, float x2, float y2, float width, float show, int cuts) {
         float length = Math.max(0.01f, (float) Math.hypot(x2 - x1, y2 - y1));
         float acrossX = -(y2 - y1) / length, acrossY = (x2 - x1) / length;
-        float fromX = x1, fromY = y1;
+        path[0] = x1;
+        path[1] = y1;
         for (int i = 1; i <= cuts; i++) {
             float t = i / (float) cuts;
             float jolt = i == cuts ? 0f : (dice.nextFloat() - 0.5f) * length * 0.22f;
-            float toX = x1 + (x2 - x1) * t + acrossX * jolt, toY = y1 + (y2 - y1) * t + acrossY * jolt;
-            if (boltPoints + 6 > BOLT_POINTS) return;
-            float span = Math.max(0.01f, (float) Math.hypot(toX - fromX, toY - fromY));
-            float ux = (toX - fromX) / span, uy = (toY - fromY) / span;
-            float ax = fromX - ux * width * 0.12f, ay = fromY - uy * width * 0.12f, bx = toX + ux * width * 0.12f, by = toY + uy * width * 0.12f;
-            float ox = -uy * width, oy = ux * width;
-            corner(ax - ox, ay - oy, -1f, show);
-            corner(ax + ox, ay + oy, 1f, show);
-            corner(bx - ox, by - oy, -1f, show);
-            corner(bx - ox, by - oy, -1f, show);
-            corner(ax + ox, ay + oy, 1f, show);
-            corner(bx + ox, by + oy, 1f, show);
-            fromX = toX;
-            fromY = toY;
+            path[i * 2] = x1 + (x2 - x1) * t + acrossX * jolt;
+            path[i * 2 + 1] = y1 + (y2 - y1) * t + acrossY * jolt;
+        }
+        ribbon(cuts + 1, width, show, 0f);
+    }
+
+    private void ribbon(int count, float width, float show, float soft) {
+        if (count < 2 || (poured + (count - 1) * 6) * 6 > pour.capacity()) return;
+        float lastX = 0f, lastY = 0f, lastOx = 0f, lastOy = 0f;
+        for (int i = 0; i < count; i++) {
+            float x = path[i * 2], y = path[i * 2 + 1];
+            int before = Math.max(0, i - 1), after = Math.min(count - 1, i + 1);
+            float inX = x - path[before * 2], inY = y - path[before * 2 + 1], outX = path[after * 2] - x, outY = path[after * 2 + 1] - y;
+            float inLong = Math.max(0.01f, (float) Math.hypot(inX, inY)), outLong = Math.max(0.01f, (float) Math.hypot(outX, outY));
+            float ux = inX / inLong + outX / outLong, uy = inY / inLong + outY / outLong;
+            float size = (float) Math.hypot(ux, uy);
+            if (i == 0 || i == count - 1) {
+                size = 2f;
+                ux = i == 0 ? outX / outLong : inX / inLong;
+                uy = i == 0 ? outY / outLong : inY / inLong;
+            } else if (size < 0.2f) {
+                ux = inX / inLong;
+                uy = inY / inLong;
+            } else {
+                ux /= size;
+                uy /= size;
+            }
+            float tuck = width * Math.max(0.3f, Math.min(1f, size * size / 4f + 0.1f));
+            float ox = -uy * tuck, oy = ux * tuck;
+            if (i > 0) {
+                corner(lastX - lastOx, lastY - lastOy, -1f, soft, show);
+                corner(lastX + lastOx, lastY + lastOy, 1f, soft, show);
+                corner(x - ox, y - oy, -1f, soft, show);
+                corner(x - ox, y - oy, -1f, soft, show);
+                corner(lastX + lastOx, lastY + lastOy, 1f, soft, show);
+                corner(x + ox, y + oy, 1f, soft, show);
+            }
+            lastX = x;
+            lastY = y;
+            lastOx = ox;
+            lastOy = oy;
         }
     }
 
-    private void corner(float x, float y, float side, float show) {
-        boltMesh.put(x).put(y).put(side).put(0f).put(show).put(0f);
-        boltPoints++;
+    private void corner(float x, float y, float side, float soft, float show) {
+        pour.put(x).put(y).put(side).put(soft).put(show).put(0f);
+        poured++;
     }
 
     private static float pulse(float age, float at, float size, float fade) {
@@ -4942,7 +5024,8 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
     private float boltShow(LightScene s) {
         float age = s.time - boltTime;
         if (age < 0f || age > 1f || boltPoints == 0) return 0f;
-        return Math.min(1.25f, pulse(age, 0f, 1.1f, 8.5f) + pulse(age, 0.19f, 0.70f, 7f));
+        float hold = s.hitPower > 0f && s.hitAge < 1.2f ? 0.55f : 1f;
+        return Math.min(1.5f, pulse(age, 0f, 1.3f, 7.5f * hold) + pulse(age, 0.19f, 0.85f, 6.5f * hold));
     }
 
     private float flash(LightScene s, float struck) {
@@ -4954,7 +5037,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             Random dice = new Random(turn * 7919L + 3L);
             if (dice.nextFloat() < 0.62f) {
                 float at = dice.nextFloat() * 1.4f;
-                float sheet = pulse(part, at, 0.36f, 4.5f);
+                float sheet = pulse(part, at, 0.46f, 4.2f);
                 if (sheet > glow) {
                     strikeX = dice.nextFloat();
                     strikeY = 0.08f + 0.22f * dice.nextFloat();
@@ -4962,7 +5045,8 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
                 }
             }
         }
-        return glow * s.flashSize;
+        glow *= s.flashSize;
+        return glow * 1.12f / (1f + 0.5f * glow);
     }
 
     private void paint(LightScene s, boolean lens) {
@@ -4977,31 +5061,38 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         }
         float flash = flash(s, struck);
 
+        float floor = s.groundSide > 0f ? Math.min(1f, s.groundY / s.height + 0.012f) : Math.max(0f, s.groundY / s.height - 0.012f);
+        beat++;
+        boolean all = beat < 6 || flash > 0.02f || s.blur > 0.01f;
         use(clouds, SKY);
-        {
-            clouds.bind("uNoise", 1, noiseTexture);
-            clouds.set("uSize", s.width, s.height);
-            clouds.set("uScroll", s.scroll);
-            clouds.set("uDepth", s.depth);
-            clouds.set("uLook", s.look);
-            clouds.set("uSun", s.sunX, s.sunSideY());
-            clouds.set("uWarm", s.warm[0], s.warm[1], s.warm[2]);
-            clouds.set("uFog", s.fog[0], s.fog[1], s.fog[2]);
-            clouds.set("uTop", s.top[0], s.top[1], s.top[2]);
-            clouds.set("uPower", s.power);
-            clouds.set("uNight", s.night);
-            clouds.set("uDim", s.dim);
-            clouds.set("uStorm", s.storm);
-            clouds.set("uWet", s.wet);
-            clouds.set("uFlash", flash);
-            clouds.set("uStrike", strikeX, strikeY);
-            clouds.set("uTime", s.time);
-            clouds.set("uClouds", s.clouds);
-            clouds.set("uGround", s.groundY, s.groundSide);
-            fill();
-        }
+        trim(SKY, floor, s.groundSide > 0f);
+        clouds.bind("uNoise", 1, noiseTexture);
+        clouds.set("uSize", s.width, s.height);
+        clouds.set("uScroll", s.scroll);
+        clouds.set("uDepth", s.depth);
+        clouds.set("uLook", s.look);
+        clouds.set("uSun", s.sunX, s.sunSideY());
+        clouds.set("uWarm", s.warm[0], s.warm[1], s.warm[2]);
+        clouds.set("uFog", s.fog[0], s.fog[1], s.fog[2]);
+        clouds.set("uTop", s.top[0], s.top[1], s.top[2]);
+        clouds.set("uPower", s.power);
+        clouds.set("uNight", s.night);
+        clouds.set("uDim", s.dim);
+        clouds.set("uStorm", s.storm);
+        clouds.set("uWet", s.wet);
+        clouds.set("uFlash", flash);
+        clouds.set("uStrike", strikeX, strikeY);
+        clouds.set("uTime", s.time);
+        clouds.set("uClouds", s.clouds);
+        clouds.set("uGain", Math.max(s.night, s.boost));
+        clouds.set("uSunny", s.sunny);
+        clouds.set("uPuffs", s.puffs);
+        clouds.set("uGround", s.groundY, s.groundSide);
+        fill();
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
 
         use(backdrop, BACK);
+        trim(BACK, floor, s.groundSide > 0f);
         backdrop.bind("uArt", 1, artTextures[0]);
         backdrop.bind("uSky", 2, textures[SKY]);
         float gridWide = artShown[1] >> 16, gridTall = artShown[1] & 0xFFFF;
@@ -5028,8 +5119,13 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         backdrop.set("uFlash", flash);
         backdrop.set("uStrike", strikeX, strikeY);
         backdrop.set("uTime", s.time);
+        backdrop.set("uGain", Math.max(s.night, s.boost));
+        backdrop.set("uSunny", s.sunny);
+        backdrop.set("uSunSize", s.sunSize);
+        backdrop.set("uHazy", s.haze);
         backdrop.set("uGround", s.groundY, s.groundSide);
         fill();
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
         if (struck > 0.02f) drawBolts(s, struck);
         boolean falling = (s.wet > 0.01f || s.snow > 0.01f) && buildWeather();
         if (falling) {
@@ -5043,21 +5139,24 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         bright.set("uKnee", 0.80f - 0.14f * s.night - 0.10f * s.storm);
         fill();
 
-
-        use(beams, RAYS);
-        beams.bind("uArt", 1, textures[GLOW]);
-        beams.bind("uBack", 2, textures[BACK]);
-        beams.set("uSun", s.sunX, s.sunY);
-        beams.set("uShape", wide[RAYS], tall[RAYS]);
-        beams.set("uShift", s.time * 0.22f);
-        fill();
-        blur(RAYS, RAYS_SWAP, 1f);
+        if (all || beat % 2 == 0) {
+            use(beams, RAYS);
+            beams.bind("uArt", 1, textures[GLOW]);
+            beams.bind("uBack", 2, textures[BACK]);
+            beams.set("uSun", s.sunX, s.sunY);
+            beams.set("uShape", wide[RAYS], tall[RAYS]);
+            beams.set("uShift", s.time * 0.22f);
+            fill();
+            blur(RAYS, RAYS_SWAP, 1f);
+        }
 
         blur(GLOW, GLOW_SWAP, 1f);
-        shrink(GLOW, HAZE);
-        blur(HAZE, HAZE_SWAP, 1.3f);
-        shrink(HAZE, WIDE);
-        blur(WIDE, WIDE_SWAP, 1.5f);
+        if (all || beat % 2 == 1) {
+            shrink(GLOW, HAZE);
+            blur(HAZE, HAZE_SWAP, 1.3f);
+            shrink(HAZE, WIDE);
+            blur(WIDE, WIDE_SWAP, 1.5f);
+        }
 
         use(blend, GLOW_SWAP);
         blend.bind("uGlow", 1, textures[GLOW]);
@@ -5072,6 +5171,10 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         }
         if (s.blur < 0.99f) {
             finish(s, lens, flash, 0, outWide, outTall);
+            if (s.hitPower > 0f && s.flashSize > 0.01f) {
+                if (struck > 0.02f && s.hitAge < 1.2f) drawBolts(s, struck);
+                drawArcs(s);
+            }
             if (!falling && s.dust > 0.01f && builtTier < 2) {
                 drawDust(s);
                 GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, corners);
@@ -5098,23 +5201,57 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         GLES20.glDisableVertexAttribArray(0);
     }
 
+    private void drawArcs(LightScene s) {
+        float left = 1f - s.hitAge / 2.1f;
+        if (s.hitPower <= 0f || left <= 0f || s.birdSize <= 0f) return;
+        int turn = (int) (s.time * 22f);
+        if (turn != arcTurn) {
+            arcTurn = turn;
+            Random dice = new Random(turn * 91L + 7L);
+            arcMesh.clear();
+            pour = arcMesh;
+            poured = 0;
+            int count = Math.round((3f + 4f * left) * Math.min(1.5f, s.hitPower));
+            for (int i = 0; i < count; i++) {
+                double angle = dice.nextFloat() * Math.PI * 2.0;
+                float x = s.birdX + (float) Math.cos(angle) * s.birdSize * 0.7f, y = s.birdY + (float) Math.sin(angle) * s.birdSize * 0.6f;
+                float step = s.birdSize * (0.55f + 1.1f * dice.nextFloat()) * (0.6f + 0.6f * left);
+                for (int k = 0; k < 3; k++) {
+                    angle += (dice.nextFloat() - 0.5f) * 1.5;
+                    float nx = x + (float) Math.cos(angle) * step, ny = y + (float) Math.sin(angle) * step;
+                    crackle(dice, x, y, nx, ny, s.unit * (9f - k * 2.4f), 0.95f - k * 0.25f, 4);
+                    x = nx;
+                    y = ny;
+                }
+            }
+            arcPoints = poured;
+            arcMesh.position(0);
+        }
+        drawMesh(s, arcMesh, arcPoints, Math.min(1f, left * 1.6f) * Math.min(1.3f, 0.3f + s.flashSize));
+    }
+
     private void drawBolts(LightScene s, float show) {
+        drawMesh(s, boltMesh, boltPoints, show * Math.min(1.35f, 0.35f + s.flashSize * 0.8f));
+    }
+
+    private void drawMesh(LightScene s, FloatBuffer mesh, int points, float show) {
+        if (points <= 0 || show <= 0.01f) return;
         if (bolt == null && !noBolt) bolt = kit(BOLT_V, BOLT_F);
         noBolt = bolt == null;
         if (noBolt) return;
         GLES20.glUseProgram(bolt.id);
         bolt.set("uSize", s.width, s.height);
-        bolt.set("uShow", show * Math.min(1f, 0.35f + s.flashSize));
+        bolt.set("uShow", show);
         GLES20.glEnable(GLES20.GL_BLEND);
         GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE);
         GLES20.glColorMask(true, true, true, false);
-        boltMesh.position(0);
-        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 24, boltMesh);
+        mesh.position(0);
+        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 24, mesh);
         GLES20.glEnableVertexAttribArray(1);
-        FloatBuffer sides = boltMesh.duplicate();
+        FloatBuffer sides = mesh.duplicate();
         sides.position(2);
         GLES20.glVertexAttribPointer(1, 4, GLES20.GL_FLOAT, false, 24, sides.slice());
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, boltPoints);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, points);
         GLES20.glDisableVertexAttribArray(1);
         GLES20.glColorMask(true, true, true, true);
         GLES20.glDisable(GLES20.GL_BLEND);
@@ -5158,7 +5295,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         if (s.snow > 0f) rain.set("uTint", 0.96f - 0.22f * s.night, 0.98f - 0.16f * s.night, 1f);
         else tint(rain, s, flash, 1.12f);
         float broad = Math.max(1f, s.width / (float) s.height * 1.3f);
-        float share = (s.snow > 0f ? 0.34f : s.storm > 0.5f ? 0.72f : 0.44f) * Math.min(1.35f, broad) * (near ? 0.62f : 0.85f) * (s.heavy ? 1.3f : 1f) * (builtTier == 2 ? 0.65f : 1f);
+        float share = (s.snow > 0f ? 0.34f : s.storm > 0.5f ? 0.72f : 0.44f) * Math.min(1.35f, broad) * (near ? 0.62f : 0.85f) * s.rain * (s.heavy ? 1.3f : 1f) * (builtTier == 2 ? 0.65f : 1f);
         GLES20.glDrawElements(GLES20.GL_TRIANGLES, Math.min(DROPS, Math.round(DROPS * share)) * 6, GLES20.GL_UNSIGNED_SHORT, 0);
         endDrops();
     }
@@ -5177,9 +5314,9 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         boolean embers = s.warm[0] > s.warm[2] * 1.25f;
         float n = s.night;
         float red = embers ? s.warm[0] * 1.2f : 0.66f, green = embers ? s.warm[1] * 1.2f : 0.85f, blue = embers ? s.warm[2] * 1.2f : 0.36f;
-        dust.set("uTint", s.dust * (s.warm[0] * (1f - n) + red * n), s.dust * (s.warm[1] * (1f - n) + green * n), s.dust * (s.warm[2] * (1f - n) + blue * n));
+        dust.set("uTint", s.warm[0] * (1f - n) + red * n, s.warm[1] * (1f - n) + green * n, s.warm[2] * (1f - n) + blue * n);
         dust.set("uLift", 0.16f + 0.84f * n, 1.1f * (1f - n));
-        int count = Math.min(120, Math.round(46f * Math.max(1f, s.width / (float) s.height * 1.6f)));
+        int count = Math.min(200, Math.round(46f * s.dust * Math.max(1f, s.width / (float) s.height * 1.6f)));
         GLES20.glDrawElements(GLES20.GL_TRIANGLES, count * 6, GLES20.GL_UNSIGNED_SHORT, 0);
         endDrops();
     }
@@ -5193,7 +5330,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         splash.set("uGround", s.groundY, s.groundSide);
         GLES20.glUniform4fv(splash.spot("uPipe"), LightScene.PIPES, s.pipes, 0);
         tint(splash, s, flash, 1.05f);
-        float share = (s.storm > 0.5f ? 0.20f : 0.12f) * Math.max(1f, s.width / (float) s.height * 1.4f);
+        float share = (s.storm > 0.5f ? 0.20f : 0.12f) * s.rain * Math.max(1f, s.width / (float) s.height * 1.4f);
         GLES20.glDrawElements(GLES20.GL_TRIANGLES, Math.min(DROPS, Math.round(DROPS * share)) * 6, GLES20.GL_UNSIGNED_SHORT, 0);
         endDrops();
     }
@@ -5269,6 +5406,8 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         kit.set("uGround", s.groundY, s.groundSide);
         kit.set("uMix", s.rays, s.glow, s.shadows, s.reflect);
         kit.set("uLamp", s.lamp);
+        kit.set("uGain", Math.max(s.night, s.boost));
+        kit.set("uBlast", s.hitX, s.hitY, s.hitAge, s.hitAge < 2.3f ? s.hitPower * Math.min(1.5f, s.flashSize) : 0f);
         kit.set("uGrade", s.grade[0], s.grade[1], s.grade[2], s.grade[3]);
     }
 
@@ -5281,6 +5420,13 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         GLES20.glViewport(0, 0, wide[page], tall[page]);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
         GLES20.glUseProgram(kit.id);
+    }
+
+    private void trim(int page, float floor, boolean above) {
+        int edge = Math.round(tall[page] * (1f - floor));
+        GLES20.glEnable(GLES20.GL_SCISSOR_TEST);
+        if (above) GLES20.glScissor(0, edge, wide[page], tall[page] - edge);
+        else GLES20.glScissor(0, 0, wide[page], edge);
     }
 
     private static void fill() {

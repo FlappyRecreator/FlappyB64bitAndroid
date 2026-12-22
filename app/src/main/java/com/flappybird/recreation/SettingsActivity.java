@@ -282,13 +282,22 @@ public class SettingsActivity extends AppCompatActivity {
     public static final String PREF_LIGHT_COLOR = "pref_light_color";
     public static final String PREF_LIGHT_POWER = "pref_light_power";
     public static final String PREF_LIGHT_RAYS = "pref_light_rays";
+    public static final String PREF_LIGHT_SUN = "pref_light_sun";
+    public static final String PREF_LIGHT_SUN_SIZE = "pref_light_sun_size";
+    public static final String PREF_LIGHT_RAIN = "pref_light_rain";
+    public static final String PREF_LIGHT_SATURATION = "pref_light_saturation";
+    public static final String PREF_LIGHT_CONTRAST = "pref_light_contrast";
+    public static final String PREF_LIGHT_WARMTH = "pref_light_warmth";
+    public static final String PREF_LIGHT_VIGNETTE = "pref_light_vignette";
+    public static final String PREF_LIGHT_HAZE = "pref_light_haze";
+    public static final String PREF_LIGHT_MENUS = "pref_light_menus";
     public static final String PREF_LIGHT_GLOW = "pref_light_glow";
     public static final String PREF_LIGHT_SHADOWS = "pref_light_shadows";
     public static final String PREF_LIGHT_DEPTH = "pref_light_depth";
     public static final String PREF_LIGHT_REFLECT = "pref_light_reflect";
     public static final String PREF_LIGHT_FLASH = "pref_light_flash";
-    public static final String PREF_LIGHT_CLOUDS = "pref_light_clouds";
-    public static final String PREF_LIGHT_DUST = "pref_light_dust";
+    public static final String PREF_LIGHT_CLOUDS = "pref_light_cloud_amount";
+    public static final String PREF_LIGHT_DUST = "pref_light_dust_amount";
     public static final String PREF_LIGHT_DROPS = "pref_light_drops";
     public static final String PREF_BOARD_SHOW_STATUS = "pref_board_show_status";
     public static final String PREF_BOARD_OPEN_ON_BEST = "pref_board_open_on_best";
@@ -3105,7 +3114,8 @@ public class SettingsActivity extends AppCompatActivity {
             + "# Type default as a value to go back to the default.\n"
             + "# Settings you delete keep their current value.\n";
     private static final String CLASSIC_SUMMARY = "Matches the flight, pipes and scoring of the 2013 Android game";
-    private static final int TAB_COUNT = 15;
+    private static final int TAB_COUNT = 16;
+    private static final int GRAPHICS_PAGE = 15;
     private static final int CLASSIC_PAGE = 13;
     private static final int ABOUT_PAGE = 10;
     private static final int SCORING_PAGE = 11;
@@ -3160,7 +3170,7 @@ public class SettingsActivity extends AppCompatActivity {
     private static final int COLOR_SNACKBAR_ACTION = 0xFF7A5900;
     private static final int COLOR_ON_ACCENT = 0xFF101522;
 
-    private static final int[] TAB_ORDER = {ALL_PAGE, CLASSIC_PAGE, 0, 1, 2, 3, SCORING_PAGE, 5, 4, SOUND_PAGE, CONTROLS_PAGE,
+    private static final int[] TAB_ORDER = {ALL_PAGE, CLASSIC_PAGE, GRAPHICS_PAGE, 0, 1, 2, 3, SCORING_PAGE, 5, 4, SOUND_PAGE, CONTROLS_PAGE,
             REPLAYS_PAGE, LEADERBOARD_PAGE, PRESETS_PAGE, ABOUT_PAGE};
     private static final int[] TAB_IDS = {
             R.id.tab_bird, R.id.tab_world, R.id.tab_pipes, R.id.tab_physics,
@@ -3294,6 +3304,7 @@ public class SettingsActivity extends AppCompatActivity {
         super.onResume();
         hideSystemBars();
         if (previewView != null) previewView.setHostResumed(true);
+        if (lightView != null) lightView.onResume();
         if (currentPage == ABOUT_PAGE) refreshAbout();
         refreshBoardName();
         refreshReplayHero();
@@ -3305,6 +3316,10 @@ public class SettingsActivity extends AppCompatActivity {
         flushSave();
         if (isFinishing()) ActivityLog.add(this, "SETTINGS", "Settings closed");
         if (previewView != null) previewView.setHostResumed(false);
+        if (lightView != null) {
+            lightView.onPause();
+            prefs.edit().remove(MainActivity.KEY_LIGHTS_TRYING).apply();
+        }
     }
 
     @Override
@@ -3312,6 +3327,7 @@ public class SettingsActivity extends AppCompatActivity {
         if (root != null) {
             root.removeCallbacks(saveRunnable);
             root.removeCallbacks(hideCaptionRunnable);
+            dropLight();
         }
         if (replayHeroWorker != null) replayHeroWorker.shutdownNow();
         super.onDestroy();
@@ -3432,6 +3448,7 @@ public class SettingsActivity extends AppCompatActivity {
             else if (i == ABOUT_PAGE) tabs[i] = createTab("About", presetsTab, null);
             else if (i == SCORING_PAGE) tabs[i] = createTab("Scoring", presetsTab, tabs[4]);
             else if (i == LEADERBOARD_PAGE) tabs[i] = createTab("Leaderboard", presetsTab, presetsTab);
+            else if (i == GRAPHICS_PAGE) tabs[i] = createTab("Graphics", presetsTab, presetsTab);
             else if (i == CLASSIC_PAGE) tabs[i] = createTab("Classic", presetsTab, presetsTab);
             else tabs[i] = findViewById(TAB_IDS[i < SOUND_PAGE ? i : i - 1]);
             tabStyles[i] = new ChipStyle(tabs[i], COLOR_ROW, COLOR_PRIMARY, COLOR_ON_VARIANT, COLOR_ON_PRIMARY,
@@ -3695,6 +3712,7 @@ public class SettingsActivity extends AppCompatActivity {
         for (TextView intro : intros) intro.setVisibility(View.GONE);
         noResults.setText("No settings match \"" + searchQuery.trim() + "\"");
         noResults.setVisibility(found == 0 ? View.VISIBLE : View.GONE);
+        placeSections();
         styleAllGroups();
         if (backToTop) scrollView.scrollTo(0, 0);
     }
@@ -3801,6 +3819,7 @@ public class SettingsActivity extends AppCompatActivity {
         }
         for (TextView intro : intros) intro.setVisibility(all || searching ? View.GONE : View.VISIBLE);
         currentPage = page;
+        placeSections();
         if (page == ABOUT_PAGE) refreshAbout();
         scrollView.scrollTo(0, 0);
 
@@ -4423,24 +4442,9 @@ public class SettingsActivity extends AppCompatActivity {
         toggleRow(group, "row_upside_down", "Upside down", "Flips the whole world over");
         toggleRow(group, "row_reverse_pipes", "Reverse pipes", "Pipes come from the left instead");
 
+        buildGraphicsPage();
         page = addPage(4);
         pageIntro(page, "Effects, what shows on screen during a round, and smoothness");
-        group = addGroup(page, "Graphics");
-        toggleRow(group, "row_enhanced_graphics", "Enhanced graphics", lightsFit(this)
-                ? "3D backgrounds, real lighting and shadows, realistic weather and polished menus. Uses more battery. See it when you go back to the game"
-                : "Needs Android 6 or newer and a graphics chip with OpenGL ES 2");
-        choiceRow(group, "row_light_quality", "Quality", "Auto", "High", "Medium", "Low");
-        choiceRow(group, "row_light_color", "Color style", "Natural", "Vivid", "Movie", "Golden");
-        sliderRow(group, "row_light_depth", "3D depth", "How far apart the background layers feel", "1x");
-        sliderRow(group, "row_light_power", "Light intensity", "How strong the sun and moon shine on everything", "1x");
-        sliderRow(group, "row_light_rays", "Light rays", null, "1x");
-        sliderRow(group, "row_light_glow", "Glow", "Bloom around bright things", "1x");
-        sliderRow(group, "row_light_shadows", "Shadows", null, "1x");
-        sliderRow(group, "row_light_reflect", "Reflections", "On the ground and the sides of pipes", "1x");
-        toggleRow(group, "row_light_clouds", "Moving clouds", "Soft clouds that catch the light");
-        toggleRow(group, "row_light_dust", "Floating dust", "Sparkles by day, fireflies at night");
-        toggleRow(group, "row_light_drops", "Raindrops on the screen", "Water that runs down the glass and pipes when it rains");
-        sliderRow(group, "row_light_flash", "Lightning brightness", "Turn this down if bright flashes bother you", "1x");
         group = addGroup(page, "Effects");
         toggleRow(group, "row_screen_shake", "Screen shake", "Rattles the screen on crashes and thunder");
         sliderRow(group, "row_screen_shake_strength", "Shake strength", null, "1x");
@@ -4551,6 +4555,415 @@ public class SettingsActivity extends AppCompatActivity {
         buildAboutPage();
         content.removeView(noResults);
         pageStack.addView(noResults, linear(MATCH, WRAP));
+    }
+
+    private static final String[] LIGHT_SECTIONS = {"Looks", "Light", "Color", "World", "Weather"};
+    private static final String[] LOOK_NAMES = {"Natural", "Bright sun", "Dreamy", "Movie", "Vivid", "Golden hour", "Big storms", "Gentle", "Old film"};
+    private static final Object[][] LOOK_VALUES = {
+            {},
+            {PREF_LIGHT_SUN, 2f, PREF_LIGHT_GLOW, 1.6f, PREF_LIGHT_RAYS, 1.5f, PREF_LIGHT_POWER, 1.2f},
+            {PREF_LIGHT_SUN, 1.5f, PREF_LIGHT_GLOW, 2f, PREF_LIGHT_HAZE, 2f, PREF_LIGHT_CONTRAST, 0.4f, PREF_LIGHT_WARMTH, 35f, PREF_LIGHT_DUST, 1.8f, PREF_LIGHT_VIGNETTE, 0.3f},
+            {PREF_LIGHT_COLOR, 2, PREF_LIGHT_SHADOWS, 1.25f, PREF_LIGHT_VIGNETTE, 1.3f, PREF_LIGHT_RAYS, 1.2f, PREF_LIGHT_DEPTH, 1.2f},
+            {PREF_LIGHT_COLOR, 1, PREF_LIGHT_DEPTH, 1.3f, PREF_LIGHT_REFLECT, 1.3f, PREF_LIGHT_GLOW, 1.1f},
+            {PREF_LIGHT_COLOR, 3, PREF_LIGHT_SUN, 1.35f, PREF_LIGHT_SUN_SIZE, 1.5f, PREF_LIGHT_RAYS, 1.5f, PREF_LIGHT_WARMTH, 25f, PREF_LIGHT_SHADOWS, 1.2f},
+            {PREF_LIGHT_FLASH, 1.5f, PREF_LIGHT_RAIN, 1.7f, PREF_LIGHT_CLOUDS, 1.5f, PREF_LIGHT_REFLECT, 1.6f, PREF_LIGHT_HAZE, 1.2f, PREF_LIGHT_CONTRAST, 1.15f},
+            {PREF_LIGHT_FLASH, 0.25f, PREF_LIGHT_GLOW, 0.5f, PREF_LIGHT_RAYS, 0.5f, PREF_LIGHT_DUST, 0.4f, PREF_LIGHT_DEPTH, 0.5f, PREF_LIGHT_VIGNETTE, 0.5f, PREF_LIGHT_DROPS, false},
+            {PREF_LIGHT_COLOR, 5, PREF_LIGHT_VIGNETTE, 1.5f, PREF_LIGHT_CONTRAST, 1.25f, PREF_LIGHT_GLOW, 0.8f}};
+    private static final int STORM_LOOK = 6;
+    private static final String KEY_MY_LOOK = "graphicsMyLook";
+    private final LinearLayout[] lightSections = new LinearLayout[LIGHT_SECTIONS.length];
+    private final ChipStyle[] sectionChips = new ChipStyle[LIGHT_SECTIONS.length], sceneChips = new ChipStyle[SettingsPreviewView.SCENES.length];
+    private final ChipStyle[] lookChips = new ChipStyle[LOOK_NAMES.length];
+    private final TextView[] lookLabels = new TextView[LOOK_NAMES.length];
+    private final List<Setting> lookSettings = new ArrayList<>();
+    private final List<View> lightRowViews = new ArrayList<>();
+    private View sectionBar, sceneRow;
+    private TextView lookNote;
+    private Button useMyLook;
+    private int lightSection, shownLook = -2;
+    private LightView lightView;
+
+    private void buildGraphicsPage() {
+        LinearLayout page = addPage(GRAPHICS_PAGE);
+        pageIntro(page, "Real lighting, shadows, weather and color. The preview shows every change right away");
+        LinearLayout group = addGroup(page, "Enhanced graphics");
+        toggleRow(group, "row_enhanced_graphics", "Enhanced graphics", lightsFit(this)
+                ? "3D backgrounds, real light, shadows and weather. Uses more battery"
+                : "Needs Android 6 or newer and a graphics chip with OpenGL ES 2");
+        LinearLayout scenes = addRow(group, "row_light_scene", false, 12, 12);
+        addTexts(scenes, "row_light_scene", "Preview", "Only changes the picture above, not your game", false, COLOR_ON);
+        sceneRow = scenes;
+        scenes.setClipToPadding(false);
+        HorizontalScrollView strip = new HorizontalScrollView(this);
+        strip.setHorizontalScrollBarEnabled(false);
+        strip.setClipToPadding(false);
+        strip.setPadding(dp(20), 0, dp(12), 0);
+        LinearLayout line = newLinear(true);
+        for (int i = 0; i < sceneChips.length; i++) {
+            TextView chip = newText(SettingsPreviewView.SCENES[i], 13, COLOR_ON_VARIANT, mediumFont);
+            chip.setGravity(Gravity.CENTER);
+            chip.setMaxLines(1);
+            chip.setPadding(dp(15), 0, dp(15), 0);
+            LinearLayout.LayoutParams chipParams = linear(WRAP, dp(38));
+            chipParams.setMarginEnd(dp(6));
+            line.addView(chip, chipParams);
+            sceneChips[i] = new ChipStyle(chip, COLOR_HIGH, COLOR_SKY, COLOR_ON_VARIANT, COLOR_ON_ACCENT, dp(12), dp(19), 0, 0);
+            final int scene = i;
+            chip.setOnClickListener(v -> pickScene(scene));
+        }
+        strip.addView(line);
+        LinearLayout.LayoutParams stripParams = linear(MATCH, WRAP);
+        stripParams.topMargin = dp(10);
+        stripParams.setMarginStart(dp(-20));
+        stripParams.setMarginEnd(dp(-16));
+        scenes.addView(strip, stripParams);
+        lightRowViews.add(sceneRow);
+
+        LinearLayout bar = newLinear(false);
+        bar.setPadding(dp(4), dp(4), dp(4), dp(4));
+        bar.setBackground(rounded(COLOR_ROW, dp(18)));
+        chipLines(bar, LIGHT_SECTIONS, LIGHT_SECTIONS.length, 40, 13, sectionChips, COLOR_ROW, COLOR_PRIMARY, COLOR_ON_PRIMARY, which -> pickSection(which, true));
+        ((LinearLayout.LayoutParams) bar.getChildAt(0).getLayoutParams()).topMargin = 0;
+        LinearLayout.LayoutParams barParams = linear(MATCH, WRAP);
+        barParams.topMargin = dp(18);
+        page.addView(bar, barParams);
+        sectionBar = bar;
+        for (int i = 0; i < lightSections.length; i++) {
+            lightSections[i] = newLinear(false);
+            LinearLayout.LayoutParams params = linear(MATCH, WRAP);
+            params.topMargin = dp(12);
+            page.addView(lightSections[i], params);
+        }
+
+        group = addGroup(lightSections[0], "Looks");
+        lookRow(group);
+        LinearLayout mine = addRow(group, "row_light_mine", true, 12, 12);
+        addTexts(mine, "row_light_mine", "My look", "Nothing saved yet", true, COLOR_ON);
+        useMyLook = slotButton(mine, "Use", COLOR_HIGH, COLOR_ON, 8);
+        useMyLook.setOnClickListener(v -> useMyLook());
+        slotButton(mine, "Save", COLOR_PRIMARY, COLOR_ON_PRIMARY, 6).setOnClickListener(v -> saveMyLook());
+        lightRowViews.add(mine);
+        group = addGroup(lightSections[0], "Quality and menus");
+        choiceRowWithNote(group, "row_light_quality", "Quality", "Auto lowers it by itself if the game can't keep up", "Auto", "High", "Medium", "Low");
+        toggleRow(group, "row_light_menus", "Polished menus", "Shading and shine on buttons, panels, coins, the shop and the leaderboard");
+        actionRow(group, "button_reset_graphics", "Reset graphics", "Puts the light, color, world and weather sliders back to normal", COLOR_PRIMARY);
+        lightRowViews.add(rowView("button_reset_graphics"));
+
+        group = addGroup(lightSections[1], "Light");
+        sliderRow(group, "row_light_power", "Light intensity", "How strongly the sun and moon light up everything", "1x");
+        sliderRow(group, "row_light_sun", "Sun brightness", "2x is the super bright sun", "1x");
+        sliderRow(group, "row_light_sun_size", "Sun and moon size", null, "1x");
+        sliderRow(group, "row_light_rays", "Light rays", "Beams that shine past the pipes", "1x");
+        sliderRow(group, "row_light_glow", "Glow", "Bloom around bright things", "1x");
+        sliderRow(group, "row_light_shadows", "Shadows", null, "1x");
+
+        group = addGroup(lightSections[2], "Color");
+        LinearLayout styles = addRow(group, "row_light_color", false, 14, 14);
+        addTexts(styles, "row_light_color", "Color style", null, false, COLOR_ON);
+        optionLines(styles, 3, "Natural", "Vivid", "Movie", "Golden", "Cool", "Old film");
+        sliderRow(group, "row_light_saturation", "Color strength", "0x is black and white", "1x");
+        sliderRow(group, "row_light_contrast", "Contrast", null, "1x");
+        sliderRow(group, "row_light_warmth", "Warmth", "Left is cooler and bluer, right is warmer", "Neutral");
+        sliderRow(group, "row_light_vignette", "Dark corners", null, "1x");
+
+        group = addGroup(lightSections[3], "World");
+        sliderRow(group, "row_light_depth", "3D depth", "How far apart the background layers feel", "1x");
+        sliderRow(group, "row_light_haze", "Distance haze", "Soft air in front of faraway things", "1x");
+        sliderRow(group, "row_light_reflect", "Reflections", "On the ground and the sides of pipes", "1x");
+        sliderRow(group, "row_light_dust", "Floating dust", "Sparkles by day, fireflies at night", "1x");
+
+        group = addGroup(lightSections[4], "Weather");
+        sliderRow(group, "row_light_clouds", "Clouds", "Soft moving clouds that catch the light", "1x");
+        sliderRow(group, "row_light_flash", "Lightning brightness", "Turn this down if bright flashes bother you", "1x");
+        sliderRow(group, "row_light_rain", "Rain amount", null, "1x");
+        toggleRow(group, "row_light_drops", "Raindrops on the screen", "Water that runs down the glass and pipes when it rains");
+        for (int i = 0; i < sectionChips.length; i++) sectionChips[i].set(i == lightSection, false);
+        for (int i = 0; i < sceneChips.length; i++) sceneChips[i].set(i == 0, false);
+    }
+
+    private interface Pick {
+        void at(int index);
+    }
+
+    private void chipLines(LinearLayout parent, String[] names, int perLine, int tall, float size, ChipStyle[] into, int rest, int active, int activeText, final Pick pick) {
+        LinearLayout line = null;
+        for (int i = 0; i < names.length; i++) {
+            if (i % perLine == 0) {
+                line = newLinear(true);
+                line.setBaselineAligned(false);
+                LinearLayout.LayoutParams lineParams = linear(MATCH, WRAP);
+                lineParams.topMargin = dp(i == 0 ? 12 : 6);
+                parent.addView(line, lineParams);
+            }
+            TextView chip = newText(names[i], size, COLOR_ON_VARIANT, mediumFont);
+            chip.setGravity(Gravity.CENTER);
+            chip.setMaxLines(1);
+            LinearLayout.LayoutParams params = weighted(dp(tall));
+            if (i % perLine < perLine - 1) params.setMarginEnd(dp(5));
+            line.addView(chip, params);
+            into[i] = new ChipStyle(chip, rest, active, COLOR_ON_VARIANT, activeText, dp(12), dp(20), 0, 0);
+            final int index = i;
+            chip.setOnClickListener(v -> pick.at(index));
+        }
+    }
+
+    private void optionLines(LinearLayout row, int perLine, String... options) {
+        LinearLayout line = null;
+        for (int i = 0; i < options.length; i++) {
+            if (i % perLine == 0) {
+                line = newLinear(true);
+                line.setBaselineAligned(false);
+                LinearLayout.LayoutParams lineParams = linear(MATCH, WRAP);
+                lineParams.topMargin = dp(i == 0 ? 12 : 6);
+                row.addView(line, lineParams);
+            }
+            TextView chip = newText(options[i], 14, COLOR_ON_VARIANT, mediumFont);
+            chip.setTag(TAG_OPTION);
+            chip.setGravity(Gravity.CENTER);
+            chip.setMaxLines(1);
+            LinearLayout.LayoutParams params = weighted(dp(44));
+            if (i % perLine < perLine - 1) params.setMarginEnd(dp(6));
+            line.addView(chip, params);
+        }
+    }
+
+    private void lookRow(LinearLayout group) {
+        LinearLayout row = addRow(group, "row_light_looks", false, 14, 16);
+        row.setPadding(dp(14), dp(14), dp(14), dp(14));
+        lookNote = newText("", 13, COLOR_ON_VARIANT, null);
+        LinearLayout.LayoutParams noteParams = linear(MATCH, WRAP);
+        noteParams.setMarginStart(dp(6));
+        row.addView(lookNote, noteParams);
+        LinearLayout line = null;
+        for (int i = 0; i < LOOK_NAMES.length; i++) {
+            if (i % 3 == 0) {
+                line = newLinear(true);
+                LinearLayout.LayoutParams lineParams = linear(MATCH, WRAP);
+                lineParams.topMargin = dp(i == 0 ? 12 : 8);
+                row.addView(line, lineParams);
+            }
+            LinearLayout card = newLinear(false);
+            card.setPadding(dp(5), dp(5), dp(5), dp(8));
+            LookPicture picture = new LookPicture(this, i);
+            card.addView(picture, linear(MATCH, WRAP));
+            TextView label = newText(LOOK_NAMES[i], 13, COLOR_ON_VARIANT, mediumFont);
+            label.setGravity(Gravity.CENTER);
+            label.setMaxLines(1);
+            LinearLayout.LayoutParams labelParams = linear(MATCH, WRAP);
+            labelParams.topMargin = dp(7);
+            card.addView(label, labelParams);
+            card.setContentDescription(LOOK_NAMES[i] + " look");
+            LinearLayout.LayoutParams params = weighted(WRAP);
+            if (i % 3 < 2) params.setMarginEnd(dp(8));
+            line.addView(card, params);
+            lookLabels[i] = label;
+            lookChips[i] = new ChipStyle(card, COLOR_HIGH, COLOR_PRIMARY_CONTAINER, 0, 0, dp(16), dp(16), dp(2), COLOR_PRIMARY);
+            final int index = i;
+            card.setOnClickListener(v -> useLook(index));
+        }
+        lightRowViews.add(row);
+    }
+
+    private final class LookPicture extends View {
+        private final int look;
+        private Bitmap picture;
+
+        LookPicture(Context context, int look) {
+            super(context);
+            this.look = look;
+            setBackground(rounded(COLOR_HIGH, dp(12)));
+            setClipToOutline(true);
+        }
+
+        @Override
+        protected void onMeasure(int widthSpec, int heightSpec) {
+            int wide = MeasureSpec.getSize(widthSpec);
+            setMeasuredDimension(wide, Math.min(dp(120), Math.round(wide * 0.74f)));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (getWidth() <= 0 || getHeight() <= 0) return;
+            if (picture == null || picture.getWidth() != getWidth() || picture.getHeight() != getHeight()) {
+                try {
+                    picture = previewView.lookPicture(look, lookValues(look), getWidth(), getHeight());
+                } catch (RuntimeException | OutOfMemoryError e) {
+                    picture = null;
+                }
+            }
+            if (picture != null) canvas.drawBitmap(picture, 0f, 0f, null);
+        }
+    }
+
+    private Map<String, Object> lookValues(int look) {
+        Map<String, Object> values = new HashMap<>();
+        for (Setting setting : lookSettings) values.put(setting.key, setting.defaultObject());
+        Object[] changes = LOOK_VALUES[look];
+        for (int i = 0; i + 1 < changes.length; i += 2) values.put((String) changes[i], changes[i + 1]);
+        return values;
+    }
+
+    private Map<String, Object> currentLook() {
+        Map<String, Object> values = new HashMap<>();
+        for (Setting setting : lookSettings) values.put(setting.key, setting.capture());
+        return values;
+    }
+
+    private void applyLook(Map<String, Object> values) {
+        for (Setting setting : lookSettings) {
+            Object value = values.get(setting.key);
+            if (value == null) setting.reset();
+            else setting.restore(value);
+        }
+    }
+
+    private void useLook(final int look) {
+        if (look == shownLook) return;
+        feel().play(Feel.TICK);
+        applyBulkChange(() -> applyLook(lookValues(look)), LOOK_NAMES[look] + " look");
+        if (look == STORM_LOOK && previewView.scene != SettingsPreviewView.SCENE_STRIKE) pickScene(SettingsPreviewView.SCENE_STORM);
+    }
+
+    private void saveMyLook() {
+        JSONObject out = new JSONObject();
+        try {
+            for (Setting setting : lookSettings) setting.export(out);
+        } catch (JSONException e) {
+            return;
+        }
+        prefs.edit().putString(KEY_MY_LOOK, out.toString()).apply();
+        feel().play(Feel.TICK);
+        refreshLooks(true);
+        announce("Saved as your look", null, null);
+    }
+
+    private Map<String, Object> savedLook() {
+        Object stored = prefs.getAll().get(KEY_MY_LOOK);
+        if (!(stored instanceof String)) return null;
+        try {
+            JSONObject in = new JSONObject((String) stored);
+            Map<String, Object> values = new HashMap<>();
+            for (Setting setting : lookSettings) {
+                Object value = in.opt(setting.key);
+                if (value == null || !setting.accepts(value)) continue;
+                if (setting instanceof NumberSetting) value = ((Number) value).floatValue();
+                else if (setting instanceof ChoiceSetting) value = ((Number) value).intValue();
+                values.put(setting.key, value);
+            }
+            return values;
+        } catch (JSONException | ClassCastException e) {
+            return null;
+        }
+    }
+
+    private void useMyLook() {
+        final Map<String, Object> mine = savedLook();
+        if (mine == null) {
+            announce("Save a look first", null, null);
+            return;
+        }
+        feel().play(Feel.TICK);
+        applyBulkChange(() -> applyLook(mine), "Your look");
+    }
+
+    private void refreshLooks(boolean animate) {
+        if (lookNote == null || lookSettings.isEmpty()) return;
+        Map<String, Object> now = currentLook();
+        int match = -1;
+        for (int i = 0; i < LOOK_NAMES.length && match < 0; i++) if (now.equals(lookValues(i))) match = i;
+        Map<String, Object> mine = savedLook();
+        boolean own = mine != null && now.equals(mine);
+        if (match != shownLook) {
+            for (int i = 0; i < lookChips.length; i++) {
+                lookChips[i].set(i == match, animate && shownLook != -2);
+                lookLabels[i].setTextColor(i == match ? COLOR_ON_PRIMARY_CONTAINER : COLOR_ON_VARIANT);
+            }
+            shownLook = match;
+        }
+        lookNote.setText(match >= 0 ? "Pick a look, then fine-tune it with the tabs above" : own ? "You're using your own look" : "You're using your own mix. Save it below to keep it");
+        TextView summary = summaries.get("row_light_mine");
+        if (summary != null) summary.setText(mine == null ? "Save your own mix to use it again" : own ? "In use" : "Saved. Tap Use to bring it back");
+        useMyLook.setVisibility(mine != null && !own ? View.VISIBLE : View.GONE);
+    }
+
+    private void pickScene(int scene) {
+        for (int i = 0; i < sceneChips.length; i++) sceneChips[i].set(i == scene, true);
+        feel().play(Feel.TICK);
+        previewView.showScene(scene);
+    }
+
+    private void pickSection(int section, boolean animate) {
+        if (animate && section != lightSection) feel().play(Feel.TICK);
+        int before = lightSection;
+        lightSection = section;
+        for (int i = 0; i < sectionChips.length; i++) sectionChips[i].set(i == section, animate);
+        placeSections();
+        if (!animate || before == section) return;
+        scrollView.post(() -> {
+            int top = 0;
+            for (View at = sectionBar; at != null && at != scrollView; at = at.getParent() instanceof View ? (View) at.getParent() : null) top += at.getTop();
+            scrollView.smoothScrollTo(0, Math.max(0, top - dp(4)));
+        });
+        View shown = lightSections[section];
+        shown.setAlpha(0f);
+        shown.setTranslationX(dp(section > before ? 26 : -26));
+        shown.animate().alpha(1f).translationX(0f).setDuration(220L).start();
+    }
+
+    private void placeSections() {
+        if (sectionBar == null) return;
+        boolean on = flag(PREF_LIGHTS), alone = currentPage == GRAPHICS_PAGE && !searching;
+        sectionBar.setVisibility(on && alone ? View.VISIBLE : View.GONE);
+        for (int i = 0; i < lightSections.length; i++) {
+            lightSections[i].setVisibility(on && (!alone || i == lightSection) ? View.VISIBLE : View.GONE);
+        }
+        if (previewView != null && !alone && previewView.scene != 0) {
+            for (int i = 0; i < sceneChips.length; i++) sceneChips[i].set(i == 0, false);
+            previewView.showScene(0);
+        }
+    }
+
+    private final Runnable lightCheck = this::checkLight;
+
+    private void syncLight() {
+        if (previewView == null) return;
+        boolean wanted = flag(PREF_LIGHTS) && lightsFit(this);
+        if (wanted == (lightView != null)) return;
+        FrameLayout container = findViewById(R.id.live_preview_container);
+        if (!wanted) {
+            dropLight();
+            return;
+        }
+        prefs.edit().putBoolean(MainActivity.KEY_LIGHTS_TRYING, true).commit();
+        try {
+            lightView = new LightView(this);
+            container.addView(lightView, 0, new FrameLayout.LayoutParams(MATCH, MATCH));
+            previewView.setLight(lightView);
+            root.removeCallbacks(lightCheck);
+            root.postDelayed(lightCheck, 3000L);
+        } catch (RuntimeException e) {
+            lightView = null;
+            prefs.edit().remove(MainActivity.KEY_LIGHTS_TRYING).apply();
+        }
+    }
+
+    private void checkLight() {
+        prefs.edit().remove(MainActivity.KEY_LIGHTS_TRYING).apply();
+        if (lightView != null && !lightView.usable()) {
+            dropLight();
+            announce("Enhanced graphics may not work on this device", null, null);
+        }
+    }
+
+    private void dropLight() {
+        if (lightView == null) return;
+        root.removeCallbacks(lightCheck);
+        prefs.edit().remove(MainActivity.KEY_LIGHTS_TRYING).apply();
+        previewView.setLight(null);
+        lightView.discard();
+        FrameLayout container = findViewById(R.id.live_preview_container);
+        if (container != null) container.removeView(lightView);
+        lightView = null;
     }
 
     private void buildAboutPage() {
@@ -4949,27 +5362,41 @@ public class SettingsActivity extends AppCompatActivity {
         menuBlur.note = "used in the game";
         menuBlur.randomizable = false;
         ToggleSetting lights = toggle(PREF_LIGHTS, DEFAULT_LIGHTS, rowView("row_enhanced_graphics"));
-        lights.note = "used in the game";
         lights.randomizable = false;
         ChoiceSetting lightQuality = new ChoiceSetting(PREF_LIGHT_QUALITY, 0, rowView("row_light_quality"),
                 new int[]{0, 1, 2, 3}, new int[]{COLOR_PRIMARY, COLOR_SKY, 0xFF9C8CFF, 0xFF9BE15D}, null);
+        ToggleSetting lightMenus = toggle(PREF_LIGHT_MENUS, true, rowView("row_light_menus"));
         ChoiceSetting lightColor = new ChoiceSetting(PREF_LIGHT_COLOR, 0, rowView("row_light_color"),
-                new int[]{0, 1, 2, 3}, new int[]{COLOR_SKY, 0xFF9BE15D, 0xFF9C8CFF, COLOR_PRIMARY}, null);
-        Setting[] lightRows = {lightQuality, lightColor,
-                times(PREF_LIGHT_DEPTH, 1f, 0f, 1.6f, 0f, 1.6f, rowView("row_light_depth")),
+                new int[]{0, 1, 2, 3, 4, 5}, new int[]{COLOR_SKY, 0xFF9BE15D, 0xFF9C8CFF, COLOR_PRIMARY, 0xFF7DB4FF, 0xFFD5D9E4}, null);
+        NumberSetting warmth = whole(PREF_LIGHT_WARMTH, 0, -100, 100, 5, -100, 100, UNIT_PERCENT, rowView("row_light_warmth"));
+        warmth.zeroLabel = "Neutral";
+        lookSettings.addAll(Arrays.asList(lightColor, warmth,
                 times(PREF_LIGHT_POWER, 1f, 0.2f, 1.8f, 0.2f, 1.8f, rowView("row_light_power")),
+                times(PREF_LIGHT_SUN, 1f, 0f, 2f, 0f, 2f, rowView("row_light_sun")),
+                times(PREF_LIGHT_SUN_SIZE, 1f, 0.4f, 2.5f, 0.4f, 2.5f, rowView("row_light_sun_size")),
                 times(PREF_LIGHT_RAYS, 1f, 0f, 2f, 0f, 2f, rowView("row_light_rays")),
                 times(PREF_LIGHT_GLOW, 1f, 0f, 2f, 0f, 2f, rowView("row_light_glow")),
                 times(PREF_LIGHT_SHADOWS, 1f, 0f, 1.6f, 0f, 1.6f, rowView("row_light_shadows")),
+                times(PREF_LIGHT_SATURATION, 1f, 0f, 2f, 0f, 2f, rowView("row_light_saturation")),
+                times(PREF_LIGHT_CONTRAST, 1f, 0f, 2f, 0f, 2f, rowView("row_light_contrast")),
+                times(PREF_LIGHT_VIGNETTE, 1f, 0f, 2f, 0f, 2f, rowView("row_light_vignette")),
+                times(PREF_LIGHT_DEPTH, 1f, 0f, 1.6f, 0f, 1.6f, rowView("row_light_depth")),
+                times(PREF_LIGHT_HAZE, 1f, 0f, 2f, 0f, 2f, rowView("row_light_haze")),
                 times(PREF_LIGHT_REFLECT, 1f, 0f, 2f, 0f, 2f, rowView("row_light_reflect")),
-                times(PREF_LIGHT_FLASH, 1f, 0f, 1.5f, 0f, 1.5f, rowView("row_light_flash")),
-                toggle(PREF_LIGHT_CLOUDS, true, rowView("row_light_clouds")),
-                toggle(PREF_LIGHT_DUST, true, rowView("row_light_dust")),
-                toggle(PREF_LIGHT_DROPS, true, rowView("row_light_drops"))};
+                times(PREF_LIGHT_DUST, 1f, 0f, 2f, 0f, 2f, rowView("row_light_dust")),
+                times(PREF_LIGHT_CLOUDS, 1f, 0f, 2f, 0f, 2f, rowView("row_light_clouds")),
+                times(PREF_LIGHT_FLASH, 1f, 0f, 2f, 0f, 2f, rowView("row_light_flash")),
+                times(PREF_LIGHT_RAIN, 1f, 0.2f, 2f, 0.2f, 2f, rowView("row_light_rain")),
+                toggle(PREF_LIGHT_DROPS, true, rowView("row_light_drops"))));
+        List<Setting> lightRows = new ArrayList<>(lookSettings);
+        lightRows.add(lightQuality);
+        lightRows.add(lightMenus);
+        for (Setting lightRow : lightRows) lightRowViews.add(lightRow.row);
         for (Setting lightRow : lightRows) {
-            lightRow.note = "used in the game";
             lightRow.randomizable = false;
         }
+        lightQuality.note = "used in the game";
+        lightMenus.note = "used in the game";
         ToggleSetting dailyChallenges = toggle(PREF_DAILY_CHALLENGES, DEFAULT_DAILY_CHALLENGES, rowView("row_daily_challenges"));
         dailyChallenges.note = "used in the game";
         dailyChallenges.randomizable = false;
@@ -5404,6 +5831,8 @@ public class SettingsActivity extends AppCompatActivity {
             previewView.demo(SettingsPreviewView.DEMO_DIM);
         } else if (key.equals(PREF_BIRD_HITBOX) || key.equals(PREF_BIRD_SIZE) || key.equals(PREF_HITBOX_SHAPE)) {
             previewView.demo(SettingsPreviewView.DEMO_HITBOX);
+        } else if (key.equals(PREF_LIGHT_FLASH)) {
+            previewView.demo(SettingsPreviewView.DEMO_FLASH);
         } else if (key.equals(PREF_LIGHTNING_SCORES)) {
             previewView.demo(SettingsPreviewView.DEMO_STRIKE);
         } else if (key.equals(PREF_MEGA_STRIKE_SCORE)) {
@@ -5439,10 +5868,7 @@ public class SettingsActivity extends AppCompatActivity {
                 rowOf(PREF_KEY_FLAP), rowOf(PREF_KEY_FLAP_ALT), rowOf(PREF_KEY_PAUSE),
                 rowOf(PREF_KEY_PLAY), rowOf(PREF_KEY_SETTINGS),
                 rowOf(PREF_GOD_FALL_ENABLED), rowOf(PREF_GOD_FALL_SECONDS),
-                rowOf(PREF_REPLAY_MODE), rowOf(PREF_REPLAY_KEEP),
-                rowOf(PREF_LIGHT_QUALITY), rowOf(PREF_LIGHT_COLOR), rowOf(PREF_LIGHT_POWER), rowOf(PREF_LIGHT_DEPTH), rowOf(PREF_LIGHT_RAYS), rowOf(PREF_LIGHT_GLOW),
-                rowOf(PREF_LIGHT_SHADOWS), rowOf(PREF_LIGHT_REFLECT), rowOf(PREF_LIGHT_CLOUDS), rowOf(PREF_LIGHT_DUST),
-                rowOf(PREF_LIGHT_DROPS), rowOf(PREF_LIGHT_FLASH)};
+                rowOf(PREF_REPLAY_MODE), rowOf(PREF_REPLAY_KEEP)};
         boolean[] shown = {
                 wingAnimation.value,
                 storm, storm,
@@ -5461,11 +5887,16 @@ public class SettingsActivity extends AppCompatActivity {
                 keyboard.value, keyboard.value, keyboard.value,
                 keyboard.value, keyboard.value,
                 flag(PREF_NO_CLIP_ENABLED), flag(PREF_NO_CLIP_ENABLED) && flag(PREF_GOD_FALL_ENABLED),
-                flag(PREF_REPLAY_ENABLED), flag(PREF_REPLAY_ENABLED) && option(PREF_REPLAY_MODE) == REPLAY_MODE_RECENT,
-                flag(PREF_LIGHTS), flag(PREF_LIGHTS), flag(PREF_LIGHTS), flag(PREF_LIGHTS), flag(PREF_LIGHTS), flag(PREF_LIGHTS),
-                flag(PREF_LIGHTS), flag(PREF_LIGHTS), flag(PREF_LIGHTS), flag(PREF_LIGHTS), flag(PREF_LIGHTS), flag(PREF_LIGHTS)};
+                flag(PREF_REPLAY_ENABLED), flag(PREF_REPLAY_ENABLED) && option(PREF_REPLAY_MODE) == REPLAY_MODE_RECENT};
 
         if (shown.length != rows.length) shown = Arrays.copyOf(shown, rows.length);
+        int plainRows = rows.length;
+        rows = Arrays.copyOf(rows, plainRows + lightRowViews.size());
+        shown = Arrays.copyOf(shown, rows.length);
+        for (int i = plainRows; i < rows.length; i++) {
+            rows[i] = lightRowViews.get(i - plainRows);
+            shown[i] = flag(PREF_LIGHTS);
+        }
 
         if (!twins.isEmpty()) {
             List<View> allRows = new ArrayList<>(Arrays.asList(rows));
@@ -5498,7 +5929,9 @@ public class SettingsActivity extends AppCompatActivity {
                 for (int i = 0; i < rows.length; i++) rows[i].setVisibility(shown[i] ? View.VISIBLE : View.GONE);
             }
         }
+        if (changed || forceStyle) placeSections();
         if ((changed || forceStyle) && !searching) styleAllGroups();
+        refreshLooks(animate);
 
         background.setEnabled(!dayNight.value);
         pipeColor.setEnabled(!randomPipeColors.value);
@@ -5587,6 +6020,8 @@ public class SettingsActivity extends AppCompatActivity {
         config.upsideDown = flag(PREF_UPSIDE_DOWN_ENABLED);
         config.reversePipes = flag(PREF_REVERSE_PIPES_ENABLED);
         config.hideSettingsIcon = flag(PREF_HIDE_SETTINGS_ICON);
+        previewView.lightLook.read(snapshot());
+        syncLight();
         previewView.onConfigChanged();
     }
 
@@ -5648,6 +6083,7 @@ public class SettingsActivity extends AppCompatActivity {
                 }));
 
         rowView("button_classic_feel").setOnClickListener(v -> applyBulkChange(this::applyClassicFeel, "Classic feel applied"));
+        rowView("button_reset_graphics").setOnClickListener(v -> applyBulkChange(() -> applyLook(lookValues(0)), "Graphics reset"));
         rowView("button_standard_feel").setOnClickListener(v -> applyBulkChange(this::applyStandardFeel, "Standard feel restored"));
         rowView("button_export_settings").setOnClickListener(v -> startExport());
         rowView("button_import_settings").setOnClickListener(v -> startImport());
@@ -8051,6 +8487,11 @@ public class SettingsActivity extends AppCompatActivity {
         static final int DEMO_MOVING_PIPES = 6;
         static final int DEMO_FAST_PIPES = 7;
         static final int DEMO_CRASH_FLASH = 8;
+        static final int DEMO_FLASH = 9;
+        static final String[] SCENES = {"My game", "Day", "Night", "Storm", "Strike", "Rain", "Night rain", "Snow"};
+        static final int SCENE_STORM = 3;
+        static final int SCENE_STRIKE = 4;
+        private static final int[] SCENE_WEATHER = {-1, 0, 0, 2, 2, 1, 1, 3};
 
         private static final float TARGET_FPS = 120f;
         private static final float MAX_FRAME_DELTA = 1f / 30f;
@@ -8126,6 +8567,19 @@ public class SettingsActivity extends AppCompatActivity {
         private final Rect birdRect = new Rect();
         private final int[] digitBuffer = new int[10];
         private Shader shineShader;
+
+        final LightLook lightLook = new LightLook();
+        int scene;
+        private WorldLight light;
+        private boolean inkLit, litFirst = true;
+        private float litWet, litStorm, litScroll, litGround, litBackX, litGroundX, gaze, gazeSpeed;
+        private final float[] litBolts = new float[LightScene.BOLTS * 4];
+        private int litBoltCount, litSerial;
+        private double litHitAt = -99, litDrawnAt, nextFlashDemo;
+        private float litHitPower;
+        private final Paint goldPaint = new Paint(), cornerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path corners = new Path();
+        private Bitmap sourcePipeDown;
 
         private Bitmap sourceDay;
         private Bitmap sourceNight;
@@ -8260,6 +8714,275 @@ public class SettingsActivity extends AppCompatActivity {
             hitboxPaint.setColor(COLOR_SKY);
 
             for (int i = 0; i < PIPE_COLOR_COUNT; i++) pipeFilters[i] = pipeColorFilter(i);
+            goldPaint.setXfermode(goldenPaint.getXfermode());
+            LightScene.teach(goldPaint.getXfermode(), 2);
+            LightScene.teach(additive, 1);
+            LightScene.teach(burntFilter, new float[] {0.157f, 0f, 0f, 0f, 0f, 0f, 0.157f, 0f, 0f, 0f, 0f, 0f, 0.157f, 0f, 0f, 0f, 0f, 0f, 1f, 0f});
+            cornerPaint.setColor(0xFF0D1321);
+        }
+
+        void setLight(WorldLight light) {
+            this.light = light;
+            litFirst = true;
+            invalidate();
+        }
+
+        void showScene(int next) {
+            scene = next;
+            if (!ready) return;
+            litFirst = true;
+            weather.setType(weatherNow());
+            if (next == SCENE_STRIKE) demo(DEMO_STRIKE);
+            else if (next == SCENE_STORM) strike();
+            invalidate();
+        }
+
+        private int weatherNow() {
+            return SCENE_WEATHER[scene] >= 0 ? SCENE_WEATHER[scene] : config.weather;
+        }
+
+        private float nightNow() {
+            if (scene > 0) return scene == 2 || scene == 6 ? 1f : 0f;
+            if (config.dayNight) return (float) (1 - Math.cos(dayNightProgress * 2 * Math.PI)) / 2f;
+            return config.background == 1 || (config.background != 0 && randomNight) ? 1f : 0f;
+        }
+
+        private void litStrike(float targetX, float targetY, boolean aimed) {
+            litBoltCount = 0;
+            litSerial++;
+            int steps = 9;
+            float x = aimed ? targetX + (random.nextFloat() - 0.5f) * width * 0.2f : targetX, y = -height * 0.04f, fromX = x;
+            for (int i = 1; i <= steps; i++) {
+                float share = i / (float) steps;
+                float nextX = fromX + (targetX - fromX) * share + (i == steps ? 0f : (random.nextFloat() - 0.5f) * height * 0.11f);
+                float nextY = -height * 0.04f + (targetY + height * 0.04f) * share;
+                litLine(x, y, nextX, nextY);
+                if (i < steps - 1 && random.nextFloat() < 0.45f) {
+                    litLine(nextX, nextY, nextX + (random.nextFloat() - 0.5f) * height * 0.3f, nextY + (0.05f + random.nextFloat() * 0.1f) * height);
+                }
+                x = nextX;
+                y = nextY;
+            }
+        }
+
+        private void litLine(float x1, float y1, float x2, float y2) {
+            if (litBoltCount >= LightScene.BOLTS) return;
+            int at = litBoltCount++ * 4;
+            litBolts[at] = x1;
+            litBolts[at + 1] = y1;
+            litBolts[at + 2] = x2;
+            litBolts[at + 3] = y2;
+        }
+
+        private boolean drawLit(float shiftX, float shiftY) {
+            if (light == null || !light.usable()) return false;
+            Canvas pen = light.begin(width, height);
+            if (pen != null) {
+                inkLit = true;
+                try {
+                    pen.save();
+                    pen.translate(shiftX, shiftY);
+                    if (config.upsideDown) pen.scale(1f, -1f, width / 2f, height / 2f);
+                    drawPipes(pen);
+                    light.steady(true);
+                    drawGround(pen);
+                    light.steady(false);
+                    drawTrail(pen);
+                    drawBird(pen);
+                    pen.restore();
+                    describe(light.scene(), shiftX, shiftY);
+                } finally {
+                    inkLit = false;
+                    light.end(width, height);
+                }
+            }
+            return light.lit();
+        }
+
+        private void describe(LightScene to, float shiftX, float shiftY) {
+            float flip = config.upsideDown ? -1f : 1f, baseY = shiftY + (flip < 0f ? height : 0f);
+            float step = Math.min(0.1f, Math.max(0f, (float) (clock - litDrawnAt)));
+            litDrawnAt = clock;
+            Arrays.fill(to.pipes, 0f);
+            float pipeWidth = sourcePipe.getWidth() * scale, half = pipeWidth * Math.max(0.1f, config.pipeWidth) / 2f;
+            int count = 0;
+            for (int i = 0; i < pipes.size() && count < LightScene.PIPES; i++) {
+                PreviewPipe pipe = pipes.get(i);
+                float middle = pipe.x + pipeWidth / 2f;
+                if (middle + half * 4f < 0f || middle - half * 4f > width) continue;
+                float top = gapTop(pipe) * flip + baseY, bottom = (gapTop(pipe) + pipeGap) * flip + baseY;
+                to.pipes[count * 4] = middle + shiftX;
+                to.pipes[count * 4 + 1] = half;
+                to.pipes[count * 4 + 2] = Math.min(top, bottom);
+                to.pipes[count * 4 + 3] = Math.max(top, bottom);
+                count++;
+            }
+            to.headTall = 24f * scale;
+            to.bodyShare = 48f / 52f;
+            to.birdX = birdX + shiftX;
+            to.birdY = birdY * flip + baseY;
+            to.birdSize = birds[0][1].getWidth() * Math.max(0.1f, config.birdSize) * 0.5f;
+            to.groundY = groundTop * flip + baseY;
+            to.groundSide = flip;
+            to.unit = Math.max(0.5f, scale);
+            to.time = (float) (clock % 3600.0);
+            float tile = day.getWidth(), moved = litBackX - backgroundX;
+            if (moved < -tile * 0.5f) moved += tile;
+            else if (moved > tile * 0.5f) moved -= tile;
+            litScroll = (litScroll + moved) % (tile * 400f);
+            litBackX = backgroundX;
+            float strip = ground.getWidth(), slid = litGroundX - groundX;
+            if (slid < -strip * 0.5f) slid += strip;
+            else if (slid > strip * 0.5f) slid -= strip;
+            litGround = (litGround + slid) % (strip * 400f);
+            litGroundX = groundX;
+            float wanted = Math.max(-1f, Math.min(1f, (birdY - height * 0.42f) / (height * 0.36f)));
+            gazeSpeed += ((wanted - gaze) * 2.6f - gazeSpeed * 3.2f) * Math.min(0.05f, step);
+            gaze += gazeSpeed * Math.min(0.05f, step);
+            to.tile = tile;
+            to.scroll = litScroll;
+            to.groundScroll = litGround;
+            to.look = gaze;
+            int falling = weatherNow();
+            float ease = litFirst ? 1f : 1f - (float) Math.exp(-step * 2.6f);
+            litFirst = false;
+            litWet += ((falling == 1 || falling == WEATHER_STORM ? 1f : 0f) - litWet) * ease;
+            litStorm += ((falling == WEATHER_STORM ? 1f : 0f) - litStorm) * ease;
+            to.wet = litWet < 0.02f ? 0f : litWet;
+            to.storm = litStorm < 0.02f ? 0f : litStorm;
+            to.snow = falling == WEATHER_SNOW ? 1f : 0f;
+            to.wind = -0.10f - 0.13f * to.storm - 0.03f * (float) Math.sin(to.time * 0.7f);
+            to.heavy = false;
+            to.boltCount = 0;
+            if (falling == WEATHER_STORM || clock - litHitAt < 2.4) {
+                to.boltCount = litBoltCount;
+                to.boltSerial = litSerial;
+                for (int i = 0; i < litBoltCount * 4; i += 2) {
+                    to.bolts[i] = litBolts[i] + shiftX;
+                    to.bolts[i + 1] = litBolts[i + 1] * flip + baseY;
+                }
+            }
+            float night = nightNow(), strength = scene == 0 && config.dayNight ? Math.max(0f, Math.min(1f, Math.abs(night - 0.5f) * 5f)) : 1f;
+            boolean moon = night > 0.5f;
+            to.style = -1;
+            to.phase = 0;
+            to.plain = 1f;
+            to.nightArt = moon;
+            to.plainArt = moon ? sourceNight : sourceDay;
+            to.dim = moon ? 0.35f + 0.65f * strength : 0.55f * (1f - strength);
+            to.blur = 0f;
+            to.tone(lightLook, moon, night, strength, falling == WEATHER_SNOW, flip < 0f, null, null, null);
+            to.bare = !config.birdTrail || trailCount == 0;
+            to.hitX = to.birdX;
+            to.hitY = to.birdY;
+            to.hitAge = (float) Math.min(99.0, clock - litHitAt);
+            to.hitPower = to.hitAge < 2.4f ? litHitPower : 0f;
+        }
+
+        private void drawCorners(Canvas canvas) {
+            float round = 28f * getResources().getDisplayMetrics().density;
+            if (corners.isEmpty()) {
+                corners.setFillType(Path.FillType.EVEN_ODD);
+                corners.addRect(0f, 0f, width, height, Path.Direction.CW);
+                corners.addRoundRect(new RectF(0f, 0f, width, height), round, round, Path.Direction.CW);
+            }
+            canvas.drawPath(corners, cornerPaint);
+        }
+
+        Bitmap lookPicture(int look, Map<String, Object> values, int wide, int tall) {
+            if (sourceDay == null || sourcePipe == null || sourceBirds[0][1] == null) return null;
+            LightLook dress = new LightLook();
+            dress.read(values);
+            LightScene tone = new LightScene();
+            boolean wild = look == 6;
+            tone.storm = wild ? 1f : 0f;
+            tone.tone(dress, false, 0f, 1f, false, false, null, null, null);
+            Bitmap raw = Bitmap.createBitmap(wide, tall, Bitmap.Config.ARGB_8888);
+            Canvas to = new Canvas(raw);
+            Paint paint = new Paint();
+            float zoom = tall / 150f, span = wide / zoom;
+            to.save();
+            to.scale(zoom, zoom);
+            paint.setFilterBitmap(false);
+            to.drawBitmap(wild ? sourceNight : sourceDay, new Rect(0, 262, Math.round(span), 412), new RectF(0f, 0f, Math.round(span), 150f), paint);
+            paint.setShader(new LinearGradient(0f, 0f, 0f, 150f, wild ? 0xE6202A3E : 0x8C2B8FC8, wild ? 0x5A18202E : 0x00FFFFFF, Shader.TileMode.CLAMP));
+            to.drawRect(0f, 0f, span, 150f, paint);
+            float sunX = span * 0.80f, sunY = 30f, shine = Math.min(2f, dress.sun);
+            if (!wild) {
+                float reach = 26f + 54f * shine * (0.3f + 0.7f * dress.glow);
+                paint.setShader(new RadialGradient(sunX, sunY, reach, new int[] {Color.argb((int) Math.min(255f, 120f + 80f * shine), 255, 244, 214), Color.argb((int) (52f * shine), 255, 230, 170), 0x00FFE6AA}, new float[] {0f, 0.4f, 1f}, Shader.TileMode.CLAMP));
+                to.drawRect(0f, 0f, span, 150f, paint);
+                paint.setShader(null);
+                paint.setAntiAlias(true);
+                paint.setColor(0xFFFFFBEF);
+                to.drawCircle(sunX, sunY, 9f * dress.sunSize, paint);
+                Path beam = new Path();
+                for (int i = 0; i < 4; i++) {
+                    double angle = Math.PI * (0.58 + i * 0.13);
+                    beam.reset();
+                    beam.moveTo(sunX, sunY);
+                    beam.lineTo(sunX + (float) Math.cos(angle) * 190f, sunY + (float) Math.sin(angle) * 190f);
+                    beam.lineTo(sunX + (float) Math.cos(angle + 0.09) * 190f, sunY + (float) Math.sin(angle + 0.09) * 190f);
+                    beam.close();
+                    paint.setColor(Color.argb((int) (26f * dress.rays), 255, 244, 205));
+                    to.drawPath(beam, paint);
+                }
+            }
+            paint.setShader(null);
+            paint.setAntiAlias(false);
+            paint.setColor(Color.BLACK);
+            float pipeX = span * 0.52f;
+            to.drawBitmap(sourcePipe, new Rect(0, 0, 52, 70), new RectF(pipeX, 84f, pipeX + 52f, 154f), paint);
+            float dark = 0.55f * Math.min(1.5f, dress.shadows);
+            paint.setShader(new LinearGradient(pipeX, 0f, pipeX + 52f, 0f, new int[] {Color.argb((int) (150f * dark), 0, 20, 10), Color.argb((int) (60f * dark), 0, 20, 10), Color.argb((int) (90f * Math.min(1.6f, dress.power)), 255, 250, 210), Color.argb((int) (190f * dark), 0, 20, 10)}, new float[] {0f, 0.35f, 0.66f, 1f}, Shader.TileMode.CLAMP));
+            to.drawRect(pipeX + 2f, 84f, pipeX + 50f, 154f, paint);
+            paint.setShader(null);
+            if (wild) {
+                float[] path = {span * 0.80f, -4f, span * 0.74f, 26f, span * 0.82f, 44f, span * 0.72f, 78f, span * 0.77f, 96f, span * 0.70f, 130f};
+                paint.setAntiAlias(true);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                int[] tints = {0x30A8C4FF, 0x70BCD2FF, 0xFFFFFFFF};
+                float[] sizes = {17f, 8f, 3.2f};
+                for (int pass = 0; pass < 3; pass++) {
+                    paint.setColor(tints[pass]);
+                    paint.setStrokeWidth(sizes[pass]);
+                    for (int i = 0; i + 3 < path.length; i += 2) to.drawLine(path[i], path[i + 1], path[i + 2], path[i + 3], paint);
+                }
+                paint.setColor(0x66DCE8FF);
+                paint.setStrokeWidth(1f);
+                Random dice = new Random(5L);
+                for (int i = 0; i < 34; i++) {
+                    float x = dice.nextFloat() * span * 1.1f, y = dice.nextFloat() * 150f;
+                    to.drawLine(x, y, x - 4f, y + 14f, paint);
+                }
+                paint.setAntiAlias(false);
+            }
+            if (dress.haze > 1f && !wild) {
+                paint.setColor(Color.argb((int) ((dress.haze - 1f) * 130f), 255, 250, 236));
+                to.drawRect(0f, 0f, span, 150f, paint);
+            }
+            paint.setColor(Color.BLACK);
+            to.save();
+            to.rotate(-12f, span * 0.27f, 74f);
+            to.drawBitmap(sourceBirds[0][1], new Rect(0, 0, sourceBirds[0][1].getWidth(), sourceBirds[0][1].getHeight()), new RectF(span * 0.27f - 20f, 60f, span * 0.27f + 20f, 88f), paint);
+            to.restore();
+            to.restore();
+
+            Bitmap done = Bitmap.createBitmap(wide, tall, Bitmap.Config.ARGB_8888);
+            Canvas last = new Canvas(done);
+            ColorMatrix grade = new ColorMatrix();
+            grade.setSaturation(Math.min(1.9f, tone.grade[0]));
+            float warm = tone.grade[2] * 0.12f, punch = 1f + (tone.grade[1] - 0.2f) * 0.55f, lift = 128f * (1f - punch);
+            ColorMatrix tint = new ColorMatrix(new float[] {punch * (1f + warm), 0f, 0f, 0f, lift, 0f, punch, 0f, 0f, lift, 0f, 0f, punch * (1f - warm * 1.3f), 0f, lift, 0f, 0f, 0f, 1f, 0f});
+            grade.postConcat(tint);
+            Paint finish = new Paint();
+            finish.setColorFilter(new ColorMatrixColorFilter(grade));
+            last.drawBitmap(raw, 0f, 0f, finish);
+            raw.recycle();
+            finish.setColorFilter(null);
+            finish.setShader(new RadialGradient(wide / 2f, tall / 2f, wide * 0.72f, new int[] {0x00000000, 0x00000000, Color.argb((int) Math.min(230f, 300f * tone.grade[3]), 0, 0, 0)}, new float[] {0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+            last.drawRect(0f, 0f, wide, tall, finish);
+            return done;
         }
 
         private void loadSprites() {
@@ -8374,6 +9097,7 @@ public class SettingsActivity extends AppCompatActivity {
             pipeUp = rescale(pipeUp, sourcePipe, scale);
             Matrix flip = new Matrix();
             flip.setScale(1f, -1f);
+            if (sourcePipeDown == null) sourcePipeDown = Bitmap.createBitmap(sourcePipe, 0, 0, sourcePipe.getWidth(), sourcePipe.getHeight(), flip, false);
             Bitmap previousDown = pipeDown;
             pipeDown = Bitmap.createBitmap(pipeUp, 0, 0, pipeUp.getWidth(), pipeUp.getHeight(), flip, true);
             if (previousDown != null && previousDown != pipeDown) previousDown.recycle();
@@ -8398,7 +9122,8 @@ public class SettingsActivity extends AppCompatActivity {
             goldenPaint.setShader(shineShader);
 
             weather.resize(width, height, fx);
-            weather.setType(config.weather);
+            weather.setType(weatherNow());
+            corners.reset();
 
             rollSpeed();
             tune();
@@ -8507,7 +9232,7 @@ public class SettingsActivity extends AppCompatActivity {
             if (reverseChanged) spawnPipes();
             else if (spacingChanged) relayoutPipes();
             if (config.weather != lastWeather) {
-                weather.setType(config.weather);
+                weather.setType(weatherNow());
                 if (config.weather == WEATHER_STORM) strike();
             }
             if (!config.birdTrail) trailCount = 0;
@@ -8527,13 +9252,20 @@ public class SettingsActivity extends AppCompatActivity {
                 dimTimer = DIM_PEEK_SEC;
             } else if (type == DEMO_HITBOX) {
                 hitboxTimer = HITBOX_PEEK_SEC;
+            } else if (type == DEMO_FLASH) {
+                if (weatherNow() == WEATHER_STORM && clock > nextFlashDemo) {
+                    nextFlashDemo = clock + 0.7;
+                    strike();
+                }
             } else if (type == DEMO_STRIKE) {
                 weather.strikeAt(birdX, birdY);
+                litHit(1f);
                 burntTimer = 1.5f;
                 whiteFlash();
                 startShake(15f, 0.8f);
             } else if (type == DEMO_MEGA_STRIKE) {
                 weather.megaStrike(birdX, birdY);
+                litHit(1.6f);
                 burntTimer = 2.5f;
                 whiteFlash();
                 startShake(25f, 1.5f);
@@ -8557,13 +9289,20 @@ public class SettingsActivity extends AppCompatActivity {
             tier2Reached = false;
         }
 
+        private void litHit(float power) {
+            litStrike(birdX, birdY, true);
+            litHitAt = clock;
+            litHitPower = power;
+        }
+
         private void strike() {
             weather.strikeRandom();
+            litStrike((0.12f + 0.76f * random.nextFloat()) * width, groundTop, false);
             startShake(7f, 0.5f);
         }
 
         private void whiteFlash() {
-            startFlash(Color.WHITE, 255f, 0.17f, false);
+            startFlash(Color.WHITE, light != null && light.lit() ? 70f * Math.min(1f, lightLook.flash) : 255f, 0.17f, false);
         }
 
         private void startFlash(int color, float peak, float length, boolean sharp) {
@@ -8652,9 +9391,9 @@ public class SettingsActivity extends AppCompatActivity {
             updateBirdRect();
             if (config.birdTrail) recordTrail();
 
-            if (config.weather > 0) {
+            if (weatherNow() > 0) {
                 weather.update(dt, pipeSpeed * 0.1f, birdRect);
-                if (config.weather == WEATHER_STORM && random.nextFloat() < LIGHTNING_PER_SEC * dt) strike();
+                if (weatherNow() == WEATHER_STORM && random.nextFloat() < LIGHTNING_PER_SEC * dt) strike();
             }
             updateBlur(dt, previousX, previousY, previousRotation);
         }
@@ -9043,38 +9782,45 @@ public class SettingsActivity extends AppCompatActivity {
             if (!ready) return;
 
             boolean shaking = shakeTimer > 0f;
-            if (shaking) canvas.drawColor(Color.BLACK);
-
-            canvas.save();
+            float shiftX = 0f, shiftY = 0f;
             if (shaking) {
                 float magnitude = shakeMagnitude * (shakeTimer / 0.5f);
-                canvas.translate((random.nextFloat() - 0.5f) * 2f * magnitude, (random.nextFloat() - 0.5f) * 2f * magnitude);
+                shiftX = (random.nextFloat() - 0.5f) * 2f * magnitude;
+                shiftY = (random.nextFloat() - 0.5f) * 2f * magnitude;
             }
+            boolean lit = drawLit(shiftX, shiftY);
+            if (shaking && !lit) canvas.drawColor(Color.BLACK);
+
+            canvas.save();
+            canvas.translate(shiftX, shiftY);
             if (config.upsideDown) canvas.scale(1f, -1f, width / 2f, height / 2f);
 
-            drawBackground(canvas);
-            if (config.weather > 0) weather.drawBack(canvas);
-            drawPipes(canvas);
-            drawGround(canvas);
-            drawTrail(canvas);
-            drawBird(canvas);
+            if (!lit) {
+                drawBackground(canvas);
+                if (weatherNow() > 0) weather.drawBack(canvas);
+                drawPipes(canvas);
+                drawGround(canvas);
+                drawTrail(canvas);
+                drawBird(canvas);
+            }
             if (hitboxTimer > 0f || config.showHitboxes) {
                 hitboxPaint.setAlpha(config.showHitboxes ? 255 : Math.round(255f * Math.min(1f, hitboxTimer / 0.6f)));
                 canvas.drawRect(birdRect.left, birdRect.top, birdRect.right, birdRect.bottom, hitboxPaint);
             }
-            if (config.weather > 0) {
+            if (weatherNow() > 0 && !lit) {
                 weather.drawFront(canvas);
                 weather.drawOverlay(canvas);
             }
             canvas.restore();
 
             drawHud(canvas);
+            if (light != null) drawCorners(canvas);
         }
 
         private void drawBackground(Canvas canvas) {
             int samples = blurSamples(backgroundBlur);
-            if (!config.dayNight) {
-                boolean isNight = config.background == 1 || (config.background != 0 && randomNight);
+            if (!config.dayNight || scene > 0) {
+                boolean isNight = nightNow() > 0.5f;
                 drawExposedBackground(canvas, isNight ? night : day, samples);
                 return;
             }
@@ -9144,7 +9890,11 @@ public class SettingsActivity extends AppCompatActivity {
                     pipePaint.setAlpha(255);
                 }
 
-                if (isGolden(pipe)) {
+                if (isGolden(pipe) && inkLit) {
+                    goldPaint.setColor(Color.argb(105 + (int) (45f * Math.sin(clock * 5.0)), 255, 214, 64));
+                    canvas.drawRect(left - reach, topY, right + reach, topY + pipeHeight, goldPaint);
+                    canvas.drawRect(left - reach, bottomY, right + reach, bottomY + pipeHeight, goldPaint);
+                } else if (isGolden(pipe)) {
                     if (!shineReady) {
                         shineMatrix.setTranslate(shineOffset, 0f);
                         shineShader.setLocalMatrix(shineMatrix);
@@ -9161,6 +9911,7 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         private void drawPipePair(Canvas canvas, float left, float right, float topY, float bottomY, float pipeHeight) {
+            Bitmap pipeUp = inkLit ? sourcePipe : this.pipeUp, pipeDown = inkLit ? sourcePipeDown : this.pipeDown;
             int bitmapWidth = pipeUp.getWidth();
             int bitmapHeight = pipeUp.getHeight();
 
@@ -9190,7 +9941,7 @@ public class SettingsActivity extends AppCompatActivity {
                 pixelPaint.setAlpha(255 / (sample + 1));
                 for (float x = start - tile; x < width + tile; x += tile) {
                     destination.set(x, groundTop, x + tile, height);
-                    canvas.drawBitmap(ground, null, destination, pixelPaint);
+                    canvas.drawBitmap(inkLit ? sourceGround : ground, null, destination, pixelPaint);
                 }
             }
             pixelPaint.setAlpha(255);
@@ -9202,7 +9953,7 @@ public class SettingsActivity extends AppCompatActivity {
             ColorFilter filter = hueFilters[index];
             if (filter == null) {
                 colorMatrix.setRotate(2, index * (360f / HUE_STEPS));
-                filter = new ColorMatrixColorFilter(colorMatrix);
+                filter = LightScene.teach(new ColorMatrixColorFilter(colorMatrix), colorMatrix.getArray());
                 hueFilters[index] = filter;
             }
             return filter;
