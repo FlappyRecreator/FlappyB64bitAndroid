@@ -426,6 +426,7 @@ import android.content.res.Resources;
 public class BitmapFactory {
     public static class Options { public boolean inScaled = true; public boolean inMutable; public Bitmap.Config inPreferredConfig; }
     public static Bitmap decodeResource(Resources res, int id, Options o) { return res.simDecode(id); }
+    public static Bitmap decodeByteArray(byte[] data, int from, int length) { return null; }
     public static Bitmap decodeResource(Resources res, int id) { return res.simDecode(id); }
     public static int simFileDecodes;
     public static Bitmap decodeFile(String path) { try { String[] p = new String(java.nio.file.Files.readAllBytes(new java.io.File(path).toPath()), "UTF-8").split(" "); if (!p[0].equals("SIMBMP")) return null; simFileDecodes++; Bitmap b = Bitmap.createBitmap(Integer.parseInt(p[1]), Integer.parseInt(p[2]), Bitmap.Config.ARGB_8888); return b; } catch (Exception e) { return null; } }
@@ -556,6 +557,7 @@ public class Paint {
     public void setTextAlign(Align a) { if (a == null) throw new NullPointerException(); }
     public float getTextSize() { return simTextSize; }
     public float measureText(String t) { return t.length() * simTextSize * 0.6f; }
+    public float measureText(String t, int from, int to) { return (to - from) * simTextSize * 0.6f; }
     public Typeface setTypeface(Typeface t) { return t; }
     public static long allocCount;
     public MaskFilter maskFilter; private int color = 0xFF000000; private float strokeWidth; private ColorFilter colorFilter; private Shader shader; private Xfermode xfermode;
@@ -1037,7 +1039,7 @@ package android.text;
 public interface InputFilter { class LengthFilter implements InputFilter { private final int max; public LengthFilter(int m) { max = m; } public int getMax() { return max; } } }
 === FILE: android/text/InputType.java
 package android.text;
-public interface InputType { int TYPE_TEXT_VARIATION_PERSON_NAME = 0x60, TYPE_TEXT_FLAG_MULTI_LINE = 0x20000, TYPE_TEXT_FLAG_NO_SUGGESTIONS = 0x80000; int TYPE_CLASS_TEXT = 1, TYPE_CLASS_NUMBER = 2, TYPE_NUMBER_FLAG_DECIMAL = 0x2000, TYPE_NUMBER_FLAG_SIGNED = 0x1000; }
+public interface InputType { int TYPE_TEXT_VARIATION_PERSON_NAME = 0x60, TYPE_TEXT_FLAG_MULTI_LINE = 0x20000, TYPE_TEXT_FLAG_NO_SUGGESTIONS = 0x80000, TYPE_TEXT_FLAG_CAP_SENTENCES = 0x4000, TYPE_TEXT_FLAG_CAP_CHARACTERS = 0x1000; int TYPE_CLASS_TEXT = 1, TYPE_CLASS_NUMBER = 2, TYPE_NUMBER_FLAG_DECIMAL = 0x2000, TYPE_NUMBER_FLAG_SIGNED = 0x1000; }
 === FILE: android/text/SimEditable.java
 package android.text;
 public final class SimEditable implements Editable {
@@ -1943,6 +1945,7 @@ public class JSONArray {
     final java.util.List<Object> list = new java.util.ArrayList<>();
     public int length() { return list.size(); }
     public Object opt(int i) { return i >= 0 && i < list.size() ? list.get(i) : null; }
+    public JSONArray optJSONArray(int i) { Object v = opt(i); return v instanceof JSONArray ? (JSONArray) v : null; }
     public JSONObject optJSONObject(int i) { Object v = opt(i); return v instanceof JSONObject ? (JSONObject) v : null; }
     @Override public String toString() {
         StringBuilder b = new StringBuilder("[");
@@ -1977,6 +1980,7 @@ public class JSONObject {
     public JSONObject put(String k, Object v) throws JSONException { if (k == null) throw new JSONException("null key"); if (v == null) map.remove(k); else map.put(k, v); return this; }
     public Object opt(String k) { return map.get(k); }
     public static String quote(String s) { if (s == null) return "\"\""; StringBuilder b = new StringBuilder("\""); for (char c : s.toCharArray()) { if (c == '"' || c == '\\') b.append('\\'); b.append(c); } return b.append('"').toString(); }
+    public JSONArray optJSONArray(String k) { Object v = map.get(k); return v instanceof JSONArray ? (JSONArray) v : null; }
     public JSONObject optJSONObject(String k) { Object v = map.get(k); return v instanceof JSONObject ? (JSONObject) v : null; }
     public boolean has(String k) { return map.containsKey(k); }
     public Iterator<String> keys() { return map.keySet().iterator(); }
@@ -2860,7 +2864,7 @@ public final class Verifier {
     static final long TIME_BUDGET_MS = 240000L;
     static final int TIMEOUT_MS = 30000;
     static final long DAY_MS = 86400000L;
-    static final long MAINTAIN_EVERY_MS = 6L * 3600000L;
+    static final long MAINTAIN_EVERY_MS = 12L * 3600000L;
     static final long INACTIVE_MS = 14L * DAY_MS;
     static final long VERDICT_KEEP_MS = 7L * DAY_MS;
     static final long SEED_KEEP_MS = 180L * DAY_MS;
@@ -2922,8 +2926,10 @@ public final class Verifier {
         long deadline = System.currentTimeMillis() + TIME_BUDGET_MS;
         int code = run(deadline);
         try {
-            maintain(System.currentTimeMillis(), deadline + 60000L, false);
-            refreshCounts(System.currentTimeMillis());
+            Boards.load();
+            maintain(System.currentTimeMillis(), deadline + 60000L, Boards.bare());
+            if (Boards.on()) Boards.refresh(System.currentTimeMillis());
+            else refreshCounts(System.currentTimeMillis());
         } catch (IOException | RuntimeException e) {
             report.add("Cleanup will try again next time: " + e.getMessage());
         }
@@ -2961,6 +2967,12 @@ public final class Verifier {
                     report.add("Could not check a run from " + shortId(user) + ": " + e.getMessage());
                 }
             }
+        }
+        try {
+            processCodes();
+            processFirsts();
+        } catch (IOException | RuntimeException e) {
+            report.add("Codes and first players will be tried again next time: " + e.getMessage());
         }
         try {
             processPurchases(deadline);
@@ -3159,6 +3171,8 @@ public final class Verifier {
         if (outcome == Replayer.OK && challenge) {
             gained = awardRound(update, user, sent, score, result.seconds, result.flaps, result.twist, result.restMode,
                     weekBest(user, sent));
+            Boards.count(update, user, result.twist > Challenges.CLASSIC ? Boards.MODES + result.twist : classic ? Boards.CLASSIC : Boards.NORMAL,
+                    score, sent, result.seconds, tvRun);
             if (claim != null) claim.put("q", true);
         } else if (outcome == Replayer.OK) {
             Map<String, Object> scores = Json.object(Json.parse(call("GET", "/scores/" + enc(user) + ".json", null, false, null).body));
@@ -3190,6 +3204,7 @@ public final class Verifier {
                     claim.put("f", facts);
                 }
                 publish(update, user, name, score, classic, sent, (int) week, result, scores, version);
+                Boards.count(update, user, classic ? Boards.CLASSIC : Boards.NORMAL, score, sent, result.seconds, tvRun);
             }
         }
         if (outcome == Replayer.REJECTED && !BANNED_WHY.equals(why)) {
@@ -3228,6 +3243,7 @@ public final class Verifier {
     }
 
     static long lowerAllTime(Map<String, Object> update, String user, Map<String, Object> verified) {
+        Boards.changed(user);
         long best = Math.max(0L, Json.number(verified, "s"));
         update.put("scores/" + user + "/s", (double) best);
         update.put("scores/" + user + "/vs", best > 0 ? (Object) (double) best : null);
@@ -3241,6 +3257,7 @@ public final class Verifier {
     }
 
     static long lowerWeekly(Map<String, Object> update, String user, Map<String, Object> claimed, Map<String, Object> verified) throws IOException {
+        Boards.changed(user);
         long week = Json.number(claimed, "w");
         long best = Json.number(verified, "w") == week ? Math.max(0L, Json.number(verified, "s")) : 0L;
         if (best <= 0) {
@@ -3547,7 +3564,7 @@ public final class Verifier {
         for (String user : candidates) {
             Long played = lastPlayed.get(user);
             if (played == null || played >= cutoff) continue;
-            for (String branch : new String[] {"scores", "vscores", "weekly", "vweekly", "sessions", "verdicts", "replays"}) {
+            for (String branch : new String[] {"scores", "vscores", "weekly", "vweekly", "sessions", "verdicts", "replays", "modes", "profiles"}) {
                 remove(update, branch + "/" + user);
             }
             String key = nameOf.get(user);
@@ -3654,6 +3671,7 @@ public final class Verifier {
         done.put("meta/maint", (double) now);
         done.put("meta/orphans", stillOrphans.isEmpty() ? null : stillOrphans);
         call("PATCH", "/.json?print=silent", Json.write(done), false, null);
+        Boards.adopt(scores, vscores, weekly, vweekly);
         report.add("Cleanup: removed " + oldWeeks + " old weekly entries, " + inactive + " inactive players, " + names + " unused names, "
                 + sessions + " old rounds, " + verdicts + " old results and " + seeds + " old seeds. Ranks updated for "
                 + scores.size() + " players.");
@@ -3676,6 +3694,7 @@ public final class Verifier {
             Replayer.Result result, Map<String, Object> scores, String version) throws IOException {
         double seconds = Math.ceil(result.seconds);
         Map<String, Object> style = styleOf(user);
+        Boards.changed(user);
         Map<String, Object> best = Json.object(Json.parse(call("GET", "/vscores/" + enc(user) + ".json", null, false, null).body));
         if (best == null || Json.number(best, "s") < score) {
             Map<String, Object> entry = new LinkedHashMap<>();
@@ -3831,6 +3850,16 @@ public final class Verifier {
             extremes++;
             update.put("wallet/" + user + "/x", (double) extremes);
         }
+        Map<String, Object> paid = Json.object(wallet.get("u"));
+        long spent = paid != null && Json.number(paid, "d") == today ? Math.max(0L, Json.number(paid, "c")) : 0L;
+        int pay = (int) Math.max(0L, Math.min(score, Challenges.PIPE_PAY - spent));
+        if (pay > 0) {
+            Map<String, Object> slip = new LinkedHashMap<>();
+            slip.put("d", (double) today);
+            slip.put("c", (double) (spent + pay));
+            update.put("wallet/" + user + "/u", slip);
+            gain += pay;
+        }
         if (twist == Challenges.ANY && restMode != SettingsActivity.FAIR_NONE) {
             int week = SettingsActivity.Leaderboard.week(sent);
             Map<String, Object> kept = Json.object(wallet.get("k"));
@@ -3928,6 +3957,65 @@ public final class Verifier {
         }
     }
 
+    static void processCodes() throws IOException {
+        Map<String, Object> typed = getMap("/codes.json");
+        for (Map.Entry<String, Object> one : typed.entrySet()) {
+            String user = one.getKey();
+            String code = Json.string(Json.object(one.getValue()), "c");
+            int index = userKey(user) ? Secrets.find(code) : -1;
+            Map<String, Object> update = new LinkedHashMap<>();
+            update.put("codes/" + user, null);
+            if (index >= 0 && !exists("/banned/" + enc(user) + ".json")) {
+                long day = System.currentTimeMillis() / DAY_MS;
+                long used = Json.number(getMap("/wallet/" + enc(user) + "/z.json"), "c" + index);
+                if (used != day) {
+                    Object held = Json.parse(orNull(call("GET", "/wallet/" + enc(user) + "/b.json", null, false, null).body));
+                    long balance = held instanceof Double ? Math.max(0L, ((Double) held).longValue()) : 0L;
+                    long gift = Math.max(0L, Math.min(Challenges.MAX_BALANCE - balance, Secrets.WORTH[index]));
+                    update.put("wallet/" + user + "/b", add(gift));
+                    update.put("wallet/" + user + "/z/c" + index, (double) day);
+                    news(update, user, (int) gift, 0, true, "");
+                    Json.object(update.get("wallet/" + user + "/n")).put("z", true);
+                    report.add("A code gave " + shortId(user) + " " + gift + " coins.");
+                } else {
+                    news(update, user, 0, 0, true, "");
+                    Json.object(update.get("wallet/" + user + "/n")).put("z", true);
+                }
+            }
+            call("PATCH", "/.json?print=silent", Json.write(update), false, null);
+        }
+    }
+
+    static void processFirsts() throws IOException {
+        Map<String, Object> asked = getMap("/first.json");
+        if (asked.isEmpty()) return;
+        Map<String, Object> given = getMap("/meta/firsts.json");
+        List<String> order = new ArrayList<>(asked.keySet());
+        order.sort((a, b) -> Double.compare(asked.get(a) instanceof Double ? (Double) asked.get(a) : 1e18, asked.get(b) instanceof Double ? (Double) asked.get(b) : 1e18));
+        Map<String, Object> update = new LinkedHashMap<>();
+        int before = given.size();
+        for (String user : order) {
+            update.put("first/" + user, null);
+            if (!userKey(user) || given.containsKey(user) || given.size() >= Boards.FIRST_PLAYERS) continue;
+            int place = given.size() + 1;
+            given.put(user, (double) place);
+            update.put("meta/firsts/" + user, (double) place);
+            update.put("wallet/" + user + "/o/" + Shop.FIRST_HAT, true);
+            update.put("wallet/" + user + "/f", (double) place);
+            Map<String, Object> last = getMap("/wallet/" + enc(user) + "/n.json");
+            boolean recent = System.currentTimeMillis() - Math.max(0L, Json.number(last, "t")) < 120000L;
+            news(update, user, recent ? (int) Math.max(0L, Json.number(last, "g")) : 0, recent ? (int) Math.max(0L, Json.number(last, "m")) : 0,
+                    !recent || !Boolean.FALSE.equals(last.get("ok")), recent ? Json.string(last, "why") : "");
+            Map<String, Object> note = Json.object(update.get("wallet/" + user + "/n"));
+            String others = recent ? Json.string(last, "u") : "";
+            note.put("u", others.isEmpty() ? Shop.FIRST_HAT : others + "," + Shop.FIRST_HAT);
+            if (recent && Boolean.TRUE.equals(last.get("z"))) note.put("z", true);
+        }
+        update.put("config/first", (double) given.size());
+        call("PATCH", "/.json?print=silent", Json.write(update), false, null);
+        if (given.size() > before) report.add("First players: " + given.size() + " of " + Boards.FIRST_PLAYERS + " hats given out.");
+    }
+
     static String seedOwner(String seed) throws IOException {
         Object value = Json.parse(orNull(call("GET", "/seeds/" + enc(seed) + ".json", null, false, null).body));
         if (value instanceof Map) return Json.string(Json.object(value), "u");
@@ -3969,8 +4057,9 @@ public final class Verifier {
                         + (reply.body.length() > 200 ? reply.body.substring(0, 200) : reply.body));
             }
             return reply;
-        } finally {
+        } catch (IOException e) {
             connection.disconnect();
+            throw e;
         }
     }
 
@@ -4030,6 +4119,299 @@ public final class Verifier {
         }
     }
 }
+=== FILE: com/flappybird/recreation/Boards.java
+package com.flappybird.recreation;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+final class Boards {
+    static final int EVERYONE = 0, NORMAL = 1, CLASSIC = 2, TV = 3, MODES = 10;
+    static final int ROWS = 100, FIRST_PLAYERS = 100;
+    private static final String[] BRANCHES = {"scores", "vscores", "weekly", "vweekly"};
+    private static File folder;
+    private static Map<String, Object> state;
+    private static boolean changed;
+    private static final java.util.Set<String> waiting = new java.util.LinkedHashSet<>();
+
+    static void changed(String user) {
+        waiting.add(user);
+    }
+
+    private Boards() {
+    }
+
+    static boolean on() {
+        return folder != null;
+    }
+
+    private static boolean bare;
+
+    static boolean bare() {
+        return on() && bare;
+    }
+
+    static void load() {
+        String place = System.getenv("BOARDS_DIR");
+        if (place == null || place.trim().isEmpty()) place = System.getProperty("boards.dir");
+        if (place == null || place.trim().isEmpty()) return;
+        folder = new File(place.trim());
+        if (state != null) return;
+        File file = new File(folder, "state.json");
+        if (file.isFile()) {
+            try {
+                state = Json.object(Json.parse(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8)));
+            } catch (IOException | RuntimeException e) {
+                state = null;
+            }
+        }
+        bare = state == null;
+        if (bare) state = new LinkedHashMap<>();
+        for (String branch : BRANCHES) part(branch);
+        part("modes");
+    }
+
+    private static Map<String, Object> part(String name) {
+        Map<String, Object> found = Json.object(state.get(name));
+        if (found == null) {
+            found = new LinkedHashMap<>();
+            state.put(name, found);
+        }
+        return found;
+    }
+
+    private static Map<String, Object> inside(Map<String, Object> map, String key) {
+        Map<String, Object> found = Json.object(map.get(key));
+        if (found == null) {
+            found = new LinkedHashMap<>();
+            map.put(key, found);
+        }
+        return found;
+    }
+
+    static void adopt(Map<String, Object> scores, Map<String, Object> vscores, Map<String, Object> weekly, Map<String, Object> vweekly) throws IOException {
+        if (!on()) return;
+        Map<String, Object> modes = Verifier.getMap("/modes.json");
+        List<Map<String, Object>> fresh = new ArrayList<>();
+        fresh.add(scores);
+        fresh.add(vscores);
+        fresh.add(weekly);
+        fresh.add(vweekly);
+        for (int i = 0; i < BRANCHES.length; i++) state.put(BRANCHES[i], fresh.get(i));
+        state.put("modes", modes);
+        state.put("sinceScores", (double) Verifier.newest(scores));
+        state.put("sinceWeekly", (double) Verifier.newest(weekly));
+        bare = false;
+        changed = true;
+    }
+
+    static void count(Map<String, Object> update, String user, int category, int score, long sent, double seconds, boolean tv) throws IOException {
+        if (score < 1) return;
+        load();
+        int week = SettingsActivity.Leaderboard.week(sent);
+        String key = "c" + category;
+        Map<String, Object> entry = on() && !bare ? inside(inside(part("modes"), user), key) : Verifier.getMap("/modes/" + Verifier.enc(user) + "/" + key + ".json");
+        boolean better = false;
+        if (Math.max(0L, Json.number(entry, "s")) < score) {
+            entry.put("s", (double) score);
+            entry.put("t", (double) sent);
+            entry.put("d", Math.ceil(seconds));
+            if (tv) entry.put("tv", true);
+            else entry.remove("tv");
+            better = true;
+        }
+        if (Json.number(entry, "w") != week || Math.max(0L, Json.number(entry, "ws")) < score) {
+            entry.put("w", (double) week);
+            entry.put("ws", (double) score);
+            entry.put("wt", (double) sent);
+            better = true;
+        }
+        if (!better) return;
+        changed = true;
+        update.put("modes/" + user + "/" + key, new LinkedHashMap<>(entry));
+        if (Json.string(who(user), "n").isEmpty()) update.put("touch/" + user, (double) sent);
+    }
+
+    private static Map<String, Object> who(String user) {
+        if (!on()) return null;
+        for (String branch : BRANCHES) {
+            Map<String, Object> entry = Json.object(part(branch).get(user));
+            if (entry != null && !Json.string(entry, "n").isEmpty()) return entry;
+        }
+        return null;
+    }
+
+    static void refresh(long now) throws IOException {
+        int week = SettingsActivity.Leaderboard.week(now);
+        for (String branch : new String[] {"scores", "weekly"}) {
+            String mark = branch.equals("scores") ? "sinceScores" : "sinceWeekly";
+            long since = Math.max(0L, Json.number(state, mark));
+            Map<String, Object> fresh = Verifier.getMap("/" + branch + ".json?orderBy=%22t%22&startAt=" + (since + 1));
+            for (Map.Entry<String, Object> one : fresh.entrySet()) {
+                part(branch).put(one.getKey(), one.getValue());
+                since = Math.max(since, Json.number(Json.object(one.getValue()), "t"));
+                changed = true;
+            }
+            state.put(mark, (double) since);
+        }
+        java.util.Set<String> again = new java.util.LinkedHashSet<>();
+        for (Object[] change : Verifier.verifiedChanges) again.add((String) change[2]);
+        Verifier.verifiedChanges.clear();
+        again.addAll(waiting);
+        waiting.clear();
+        Map<String, Object> touched = Verifier.getMap("/touch.json");
+        Map<String, Object> clear = new LinkedHashMap<>();
+        for (String user : touched.keySet()) {
+            clear.put("touch/" + user, null);
+            if (!Verifier.userKey(user)) continue;
+            again.add(user);
+            Object words = Json.parse(Verifier.orNull(Verifier.call("GET", "/profiles/" + Verifier.enc(user) + "/b.json", null, false, null).body));
+            if (words instanceof String && !SettingsActivity.Leaderboard.bioAllowed(((String) words).replace('_', '\''))) {
+                clear.put("profiles/" + user + "/b", null);
+                Verifier.report.add("Took down a profile message from " + Verifier.shortId(user) + ".");
+            }
+        }
+        if (!clear.isEmpty()) Verifier.call("PATCH", "/.json?print=silent", Json.write(clear), false, null);
+        for (String user : again) {
+            boolean any = false;
+            for (String branch : BRANCHES) {
+                Object entry = Json.parse(Verifier.orNull(Verifier.call("GET", "/" + branch + "/" + Verifier.enc(user) + ".json", null, false, null).body));
+                Object before = part(branch).get(user);
+                if (entry instanceof Map) {
+                    any = true;
+                    if (before == null || !Json.write(before).equals(Json.write(entry))) changed = true;
+                    part(branch).put(user, entry);
+                } else if (part(branch).remove(user) != null) {
+                    changed = true;
+                }
+            }
+            if (!any && part("modes").remove(user) != null) changed = true;
+        }
+        boolean newWeek = Json.number(state, "week") != week;
+        long wrote = Json.number(state, "wrote");
+        if (!changed && !newWeek && now - wrote < 6L * 3600000L) return;
+        state.put("week", (double) week);
+        state.put("wrote", (double) now);
+        write(now, week);
+        changed = false;
+    }
+
+    private static List<Object> row(String user, Map<String, Object> entry, Map<String, Object> face, long score, long time, boolean verified, boolean classic, boolean tv) {
+        String name = Json.string(face, "n");
+        if (name.isEmpty() || score <= 0 || score > SettingsActivity.Leaderboard.MAX_SCORE) return null;
+        List<Object> row = new ArrayList<>();
+        row.add(user);
+        row.add(name);
+        row.add((double) score);
+        row.add((double) Math.max(0L, time));
+        row.add((double) ((classic ? 1 : 0) + (tv ? 2 : 0) + (verified ? 4 : 0)));
+        row.add((double) Math.max(0L, Json.number(entry, "d")));
+        row.add(Json.string(entry, "vn"));
+        StringBuilder style = new StringBuilder();
+        Map<String, Object> look = Json.object(face.get("y"));
+        if (look != null) {
+            for (Object id : look.values()) {
+                if (!(id instanceof String) || !Shop.validId((String) id)) continue;
+                if (style.length() > 0) style.append(',');
+                style.append(id);
+            }
+        }
+        row.add(style.toString());
+        return row;
+    }
+
+    private static List<List<Object>> plain(String branch, int week, boolean verified, Boolean classicOnly, boolean tvOnly) {
+        List<List<Object>> rows = new ArrayList<>();
+        boolean weekly = branch.endsWith("weekly");
+        Map<String, Object> proof = verified ? null : part(weekly ? "vweekly" : "vscores");
+        for (Map.Entry<String, Object> one : part(branch).entrySet()) {
+            Map<String, Object> entry = Json.object(one.getValue());
+            if (entry == null || weekly && Json.number(entry, "w") != week) continue;
+            boolean classic = Boolean.TRUE.equals(entry.get("c")), tv = Boolean.TRUE.equals(entry.get("tv"));
+            if (classicOnly != null && classic != classicOnly || tvOnly && !tv) continue;
+            long score = Json.number(entry, "s");
+            boolean sure = verified || Json.number(entry, "vs") == score;
+            if (!sure) {
+                Map<String, Object> best = Json.object(proof.get(one.getKey()));
+                sure = best != null && Json.number(best, "s") >= score && (!weekly || Json.number(best, "w") == week);
+            }
+            add(rows, row(one.getKey(), entry, entry, score, Json.number(entry, "t"), sure, classic, tv));
+        }
+        return rows;
+    }
+
+    private static void add(List<List<Object>> rows, List<Object> row) {
+        if (row != null) rows.add(row);
+    }
+
+    private static List<List<Object>> mode(int category, int week, boolean weekly) {
+        Map<String, List<Object>> best = new LinkedHashMap<>();
+        if (category < MODES) {
+            for (List<Object> row : plain(weekly ? "vweekly" : "vscores", week, true, category == CLASSIC, false)) best.put((String) row.get(0), row);
+        }
+        for (Map.Entry<String, Object> one : part("modes").entrySet()) {
+            Map<String, Object> entry = Json.object(Json.object(one.getValue()) == null ? null : Json.object(one.getValue()).get("c" + category));
+            Map<String, Object> face = entry == null ? null : who(one.getKey());
+            if (face == null || weekly && Json.number(entry, "w") != week) continue;
+            long score = Json.number(entry, weekly ? "ws" : "s");
+            List<Object> row = row(one.getKey(), entry, face, score, Json.number(entry, weekly ? "wt" : "t"), true, category == CLASSIC, Boolean.TRUE.equals(entry.get("tv")));
+            List<Object> had = best.get(one.getKey());
+            if (row != null && (had == null || (Double) had.get(2) < (Double) row.get(2))) best.put(one.getKey(), row);
+        }
+        return new ArrayList<>(best.values());
+    }
+
+    private static void put(Map<String, Object> page, String name, List<List<Object>> rows) {
+        rows.sort((a, b) -> {
+            int byScore = Double.compare((Double) b.get(2), (Double) a.get(2));
+            return byScore != 0 ? byScore : Double.compare((Double) a.get(3), (Double) b.get(3));
+        });
+        Map<String, Object> counts = new TreeMap<>();
+        for (List<Object> row : rows) counts.merge(String.valueOf(((Double) row.get(2)).longValue()), 1.0, (x, y) -> (Double) x + (Double) y);
+        page.put(name, new ArrayList<Object>(rows.subList(0, Math.min(ROWS, rows.size()))));
+        page.put(name + "c", counts);
+    }
+
+    private static void write(long now, int week) throws IOException {
+        if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("The boards folder can't be made");
+        List<Integer> categories = new ArrayList<>();
+        categories.add(EVERYONE);
+        categories.add(NORMAL);
+        categories.add(CLASSIC);
+        categories.add(TV);
+        for (int twist = Challenges.CLASSIC + 1; twist < Challenges.TWIST_NAMES.length; twist++) categories.add(MODES + twist);
+        for (int category : categories) {
+            Map<String, Object> page = new LinkedHashMap<>();
+            page.put("t", (double) now);
+            page.put("w", (double) week);
+            if (category == EVERYONE) {
+                put(page, "a", plain("scores", week, false, null, false));
+                put(page, "k", plain("weekly", week, false, null, false));
+            }
+            if (category == EVERYONE || category == TV) {
+                put(page, "va", plain("vscores", week, true, null, category == TV));
+                put(page, "vk", plain("vweekly", week, true, null, category == TV));
+            } else {
+                put(page, "va", mode(category, week, false));
+                put(page, "vk", mode(category, week, true));
+            }
+            save("b" + category + ".json", page);
+        }
+        save("state.json", state);
+        Verifier.report.add("Leaderboard pages written.");
+    }
+
+    private static void save(String name, Map<String, Object> what) throws IOException {
+        Files.write(new File(folder, name).toPath(), Json.write(what).getBytes(StandardCharsets.UTF_8));
+    }
+}
 === FILE: com/flappybird/recreation/LightView.java
 package com.flappybird.recreation;
 
@@ -4051,4 +4433,13 @@ final class LightView extends View implements WorldLight {
     public void onPause() {}
     public void onResume() {}
     void discard() {}
+}
+=== FILE: com/flappybird/recreation/LightFilm.java
+package com.flappybird.recreation;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+
+final class LightFilm {
+    static Bitmap still(Context context, GameView view, int filmWide, int filmTall, int wide, int tall) { return null; }
 }
