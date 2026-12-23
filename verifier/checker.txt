@@ -3,7 +3,7 @@ package android;
 public final class Manifest { public static final class permission { public static final String WRITE_EXTERNAL_STORAGE = "android.permission.WRITE_EXTERNAL_STORAGE"; } }
 === FILE: android/R.java
 package android;
-public final class R { public static final class attr { public static final int state_checked = 0x010100a0, state_enabled = 0x0101009e, state_focused = 0x0101009c; } }
+public final class R { public static final class attr { public static final int state_checked = 0x010100a0, state_enabled = 0x0101009e, state_focused = 0x0101009c, state_pressed = 0x010100a7; } }
 === FILE: android/animation/Animator.java
 package android.animation;
 import java.util.ArrayList;
@@ -29,6 +29,7 @@ public class ValueAnimator extends Animator {
     public interface AnimatorUpdateListener { void onAnimationUpdate(ValueAnimator animation); }
     private float[] values; private float current; private final List<AnimatorUpdateListener> listeners = new ArrayList<>();
     public static ValueAnimator ofFloat(float... v) { if (v == null || v.length == 0) throw new IllegalArgumentException(); ValueAnimator a = new ValueAnimator(); a.values = v; a.current = v[0]; return a; }
+    public static ValueAnimator ofInt(int... v) { float[] f = new float[v.length]; for (int i = 0; i < v.length; i++) f[i] = v[i]; return ofFloat(f); }
     public ValueAnimator setDuration(long d) { if (d < 0) throw new IllegalArgumentException(); return this; }
     public void setInterpolator(TimeInterpolator i) {}
     public void setStartDelay(long d) {}
@@ -175,7 +176,7 @@ public abstract class Context {
     protected void attachBaseContext(Context base) {}
     public Context createConfigurationContext(android.content.res.Configuration c) { return this; }
     public static final int MODE_PRIVATE = 0;
-    public static final String VIBRATOR_SERVICE = "vibrator", CLIPBOARD_SERVICE = "clipboard", INPUT_METHOD_SERVICE = "input_method", ACTIVITY_SERVICE = "activity", POWER_SERVICE = "power", UI_MODE_SERVICE = "uimode";
+    public static final String VIBRATOR_SERVICE = "vibrator", CLIPBOARD_SERVICE = "clipboard", INPUT_METHOD_SERVICE = "input_method", ACTIVITY_SERVICE = "activity", POWER_SERVICE = "power", UI_MODE_SERVICE = "uimode", CONNECTIVITY_SERVICE = "connectivity";
     private final android.view.inputmethod.InputMethodManager imm = new android.view.inputmethod.InputMethodManager();
     public static final Map<String, Object> SIM_PREFS = new HashMap<>();
     public static Intent simLastStarted; public static boolean simNoActivities;
@@ -247,7 +248,7 @@ import android.net.Uri;
 import java.util.HashMap;
 import java.util.Map;
 public class Intent {
-    public static final String ACTION_SEND = "android.intent.action.SEND", ACTION_CREATE_DOCUMENT = "android.intent.action.CREATE_DOCUMENT", ACTION_OPEN_DOCUMENT = "android.intent.action.OPEN_DOCUMENT", ACTION_CHOOSER = "android.intent.action.CHOOSER";
+    public static final String ACTION_SEND = "android.intent.action.SEND", ACTION_GET_CONTENT = "android.intent.action.GET_CONTENT", ACTION_CREATE_DOCUMENT = "android.intent.action.CREATE_DOCUMENT", ACTION_OPEN_DOCUMENT = "android.intent.action.OPEN_DOCUMENT", ACTION_CHOOSER = "android.intent.action.CHOOSER";
     public static final String CATEGORY_OPENABLE = "android.intent.category.OPENABLE", CATEGORY_BROWSABLE = "android.intent.category.BROWSABLE", ACTION_VIEW = "android.intent.action.VIEW";
     public Intent(String action, Uri u) { simAction = action; data = u; }
     public static final String EXTRA_TEXT = "android.intent.extra.TEXT", EXTRA_SUBJECT = "android.intent.extra.SUBJECT", EXTRA_TITLE = "android.intent.extra.TITLE", EXTRA_MIME_TYPES = "android.intent.extra.MIME_TYPES", EXTRA_INTENT = "android.intent.extra.INTENT";
@@ -264,7 +265,7 @@ public class Intent {
     public Uri getData() { return data; }
     public static Intent createChooser(Intent target, CharSequence title) { Intent c = new Intent(ACTION_CHOOSER); c.putExtra(EXTRA_INTENT, target); return c; }
     public static final String EXTRA_STREAM = "android.intent.extra.STREAM";
-    public static final int FLAG_GRANT_READ_URI_PERMISSION = 1;
+    public static final int FLAG_GRANT_READ_URI_PERMISSION = 1, FLAG_ACTIVITY_NEW_TASK = 0x10000000, FLAG_ACTIVITY_CLEAR_TASK = 0x8000;
     public String simClassName; public int simFlags;
     public Intent setClassName(String pkg, String cls) { simClassName = cls; return this; }
     public Intent addFlags(int flags) { simFlags |= flags; return this; }
@@ -424,9 +425,10 @@ public final class Bitmap {
 package android.graphics;
 import android.content.res.Resources;
 public class BitmapFactory {
-    public static class Options { public boolean inScaled = true; public boolean inMutable; public Bitmap.Config inPreferredConfig; }
+    public static class Options { public boolean inJustDecodeBounds; public int inSampleSize, outWidth, outHeight; public boolean inScaled = true; public boolean inMutable; public Bitmap.Config inPreferredConfig; }
     public static Bitmap decodeResource(Resources res, int id, Options o) { return res.simDecode(id); }
     public static Bitmap decodeByteArray(byte[] data, int from, int length) { return null; }
+    public static Bitmap decodeStream(java.io.InputStream in, Rect pad, Options o) { return null; }
     public static Bitmap decodeResource(Resources res, int id) { return res.simDecode(id); }
     public static int simFileDecodes;
     public static Bitmap decodeFile(String path) { try { String[] p = new String(java.nio.file.Files.readAllBytes(new java.io.File(path).toPath()), "UTF-8").split(" "); if (!p[0].equals("SIMBMP")) return null; simFileDecodes++; Bitmap b = Bitmap.createBitmap(Integer.parseInt(p[1]), Integer.parseInt(p[2]), Bitmap.Config.ARGB_8888); return b; } catch (Exception e) { return null; } }
@@ -557,13 +559,14 @@ public class Paint {
     public void setTextAlign(Align a) { if (a == null) throw new NullPointerException(); }
     public float getTextSize() { return simTextSize; }
     public float measureText(String t) { return t.length() * simTextSize * 0.6f; }
-    public float measureText(String t, int from, int to) { return (to - from) * simTextSize * 0.6f; }
+    public float measureText(CharSequence t, int from, int to) { return (to - from) * simTextSize * 0.6f; } public float measureText(String t, int from, int to) { return (to - from) * simTextSize * 0.6f; }
     public Typeface setTypeface(Typeface t) { return t; }
     public static long allocCount;
     public MaskFilter maskFilter; private int color = 0xFF000000; private float strokeWidth; private ColorFilter colorFilter; private Shader shader; private Xfermode xfermode;
     public Paint() { allocCount++; }
     public Paint(int flags) { allocCount++; }
     public Paint(Paint p) { allocCount++; maskFilter = p.maskFilter; color = p.color; strokeWidth = p.strokeWidth; }
+    public void set(Paint p) { simTextSize = p.simTextSize; color = p.color; strokeWidth = p.strokeWidth; }
     public void setFilterBitmap(boolean f) {}
     public void setAntiAlias(boolean a) {}
     public void setDither(boolean d) {}
@@ -679,6 +682,7 @@ public abstract class Drawable {
     public void setBounds(int l, int t, int r, int b) { bounds.set(l, t, r, b); }
     public Drawable mutate() { return this; } public void setTint(int c) {}
     public void invalidateSelf() {}
+    public boolean isStateful() { return false; } protected boolean onStateChange(int[] state) { return false; }
 }
 === FILE: android/graphics/drawable/GradientDrawable.java
 package android.graphics.drawable;
@@ -945,10 +949,26 @@ public class SoundPool {
     public static volatile long simPlays; private volatile boolean released; private int next = 1;
     public static class Builder { public Builder setMaxStreams(int n) { return this; } public Builder setAudioAttributes(AudioAttributes a) { return this; } public SoundPool build() { return new SoundPool(); } }
     public int load(Context c, int resId, int priority) { return next++; }
+    public int load(String path, int priority) { return next++; }
     public static volatile float simLastVolume = -1f;
     public final int play(int id, float l, float r, int prio, int loop, float rate) { if (!released) { simPlays++; simLastVolume = l; } return 1; }
     public final void release() { released = true; }
 }
+=== FILE: android/view/ViewConfiguration.java
+package android.view;
+public class ViewConfiguration { public static ViewConfiguration get(android.content.Context c) { return new ViewConfiguration(); } public int getScaledTouchSlop() { return 16; } public static int getLongPressTimeout() { return 400; } public static int getTapTimeout() { return 100; } public static int getDoubleTapTimeout() { return 300; } public int getScaledMinimumFlingVelocity() { return 50; } public int getScaledMaximumFlingVelocity() { return 8000; } }
+=== FILE: android/net/ConnectivityManager.java
+package android.net;
+public class ConnectivityManager { public NetworkInfo getActiveNetworkInfo() { return null; } public Network getActiveNetwork() { return null; } public NetworkCapabilities getNetworkCapabilities(Network n) { return null; } }
+=== FILE: android/net/Network.java
+package android.net;
+public class Network { }
+=== FILE: android/net/NetworkCapabilities.java
+package android.net;
+public class NetworkCapabilities { public static final int NET_CAPABILITY_VALIDATED = 16; public boolean hasCapability(int c) { return true; } }
+=== FILE: android/net/NetworkInfo.java
+package android.net;
+public class NetworkInfo { public boolean isConnected() { return true; } }
 === FILE: android/net/Uri.java
 package android.net;
 public class Uri { public final String simPath; private Uri(String p) { simPath = p; } public static Uri parse(String p) { return new Uri(p); } @Override public String toString() { return simPath; } }
@@ -1036,10 +1056,13 @@ package android.text;
 public interface Editable extends CharSequence {}
 === FILE: android/text/InputFilter.java
 package android.text;
-public interface InputFilter { class LengthFilter implements InputFilter { private final int max; public LengthFilter(int m) { max = m; } public int getMax() { return max; } } }
+public interface InputFilter { CharSequence filter(CharSequence s, int a, int b, Spanned d, int f, int g); class LengthFilter implements InputFilter { private final int max; public LengthFilter(int m) { max = m; } public CharSequence filter(CharSequence s, int a, int b, Spanned d, int f, int g) { return null; } public int getMax() { return max; } } }
+=== FILE: android/text/Spanned.java
+package android.text;
+public interface Spanned extends CharSequence { }
 === FILE: android/text/InputType.java
 package android.text;
-public interface InputType { int TYPE_TEXT_VARIATION_PERSON_NAME = 0x60, TYPE_TEXT_FLAG_MULTI_LINE = 0x20000, TYPE_TEXT_FLAG_NO_SUGGESTIONS = 0x80000, TYPE_TEXT_FLAG_CAP_SENTENCES = 0x4000, TYPE_TEXT_FLAG_CAP_CHARACTERS = 0x1000; int TYPE_CLASS_TEXT = 1, TYPE_CLASS_NUMBER = 2, TYPE_NUMBER_FLAG_DECIMAL = 0x2000, TYPE_NUMBER_FLAG_SIGNED = 0x1000; }
+public interface InputType { int TYPE_TEXT_VARIATION_PERSON_NAME = 0x60, TYPE_TEXT_VARIATION_URI = 0x10, TYPE_TEXT_FLAG_MULTI_LINE = 0x20000, TYPE_TEXT_FLAG_NO_SUGGESTIONS = 0x80000, TYPE_TEXT_FLAG_CAP_SENTENCES = 0x4000, TYPE_TEXT_FLAG_CAP_CHARACTERS = 0x1000; int TYPE_CLASS_TEXT = 1, TYPE_CLASS_NUMBER = 2, TYPE_NUMBER_FLAG_DECIMAL = 0x2000, TYPE_NUMBER_FLAG_SIGNED = 0x1000; }
 === FILE: android/text/SimEditable.java
 package android.text;
 public final class SimEditable implements Editable {
@@ -1049,7 +1072,7 @@ public final class SimEditable implements Editable {
 }
 === FILE: android/text/TextUtils.java
 package android.text;
-public class TextUtils { public enum TruncateAt { START, MIDDLE, END, MARQUEE } }
+public class TextUtils { public static String join(CharSequence between, Object[] all) { return join(between, java.util.Arrays.asList(all)); } public static String join(CharSequence between, Iterable<?> all) { StringBuilder out = new StringBuilder(); for (Object one : all) { if (out.length() > 0) out.append(between); out.append(one); } return out.toString(); } public enum TruncateAt { START, MIDDLE, END, MARQUEE } }
 === FILE: android/text/TextWatcher.java
 package android.text;
 public interface TextWatcher { void beforeTextChanged(CharSequence s, int start, int count, int after); void onTextChanged(CharSequence s, int start, int before, int count); void afterTextChanged(Editable s); }
@@ -1094,7 +1117,7 @@ public class Base64 {
 }
 === FILE: android/util/DisplayMetrics.java
 package android.util;
-public class DisplayMetrics { public float density = 2.75f; public int widthPixels = 1080, heightPixels = 2340, densityDpi = 440; }
+public class DisplayMetrics { public float density = 2.75f, scaledDensity = 2.75f; public int widthPixels = 1080, heightPixels = 2340, densityDpi = 440; }
 === FILE: android/util/Log.java
 package android.util;
 public final class Log {
@@ -1165,7 +1188,7 @@ public class HapticFeedbackConstants { public static final int LONG_PRESS = 0, V
 package android.view;
 public class KeyEvent {
     public static final int ACTION_DOWN = 0, ACTION_UP = 1;
-    public static final int KEYCODE_UNKNOWN = 0, KEYCODE_SOFT_LEFT = 1, KEYCODE_SOFT_RIGHT = 2, KEYCODE_HOME = 3, KEYCODE_BACK = 4, KEYCODE_CALL = 5, KEYCODE_ENDCALL = 6, KEYCODE_0 = 7, KEYCODE_1 = 8, KEYCODE_2 = 9, KEYCODE_3 = 10, KEYCODE_4 = 11, KEYCODE_5 = 12, KEYCODE_6 = 13, KEYCODE_7 = 14, KEYCODE_8 = 15, KEYCODE_9 = 16, KEYCODE_STAR = 17, KEYCODE_POUND = 18, KEYCODE_DPAD_UP = 19, KEYCODE_DPAD_DOWN = 20, KEYCODE_DPAD_LEFT = 21, KEYCODE_DPAD_RIGHT = 22, KEYCODE_DPAD_CENTER = 23, KEYCODE_VOLUME_UP = 24, KEYCODE_VOLUME_DOWN = 25, KEYCODE_POWER = 26, KEYCODE_CAMERA = 27, KEYCODE_CLEAR = 28, KEYCODE_A = 29, KEYCODE_B = 30, KEYCODE_C = 31, KEYCODE_D = 32, KEYCODE_E = 33, KEYCODE_F = 34, KEYCODE_G = 35, KEYCODE_H = 36, KEYCODE_I = 37, KEYCODE_J = 38, KEYCODE_K = 39, KEYCODE_L = 40, KEYCODE_M = 41, KEYCODE_N = 42, KEYCODE_O = 43, KEYCODE_P = 44, KEYCODE_Q = 45, KEYCODE_R = 46, KEYCODE_S = 47, KEYCODE_T = 48, KEYCODE_U = 49, KEYCODE_V = 50, KEYCODE_W = 51, KEYCODE_X = 52, KEYCODE_Y = 53, KEYCODE_Z = 54, KEYCODE_COMMA = 55, KEYCODE_PERIOD = 56, KEYCODE_ALT_LEFT = 57, KEYCODE_ALT_RIGHT = 58, KEYCODE_SHIFT_LEFT = 59, KEYCODE_SHIFT_RIGHT = 60, KEYCODE_TAB = 61, KEYCODE_SPACE = 62, KEYCODE_SYM = 63, KEYCODE_EXPLORER = 64, KEYCODE_ENVELOPE = 65, KEYCODE_ENTER = 66, KEYCODE_DEL = 67, KEYCODE_GRAVE = 68, KEYCODE_MINUS = 69, KEYCODE_EQUALS = 70, KEYCODE_LEFT_BRACKET = 71, KEYCODE_RIGHT_BRACKET = 72, KEYCODE_BACKSLASH = 73, KEYCODE_SEMICOLON = 74, KEYCODE_APOSTROPHE = 75, KEYCODE_SLASH = 76, KEYCODE_AT = 77, KEYCODE_MENU = 82, KEYCODE_SEARCH = 84, KEYCODE_PAGE_UP = 92, KEYCODE_PAGE_DOWN = 93, KEYCODE_BUTTON_A = 96, KEYCODE_BUTTON_B = 97, KEYCODE_BUTTON_X = 99, KEYCODE_BUTTON_Y = 100, KEYCODE_BUTTON_L1 = 102, KEYCODE_BUTTON_R1 = 103, KEYCODE_BUTTON_START = 108, KEYCODE_ESCAPE = 111, KEYCODE_FORWARD_DEL = 112, KEYCODE_CTRL_LEFT = 113, KEYCODE_CTRL_RIGHT = 114, KEYCODE_CAPS_LOCK = 115, KEYCODE_MOVE_HOME = 122, KEYCODE_MOVE_END = 123, KEYCODE_INSERT = 124, KEYCODE_F1 = 131, KEYCODE_F2 = 132, KEYCODE_F3 = 133, KEYCODE_F4 = 134, KEYCODE_F5 = 135, KEYCODE_F6 = 136, KEYCODE_F7 = 137, KEYCODE_F8 = 138, KEYCODE_F9 = 139, KEYCODE_F10 = 140, KEYCODE_F11 = 141, KEYCODE_F12 = 142, KEYCODE_NUMPAD_0 = 144, KEYCODE_NUMPAD_ENTER = 160, KEYCODE_VOLUME_MUTE = 164, KEYCODE_APP_SWITCH = 187, KEYCODE_ASSIST = 219, KEYCODE_SLEEP = 223, KEYCODE_WAKEUP = 224, KEYCODE_VOICE_ASSIST = 231;
+    public static final int KEYCODE_UNKNOWN = 0, KEYCODE_SOFT_LEFT = 1, KEYCODE_SOFT_RIGHT = 2, KEYCODE_HOME = 3, KEYCODE_BACK = 4, KEYCODE_CALL = 5, KEYCODE_ENDCALL = 6, KEYCODE_0 = 7, KEYCODE_1 = 8, KEYCODE_2 = 9, KEYCODE_3 = 10, KEYCODE_4 = 11, KEYCODE_5 = 12, KEYCODE_6 = 13, KEYCODE_7 = 14, KEYCODE_8 = 15, KEYCODE_9 = 16, KEYCODE_STAR = 17, KEYCODE_POUND = 18, KEYCODE_DPAD_UP = 19, KEYCODE_DPAD_DOWN = 20, KEYCODE_DPAD_LEFT = 21, KEYCODE_DPAD_RIGHT = 22, KEYCODE_DPAD_CENTER = 23, KEYCODE_VOLUME_UP = 24, KEYCODE_VOLUME_DOWN = 25, KEYCODE_POWER = 26, KEYCODE_CAMERA = 27, KEYCODE_CLEAR = 28, KEYCODE_A = 29, KEYCODE_B = 30, KEYCODE_C = 31, KEYCODE_D = 32, KEYCODE_E = 33, KEYCODE_F = 34, KEYCODE_G = 35, KEYCODE_H = 36, KEYCODE_I = 37, KEYCODE_J = 38, KEYCODE_K = 39, KEYCODE_L = 40, KEYCODE_M = 41, KEYCODE_N = 42, KEYCODE_O = 43, KEYCODE_P = 44, KEYCODE_Q = 45, KEYCODE_R = 46, KEYCODE_S = 47, KEYCODE_T = 48, KEYCODE_U = 49, KEYCODE_V = 50, KEYCODE_W = 51, KEYCODE_X = 52, KEYCODE_Y = 53, KEYCODE_Z = 54, KEYCODE_COMMA = 55, KEYCODE_PERIOD = 56, KEYCODE_ALT_LEFT = 57, KEYCODE_ALT_RIGHT = 58, KEYCODE_SHIFT_LEFT = 59, KEYCODE_SHIFT_RIGHT = 60, KEYCODE_TAB = 61, KEYCODE_SPACE = 62, KEYCODE_SYM = 63, KEYCODE_EXPLORER = 64, KEYCODE_ENVELOPE = 65, KEYCODE_ENTER = 66, KEYCODE_DEL = 67, KEYCODE_GRAVE = 68, KEYCODE_MINUS = 69, KEYCODE_EQUALS = 70, KEYCODE_LEFT_BRACKET = 71, KEYCODE_RIGHT_BRACKET = 72, KEYCODE_BACKSLASH = 73, KEYCODE_SEMICOLON = 74, KEYCODE_APOSTROPHE = 75, KEYCODE_SLASH = 76, KEYCODE_AT = 77, KEYCODE_MENU = 82, KEYCODE_SEARCH = 84, KEYCODE_PAGE_UP = 92, KEYCODE_PAGE_DOWN = 93, KEYCODE_BUTTON_A = 96, KEYCODE_BUTTON_B = 97, KEYCODE_BUTTON_X = 99, KEYCODE_BUTTON_Y = 100, KEYCODE_BUTTON_L1 = 102, KEYCODE_BUTTON_R1 = 103, KEYCODE_BUTTON_L2 = 104, KEYCODE_BUTTON_R2 = 105, KEYCODE_BUTTON_START = 108, KEYCODE_ESCAPE = 111, KEYCODE_FORWARD_DEL = 112, KEYCODE_CTRL_LEFT = 113, KEYCODE_CTRL_RIGHT = 114, KEYCODE_CAPS_LOCK = 115, KEYCODE_MOVE_HOME = 122, KEYCODE_MOVE_END = 123, KEYCODE_INSERT = 124, KEYCODE_F1 = 131, KEYCODE_F2 = 132, KEYCODE_F3 = 133, KEYCODE_F4 = 134, KEYCODE_F5 = 135, KEYCODE_F6 = 136, KEYCODE_F7 = 137, KEYCODE_F8 = 138, KEYCODE_F9 = 139, KEYCODE_F10 = 140, KEYCODE_F11 = 141, KEYCODE_F12 = 142, KEYCODE_NUMPAD_0 = 144, KEYCODE_NUMPAD_ENTER = 160, KEYCODE_VOLUME_MUTE = 164, KEYCODE_APP_SWITCH = 187, KEYCODE_ASSIST = 219, KEYCODE_SLEEP = 223, KEYCODE_WAKEUP = 224, KEYCODE_VOICE_ASSIST = 231;
     public static final int KEYCODE_MEDIA_PLAY_PAUSE = 85, KEYCODE_MEDIA_STOP = 86, KEYCODE_MEDIA_REWIND = 89, KEYCODE_MEDIA_FAST_FORWARD = 90, KEYCODE_MEDIA_PLAY = 126, KEYCODE_MEDIA_PAUSE = 127;
     public static final int META_SHIFT_ON = 1, META_CTRL_ON = 0x1000;
     private final int action, code, repeat; private int meta;
@@ -1314,6 +1337,21 @@ import java.util.List;
 public class View { protected final void setMeasuredDimension(int w, int h) {} public void setHorizontalScrollBarEnabled(boolean on) {}
     public static final int VISIBLE = 0, INVISIBLE = 4, GONE = 8, NO_ID = -1;
     public static final int FOCUS_UP = 33, FOCUS_DOWN = 130;
+    public interface OnKeyListener { boolean onKey(View v, int code, KeyEvent event); }
+    public void setOnKeyListener(OnKeyListener l) {}
+    public boolean onKeyDown(int code, KeyEvent event) { return false; }
+    public boolean onKeyUp(int code, KeyEvent event) { return false; }
+    public boolean isInTouchMode() { return true; }
+    public void postInvalidateDelayed(long ms) {}
+    public void postOnAnimation(Runnable r) { post(r); }
+    public void setVerticalScrollBarEnabled(boolean on) {}
+    public final int getScrollY() { return 0; } public final int getScrollX() { return 0; }
+    public View findFocus() { return null; }
+    protected void onScrollChanged(int x, int y, int oldX, int oldY) {}
+    public static int resolveSize(int size, int spec) { return size; }
+    public final boolean isFocusable() { return true; }
+    public CharSequence getAccessibilityClassName() { return "View"; }
+    protected void onLayout(boolean changed, int l, int t, int r, int b) {}
     public interface OnClickListener { void onClick(View v); }
     public interface OnLongClickListener { boolean onLongClick(View v); }
     public interface OnLayoutChangeListener { void onLayoutChange(View v, int left, int top, int right, int bottom, int oldLeft, int oldTop, int oldRight, int oldBottom); }
@@ -1421,7 +1459,7 @@ import java.util.ArrayList;
 import java.util.List;
 public abstract class ViewGroup extends View implements ViewParent {
     public static class LayoutParams { public static final int MATCH_PARENT = -1, WRAP_CONTENT = -2; public int width, height; public LayoutParams(int w, int h) { width = w; height = h; } }
-    public static class MarginLayoutParams extends LayoutParams { public int leftMargin, topMargin, rightMargin, bottomMargin; public MarginLayoutParams(int w, int h) { super(w, h); } public void setMarginStart(int m) { leftMargin = m; } public void setMarginEnd(int m) { rightMargin = m; } }
+    public static class MarginLayoutParams extends LayoutParams { public int leftMargin, topMargin, rightMargin, bottomMargin; public MarginLayoutParams(int w, int h) { super(w, h); } public void setMargins(int l, int t, int r, int b) { leftMargin = l; topMargin = t; rightMargin = r; bottomMargin = b; } public void setMarginStart(int m) { leftMargin = m; } public void setMarginEnd(int m) { rightMargin = m; } }
     public View simChild; private final List<View> children = new ArrayList<>();
     public ViewGroup(Context c) { super(c); }
     public LayoutParams simDefaultParams() { return new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT); }
@@ -1441,11 +1479,16 @@ public abstract class ViewGroup extends View implements ViewParent {
     @Override protected View simFindTag(Object t) { if (t.equals(getTag())) return this; for (View c : children) { View f = c.simFindTag(t); if (f != null) return f; } return null; }
     public boolean simClipToPadding = true; public void setClipToPadding(boolean clip) { simClipToPadding = clip; }
     public void removeAllViews() { while (getChildCount() > 0) removeView(getChildAt(getChildCount() - 1)); }
+    public static final int FOCUS_BEFORE_DESCENDANTS = 0x20000, FOCUS_AFTER_DESCENDANTS = 0x40000, FOCUS_BLOCK_DESCENDANTS = 0x60000;
+    public void setDescendantFocusability(int kind) {} public int getDescendantFocusability() { return FOCUS_AFTER_DESCENDANTS; }
+    public boolean onInterceptTouchEvent(MotionEvent event) { return false; }
+    protected void dispatchDraw(android.graphics.Canvas canvas) {}
+    public void requestDisallowInterceptTouchEvent(boolean no) {}
     public void setClipChildren(boolean clip) {}
 }
 === FILE: android/view/ViewParent.java
 package android.view;
-public interface ViewParent {}
+public interface ViewParent { void requestDisallowInterceptTouchEvent(boolean no); }
 === FILE: android/view/ViewPropertyAnimator.java
 package android.view;
 import android.animation.TimeInterpolator;
@@ -1552,7 +1595,7 @@ public class FrameLayout extends ViewGroup {
 package android.widget;
 import android.content.Context;
 public class HorizontalScrollView extends FrameLayout {
-    public int simScrollX;
+    public int simScrollX; public void setFillViewport(boolean fill) {} public void setSmoothScrollingEnabled(boolean on) {}
     public HorizontalScrollView(Context c) { super(c); }
     @Override protected void simLimit() { if (getChildCount() > 0) throw new IllegalStateException("HorizontalScrollView can host only one direct child"); }
     public final void smoothScrollTo(int x, int y) { simScrollX = x; } public void smoothScrollBy(int x, int y) { simScrollX = Math.max(0, simScrollX + x); }
@@ -1694,6 +1737,7 @@ public @interface Nullable {}
 package androidx.appcompat.app;
 import android.content.DialogInterface;
 public class AlertDialog implements DialogInterface {
+    public boolean isShowing() { return true; }
     public static AlertDialog simLastShown;
     public static class Builder {
         private final AlertDialog dialog = new AlertDialog();
@@ -1811,7 +1855,7 @@ package androidx.core.widget;
 import android.content.Context;
 import android.widget.FrameLayout;
 public class NestedScrollView extends FrameLayout {
-    public int simScrollY = 123;
+    public int simScrollY = 123; public void setFillViewport(boolean fill) {} public void setSmoothScrollingEnabled(boolean on) {}
     public boolean simFullScrolled; public boolean fullScroll(int direction) { simFullScrolled = true; return true; }
     public NestedScrollView(Context c) { super(c); }
     @Override protected void simLimit() { if (getChildCount() > 0) throw new IllegalStateException("ScrollView can host only one direct child"); }
@@ -1943,6 +1987,13 @@ public class TextInputLayout extends android.widget.LinearLayout {
 package org.json;
 public class JSONArray {
     final java.util.List<Object> list = new java.util.ArrayList<>();
+    public JSONArray() {}
+    public JSONArray(String text) throws JSONException {
+        JSONObject.Parser p = new JSONObject.Parser(text);
+        Object v = p.value();
+        if (!(v instanceof JSONArray)) throw new JSONException("not a list");
+        list.addAll(((JSONArray) v).list);
+    }
     public int length() { return list.size(); }
     public Object opt(int i) { return i >= 0 && i < list.size() ? list.get(i) : null; }
     public JSONArray optJSONArray(int i) { Object v = opt(i); return v instanceof JSONArray ? (JSONArray) v : null; }
@@ -1983,6 +2034,7 @@ public class JSONObject {
     public JSONArray optJSONArray(String k) { Object v = map.get(k); return v instanceof JSONArray ? (JSONArray) v : null; }
     public JSONObject optJSONObject(String k) { Object v = map.get(k); return v instanceof JSONObject ? (JSONObject) v : null; }
     public boolean has(String k) { return map.containsKey(k); }
+    public Object remove(String k) { return map.remove(k); }
     public Iterator<String> keys() { return map.keySet().iterator(); }
     public int length() { return map.size(); }
     public String toString(int indent) throws JSONException { StringBuilder b = new StringBuilder(); write(b, indent, 0); return b.toString(); }
@@ -2300,7 +2352,7 @@ final class Replayer {
         }
     }
 
-    static final double FAST_SLACK_SEC = 4.0;
+    static final double FAST_SLACK_SEC = 8.5;
     static final double SLOW_SHARE = 1.10;
     static final double SLOW_SLACK_SEC = 6.0;
     static final long MAX_GAP_MS = 20000L;
@@ -2555,6 +2607,10 @@ final class Replayer {
     }
 
     static Result run(byte[] compressed, int claimedScore, boolean claimedClassic, boolean challenge) {
+        return run(compressed, claimedScore, claimedClassic, challenge, false);
+    }
+
+    static Result run(byte[] compressed, int claimedScore, boolean claimedClassic, boolean challenge, boolean match) {
         Result result = new Result();
         Recording r;
         try {
@@ -2589,7 +2645,7 @@ final class Replayer {
         }
         if (r.height - r.insetTop - r.insetBottom < MIN_PLAY_HEIGHT) return result.fail(REJECTED, "the screen size was not possible");
         try {
-            return replay(r, claimedScore, result);
+            return replay(r, claimedScore, result, match);
         } catch (ReflectiveOperationException e) {
             Throwable cause = e.getCause() != null ? e.getCause() : e;
             return result.fail(SKIPPED, "the checker could not run the game (" + cause + ")");
@@ -2598,7 +2654,7 @@ final class Replayer {
         }
     }
 
-    private static Result replay(Recording r, int claimedScore, Result result) throws ReflectiveOperationException {
+    private static Result replay(Recording r, int claimedScore, Result result, boolean match) throws ReflectiveOperationException {
         Map<String, Object> prefs = Context.SIM_PREFS;
         prefs.clear();
         prefs.putAll(r.prefs);
@@ -2632,6 +2688,7 @@ final class Replayer {
         if ((Integer) get(view, "currentFairMode") != r.mode) return result.fail(REJECTED, "the settings were not fair");
         if (!same(r.speedVariation, 1f)) return result.fail(REJECTED, "the pipe speed did not match the fair settings");
         set(view, "speedVariation", 1f);
+        ((Pipe.Kit) get(view, "pipeKit")).even = match;
         call(view, "applyTuning", new Class<?>[0]);
         if (!same((Float) get(view, "scale"), r.scale) || (Integer) get(view, "pipeGap") != r.pipeGap
                 || (Integer) get(view, "pipeSpacing") != r.pipeSpacing || !same((Float) get(view, "pipeSpeedPerSec"), r.pipeSpeed)
@@ -2763,7 +2820,7 @@ final class Replayer {
         result.flaps = flaps;
         result.steps = events.length;
         result.score = (Integer) get(view, "score");
-        if (gameState.get(view) != over) return result.fail(REJECTED, "the run did not play out the same way (the bird kept flying)");
+        if (gameState.get(view) != over && !(match && gameState.get(view) == playing)) return result.fail(REJECTED, "the run did not play out the same way (the bird kept flying)");
         if (result.score != claimedScore) {
             return result.fail(REJECTED, "the replay scored " + result.score + ", not " + claimedScore);
         }
@@ -2865,7 +2922,8 @@ public final class Verifier {
     static final int TIMEOUT_MS = 30000;
     static final long DAY_MS = 86400000L;
     static final long MAINTAIN_EVERY_MS = 12L * 3600000L;
-    static final long INACTIVE_MS = 14L * DAY_MS;
+    static final long INACTIVE_MS = 60L * DAY_MS;
+    static final long GONE_MS = 365L * DAY_MS;
     static final long VERDICT_KEEP_MS = 7L * DAY_MS;
     static final long SEED_KEEP_MS = 180L * DAY_MS;
     static final long SPARE_NAME_MS = 2L * DAY_MS;
@@ -2916,8 +2974,11 @@ public final class Verifier {
             System.out.println("FIREBASE_SERVICE_ACCOUNT is not a service account key file.");
             System.exit(1);
         }
+        String project = Json.string(key, "project_id");
+        if (url.equals(SettingsActivity.Leaderboard.DATABASE_URL) && !"FlappyRecreator/FlappyB64bitAndroid".equalsIgnoreCase(System.getenv("GITHUB_REPOSITORY")) && project.matches("[a-z0-9-]{4,40}") && !url.contains("//" + project + "-default-rtdb.")) database = ownDatabase(project);
         accessToken = signIn(key);
         try {
+            call("PATCH", "/config.json?print=silent", "{\"checked\":{\".sv\":\"timestamp\"}}", false, null);
             stockShop();
             followRelease();
         } catch (IOException | RuntimeException e) {
@@ -2938,6 +2999,23 @@ public final class Verifier {
         System.out.println("Verified " + verified + ", rejected " + rejected + ", skipped " + skipped + ", still waiting " + waiting + ".");
         System.out.flush();
         System.exit(code);
+    }
+
+    private static String ownDatabase(String project) {
+        String place = "https://" + project + "-default-rtdb.firebaseio.com";
+        try {
+            HttpURLConnection connection = (HttpURLConnection) new URL(place + "/config.json").openConnection();
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(15000);
+            if (connection.getResponseCode() >= 400 && connection.getErrorStream() != null) {
+                String real = Json.string(Json.object(Json.parse(read(connection.getErrorStream()))), "correctUrl");
+                if (real.matches("https://[a-z0-9.-]+\\.firebasedatabase\\.app/?")) place = real.endsWith("/") ? real.substring(0, real.length() - 1) : real;
+            }
+        } catch (IOException | RuntimeException e) {
+            report.add("Could not look up the database address. Set the DATABASE_URL variable if this keeps failing.");
+        }
+        System.out.println("Checking " + place);
+        return place;
     }
 
     static int run(long deadline) throws IOException {
@@ -2967,6 +3045,11 @@ public final class Verifier {
                     report.add("Could not check a run from " + shortId(user) + ": " + e.getMessage());
                 }
             }
+        }
+        try {
+            Matches.settle();
+        } catch (IOException | RuntimeException e) {
+            report.add("Matches will be settled next time: " + e.getMessage());
         }
         try {
             processDrops();
@@ -3101,15 +3184,20 @@ public final class Verifier {
         String owner = "";
         Replayer.Result result = null;
         boolean board = slot.equals("a") || slot.equals("w");
-        boolean challenge = slot.matches("x[0-7]");
-        if (!(board || challenge) || score < 1 || score > SettingsActivity.Leaderboard.MAX_SCORE || !safeKey(seed)
+        boolean challenge = slot.matches("x[0-7]"), match = slot.matches("m[0-3]");
+        if (match) Matches.current = Matches.find(user, Json.string(entry, "g"));
+        if (match && Matches.current == null) {
+            call("DELETE", place + ".json", null, false, reply.etag);
+            return;
+        }
+        if (!(board || challenge || match) || score < 1 || score > SettingsActivity.Leaderboard.MAX_SCORE || !safeKey(seed)
                 || started <= 0 || sent <= 0 || week == Long.MIN_VALUE || data.isEmpty()) {
             outcome = Replayer.REJECTED;
             why = "the upload was incomplete";
         } else if (exists("/banned/" + enc(user) + ".json")) {
             outcome = Replayer.REJECTED;
             why = BANNED_WHY;
-        } else if (!(owner = seedOwner(seed)).isEmpty()) {
+        } else if (!match && !(owner = seedOwner(seed)).isEmpty()) {
             if (owner.equals(user)) {
                 if (challenge) awardFromSeed(user, seed, sent, score);
                 call("DELETE", place + ".json", null, false, reply.etag);
@@ -3132,7 +3220,7 @@ public final class Verifier {
                 outcome = Replayer.REJECTED;
                 why = "the replay could not be read";
             } else {
-                result = Replayer.run(bytes, score, classic, challenge);
+                result = Replayer.run(bytes, score, classic, challenge || match, match);
                 outcome = result.verdict;
                 why = result.why;
                 if (outcome == Replayer.OK) {
@@ -3145,6 +3233,13 @@ public final class Verifier {
                 if (outcome == Replayer.OK && result.seed != Long.parseLong(seed)) {
                     outcome = Replayer.REJECTED;
                     why = "the replay belongs to a different round";
+                }
+                if (outcome == Replayer.OK && match) {
+                    String odd = Matches.current.problem(user, result, started, sent, score);
+                    if (odd != null) {
+                        outcome = Replayer.REJECTED;
+                        why = odd;
+                    }
                 }
             }
         }
@@ -3159,7 +3254,7 @@ public final class Verifier {
         verdict.put("t", now);
         if (board) update.put("verdicts/" + user, verdict);
         Map<String, Object> claim = null;
-        if (outcome != Replayer.SKIPPED && safeKey(seed) && owner.isEmpty()) {
+        if (!match && outcome != Replayer.SKIPPED && safeKey(seed) && owner.isEmpty()) {
             claim = new LinkedHashMap<>();
             claim.put("u", user);
             Map<String, Object> stamp = new LinkedHashMap<>();
@@ -3170,7 +3265,9 @@ public final class Verifier {
         String name = "";
         int gained = -1;
         if (outcome == Replayer.OK) Boards.seen(user, Json.string(entry, "vn"));
-        if (outcome == Replayer.OK && challenge) {
+        if (match) {
+            Matches.current.judge(update, user, outcome, score, result, sent, tvRun, Json.string(entry, "vn"));
+        } else if (outcome == Replayer.OK && challenge) {
             gained = awardRound(update, user, sent, score, result.seconds, result.flaps, result.twist, result.restMode,
                     weekBest(user, sent));
             Boards.count(update, user, result.twist > Challenges.CLASSIC ? Boards.MODES + result.twist : classic ? Boards.CLASSIC : Boards.NORMAL,
@@ -3213,14 +3310,19 @@ public final class Verifier {
         }
         if (outcome == Replayer.REJECTED && !BANNED_WHY.equals(why)) {
             if (board) lowerClaim(update, user, score, week);
-            strike(update, user, why, sent > 0 ? sent : System.currentTimeMillis());
+            if (!match || !(why.contains("slow motion") || why.contains("timing") || why.contains("match"))) strike(update, user, why, sent > 0 ? sent : System.currentTimeMillis());
         }
         if (challenge && outcome != Replayer.OK) news(update, user, 0, 0, false, why);
         call("PATCH", "/.json", Json.write(update), false, null);
         Reply removed = call("DELETE", place + ".json", null, false, reply.etag);
         if (removed.code == 412) report.add("A run from " + shortId(user) + " changed while it was being checked; it will be checked again.");
         String who = name.isEmpty() ? shortId(user) : name;
-        if (outcome == Replayer.OK && challenge) {
+        if (match) {
+            if (outcome == Replayer.OK) verified++;
+            else if (outcome == Replayer.SKIPPED) skipped++;
+            else rejected++;
+            report.add("Match " + Matches.current.code + ": " + who + " " + (outcome == Replayer.OK ? "confirmed at " + score : "not confirmed, " + why));
+        } else if (outcome == Replayer.OK && challenge) {
             verified++;
             report.add("Checked a challenge run of " + score + " by " + who + (gained > 0 ? ": earned " + gained + " coins" : ": no new progress"));
         } else if (outcome == Replayer.OK) {
@@ -3530,8 +3632,20 @@ public final class Verifier {
                 oldWeeks++;
             }
         }
+        Matches.sweep(update, now);
+        for (Map.Entry<String, Object> one : getMap("/reports.json").entrySet()) {
+            Map<String, Object> from = Json.object(one.getValue());
+            if (from != null) for (String who : from.keySet()) if (now - Json.number(from, who) > 30L * 86400000L) remove(update, "reports/" + one.getKey() + "/" + who);
+        }
+        for (Map.Entry<String, Object> one : getMap("/skinwait.json").entrySet()) if (!(one.getValue() instanceof Double) || (Double) one.getValue() < now) remove(update, "skinwait/" + one.getKey());
         flush(update);
 
+        Map<String, java.util.Set<String>> filled = new LinkedHashMap<>();
+        for (String branch : new String[] {"profiles", "skins", "friends", "modes", "inbox"}) filled.put(branch, new java.util.TreeSet<>(getMap("/" + branch + ".json?shallow=true").keySet()));
+        Map<String, Object> handles = getMap("/handles.json");
+        Map<String, Object> at = getMap("/at.json");
+        java.util.Set<String> wallets = new java.util.TreeSet<>(getMap("/wallet.json?shallow=true").keySet());
+        Map<String, Object> seen = getMap("/seen.json");
         Map<String, Object> scores = getMap("/scores.json");
         Map<String, Object> vscores = getMap("/vscores.json");
         String range = "?orderBy=%22k%22&startAt=" + (weekFloor + 1) + "&endAt=" + (weekFloor + SettingsActivity.Leaderboard.MAX_SCORE);
@@ -3557,19 +3671,66 @@ public final class Verifier {
         for (Map.Entry<String, Object> claim : claims.entrySet()) {
             if (claim.getValue() instanceof String) nameOf.put((String) claim.getValue(), claim.getKey());
         }
-        long cutoff = now - INACTIVE_MS;
+        long cutoff = now - INACTIVE_MS, gone = now - GONE_MS;
+        java.util.Set<String> alive = new java.util.TreeSet<>(players);
+        alive.addAll(wallets);
+        alive.addAll(seen.keySet());
+        alive.addAll(at.keySet());
+        Map<String, Long> lastSeen = new LinkedHashMap<>();
         List<String> candidates = new ArrayList<>();
-        for (String user : players) {
-            if (keep.contains(user) || !userKey(user)) continue;
-            long seen = Math.max(Json.number(Json.object(scores.get(user)), "t"), Json.number(Json.object(vscores.get(user)), "t"));
-            if (seen < cutoff) candidates.add(user);
+        for (String user : alive) {
+            if (!userKey(user)) continue;
+            Object stampSeen = seen.get(user);
+            if (!(stampSeen instanceof Double)) {
+                update.put("seen/" + user, (double) now);
+                if (update.size() >= BATCH) flush(update);
+                continue;
+            }
+            long latest = Math.max(((Double) stampSeen).longValue(), Math.max(Json.number(Json.object(scores.get(user)), "t"), Json.number(Json.object(vscores.get(user)), "t")));
+            lastSeen.put(user, latest);
+            if (latest >= cutoff) continue;
+            if (players.contains(user) && !keep.contains(user) || latest < gone && wallets.contains(user) || !wallets.contains(user) && !keep.contains(user)) candidates.add(user);
         }
+        flush(update);
         Map<String, Long> lastPlayed = lastPlayed(candidates, deadline);
+        List<String> leaving = new ArrayList<>();
+        int resting = 0, richer = 0;
         for (String user : candidates) {
             Long played = lastPlayed.get(user);
-            if (played == null || played >= cutoff) continue;
-            for (String branch : new String[] {"scores", "vscores", "weekly", "vweekly", "sessions", "verdicts", "replays", "modes", "profiles"}) {
-                remove(update, branch + "/" + user);
+            if (played == null) continue;
+            if (played > lastSeen.get(user)) update.put("seen/" + user, (double) played);
+            long latest = Math.max(played, lastSeen.get(user));
+            if (latest >= cutoff) continue;
+            boolean owns = wallets.contains(user);
+            if (latest < gone || !owns) {
+                if (keep.contains(user) && !owns) continue;
+                leaving.add(user);
+                if (owns) richer++;
+                continue;
+            }
+            if (keep.contains(user)) continue;
+            for (String branch : new String[] {"scores", "vscores", "weekly", "vweekly", "sessions", "verdicts", "replays"}) remove(update, branch + "/" + user);
+            scores.remove(user);
+            vscores.remove(user);
+            resting++;
+        }
+        flush(update);
+        if (richer > 20 && richer > wallets.size() / 4) {
+            report.add("Cleanup wanted to delete " + richer + " accounts with coins at once. That looks wrong, so none were deleted.");
+            leaving.clear();
+        }
+        java.util.Set<String> left = new java.util.TreeSet<>(leaving);
+        for (String user : leaving) {
+            boolean famous = keep.contains(user);
+            for (String friend : getMap("/friends/" + enc(user) + ".json?shallow=true").keySet()) if (!left.contains(friend)) remove(update, "friends/" + friend + "/" + user);
+            for (String branch : new String[] {"wallet", "buy", "codes", "friends", "inbox", "skins", "reports", "skinwait", "sessions", "replays", "verdicts", "touch", "asks"}) remove(update, branch + "/" + user);
+            wallets.remove(user);
+            if (famous) continue;
+            for (String branch : new String[] {"scores", "vscores", "weekly", "vweekly", "modes", "profiles", "seen", "at"}) remove(update, branch + "/" + user);
+            String handle = Json.string(Json.object(at.get(user)), "h");
+            if (!handle.isEmpty() && user.equals(handles.get(handle))) {
+                remove(update, "handles/" + handle);
+                handles.remove(handle);
             }
             String key = nameOf.get(user);
             if (key != null && user.equals(claims.get(key))) {
@@ -3578,9 +3739,49 @@ public final class Verifier {
             }
             scores.remove(user);
             vscores.remove(user);
+            at.remove(user);
+            alive.remove(user);
             inactive++;
         }
         flush(update);
+        int scraps = 0;
+        for (Map.Entry<String, java.util.Set<String>> branch : filled.entrySet()) {
+            for (String user : branch.getValue()) {
+                if (alive.contains(user) || left.contains(user) || !userKey(user)) continue;
+                remove(update, branch.getKey() + "/" + user);
+                scraps++;
+            }
+        }
+        for (Map.Entry<String, Object> one : handles.entrySet()) {
+            Map<String, Object> owner = one.getValue() instanceof String ? Json.object(at.get(one.getValue())) : null;
+            if (owner != null && one.getKey().equals(Json.string(owner, "h"))) continue;
+            remove(update, "handles/" + one.getKey());
+            scraps++;
+        }
+        for (Map.Entry<String, Object> one : getMap("/asks.json").entrySet()) if (!(one.getValue() instanceof Double) || (Double) one.getValue() < now - DAY_MS) {
+            remove(update, "asks/" + one.getKey());
+            scraps++;
+        }
+        flush(update);
+        for (Map.Entry<String, Object> one : getMap("/inbox.json").entrySet()) {
+            Map<String, Object> box = Json.object(one.getValue());
+            for (String kind : new String[] {"a", "i"}) {
+                Map<String, Object> notes = box == null ? null : Json.object(box.get(kind));
+                if (notes == null) continue;
+                long oldest = now - (kind.equals("a") ? 30L * DAY_MS : 3600000L);
+                for (Map.Entry<String, Object> note : notes.entrySet()) if (Json.number(Json.object(note.getValue()), "t") < oldest) {
+                    remove(update, "inbox/" + one.getKey() + "/" + kind + "/" + note.getKey());
+                    scraps++;
+                }
+            }
+        }
+        for (String branch : new String[] {"buy", "codes"}) for (Map.Entry<String, Object> one : getMap("/" + branch + ".json").entrySet()) if (Json.number(Json.object(one.getValue()), "t") < now - 7L * DAY_MS) {
+            remove(update, branch + "/" + one.getKey());
+            scraps++;
+        }
+        flush(update);
+        if (resting > 0) report.add("Took " + resting + " player" + (resting == 1 ? "" : "s") + " off the leaderboard after " + (INACTIVE_MS / DAY_MS) + " days away. Their coins, items, name and handle are kept.");
+        if (scraps > 0) report.add("Threw out " + scraps + " leftover bit" + (scraps == 1 ? "" : "s") + " of data.");
 
         Map<String, Object> orphans = getMap("/meta/orphans.json");
         Map<String, Object> stillOrphans = new LinkedHashMap<>();
@@ -3600,6 +3801,7 @@ public final class Verifier {
                 }
                 continue;
             }
+            if (owner instanceof String && alive.contains(owner)) continue;
             if (now - first >= INACTIVE_MS && System.currentTimeMillis() <= deadline) {
                 Object played = owner instanceof String && userKey((String) owner)
                         ? Json.parse(orNull(call("GET", "/sessions/" + enc((String) owner) + "/t.json", null, false, null).body)) : null;
@@ -3675,8 +3877,9 @@ public final class Verifier {
         done.put("meta/maint", (double) now);
         done.put("meta/orphans", stillOrphans.isEmpty() ? null : stillOrphans);
         call("PATCH", "/.json?print=silent", Json.write(done), false, null);
+        Boards.handles(at);
         Boards.adopt(scores, vscores, weekly, vweekly);
-        report.add("Cleanup: removed " + oldWeeks + " old weekly entries, " + inactive + " inactive players, " + names + " unused names, "
+        report.add("Cleanup: removed " + oldWeeks + " old weekly entries, " + inactive + " unused accounts, " + names + " unused names, "
                 + sessions + " old rounds, " + verdicts + " old results and " + seeds + " old seeds. Ranks updated for "
                 + scores.size() + " players.");
         if (lowered > 0) report.add("Took down " + lowered + " unverified score" + (lowered == 1 ? "" : "s") + " that had no run sent within a day.");
@@ -3962,27 +4165,40 @@ public final class Verifier {
     }
 
     static void processDrops() throws IOException {
-        Map<String, Object> shown = Json.object(getMap("/config.json").get("drops"));
+        Map<String, Object> config = getMap("/config.json"), shown = Json.object(config.get("drops"));
         Map<String, Object> typed = getMap("/codes.json");
+        long latest = Json.number(config, "latest");
         for (Shop.Drop drop : Shop.DROPS) {
             Map<String, Object> asked = new LinkedHashMap<>();
             for (Map.Entry<String, Object> one : typed.entrySet()) if (drop.claim.equals(Json.string(Json.object(one.getValue()), "c"))) asked.put(one.getKey(), one.getValue());
-            boolean listed = shown != null && shown.get(drop.claim) instanceof Double;
-            if (asked.isEmpty() && listed) continue;
-            Map<String, Object> given = getMap("/meta/drops/" + drop.claim + ".json");
-            List<String> order = new ArrayList<>(asked.keySet());
-            order.sort((a, b) -> Long.compare(Json.number(Json.object(asked.get(a)), "t"), Json.number(Json.object(asked.get(b)), "t")));
+            Map<String, Object> given = getMap("/drops/" + drop.claim + ".json");
             Map<String, Object> update = new LinkedHashMap<>();
-            int before = given.size();
+            boolean ready = given.get("n") instanceof Double;
+            Map<String, Object> places = Json.object(given.get("u"));
+            if (places == null) places = new LinkedHashMap<>();
+            if (!ready) {
+                Map<String, Object> old = getMap("/meta/drops/" + drop.claim + ".json");
+                if (old.isEmpty() && asked.isEmpty() && latest < drop.version) continue;
+                places.putAll(old);
+                update.put("drops/" + drop.claim + "/n", (double) places.size());
+                if (!places.isEmpty()) update.put("drops/" + drop.claim + "/u", new LinkedHashMap<>(places));
+            }
+            long count = ready ? Math.max(0L, Json.number(given, "n")) : places.size(), before = count;
+            List<String> order = new ArrayList<>(asked.keySet());
+            order.sort((x, y) -> Long.compare(Json.number(Json.object(asked.get(x)), "t"), Json.number(Json.object(asked.get(y)), "t")));
+            if (!update.isEmpty()) {
+                call("PATCH", "/.json?print=silent", Json.write(update), false, null);
+                update.clear();
+            }
             for (String user : order) {
                 update.put("codes/" + user, null);
                 Boards.seen(user, drop.version / 100 + "." + drop.version / 10 % 10 + "." + drop.version % 10);
-                if (!userKey(user) || given.containsKey(user) || given.size() >= drop.players || exists("/banned/" + enc(user) + ".json")) continue;
-                int place = given.size() + 1;
-                given.put(user, (double) place);
-                update.put("meta/drops/" + drop.claim + "/" + user, (double) place);
+                if (!userKey(user) || places.containsKey(user) || count >= drop.players || exists("/banned/" + enc(user) + ".json")) continue;
+                count++;
+                places.put(user, (double) count);
+                update.put("drops/" + drop.claim + "/u/" + user, (double) count);
                 update.put("wallet/" + user + "/o/" + drop.hat, true);
-                update.put("wallet/" + user + "/g/" + drop.hat, (double) place);
+                update.put("wallet/" + user + "/g/" + drop.hat, (double) count);
                 Map<String, Object> last = getMap("/wallet/" + enc(user) + "/n.json");
                 boolean recent = System.currentTimeMillis() - Math.max(0L, Json.number(last, "t")) < 120000L;
                 news(update, user, recent ? (int) Math.max(0L, Json.number(last, "g")) : 0, recent ? (int) Math.max(0L, Json.number(last, "m")) : 0,
@@ -3992,9 +4208,10 @@ public final class Verifier {
                 note.put("u", others.isEmpty() ? drop.hat : others + "," + drop.hat);
                 if (recent && Boolean.TRUE.equals(last.get("z"))) note.put("z", true);
             }
-            update.put("config/drops/" + drop.claim, (double) given.size());
-            call("PATCH", "/.json?print=silent", Json.write(update), false, null);
-            if (given.size() > before) report.add(drop.claim + ": " + given.size() + " of " + drop.players + " hats given out.");
+            if (count > before) update.put("drops/" + drop.claim + "/n", add(count - before));
+            if (shown == null || Json.number(shown, drop.claim) != count) update.put("config/drops/" + drop.claim, (double) count);
+            if (!update.isEmpty()) call("PATCH", "/.json?print=silent", Json.write(update), false, null);
+            if (count > before) report.add(drop.claim + ": " + count + " of " + drop.players + " hats given out.");
         }
     }
 
@@ -4180,7 +4397,7 @@ import java.util.TreeMap;
 
 final class Boards {
     static final int EVERYONE = 0, NORMAL = 1, CLASSIC = 2, TV = 3, MODES = 10;
-    static final int ROWS = 100, FIRST_PLAYERS = 100;
+    static final int ROWS = 100, FIRST_PLAYERS = 100, SKIN_REPORTS = 3;
     private static final String[] BRANCHES = {"scores", "vscores", "weekly", "vweekly"};
     private static File folder;
     private static Map<String, Object> state;
@@ -4271,6 +4488,17 @@ final class Boards {
         return found;
     }
 
+    static void handles(Map<String, Object> at) {
+        if (!on()) return;
+        Map<String, Object> all = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> one : at.entrySet()) {
+            String handle = Json.string(Json.object(one.getValue()), "h");
+            if (SettingsActivity.Leaderboard.handleProblem(handle) == null) all.put(one.getKey(), handle);
+        }
+        state.put("handles", all);
+        changed = true;
+    }
+
     static void adopt(Map<String, Object> scores, Map<String, Object> vscores, Map<String, Object> weekly, Map<String, Object> vweekly) throws IOException {
         if (!on()) return;
         Map<String, Object> modes = Verifier.getMap("/modes.json");
@@ -4319,6 +4547,14 @@ final class Boards {
         if (Json.string(who(user), "n").isEmpty()) update.put("touch/" + user, (double) sent);
     }
 
+    static void won(String user, Map<String, Object> wins) {
+        if (!on()) load();
+        if (on() && !bare) {
+            inside(part("modes"), user).put("c" + SettingsActivity.Leaderboard.WINS, new LinkedHashMap<>(wins));
+            changed = true;
+        }
+    }
+
     static void tally(Map<String, Object> update, String user, int score, int flaps, double seconds) throws IOException {
         if (score < 1) return;
         Map<String, Object> total = Verifier.getMap("/modes/" + Verifier.enc(user) + "/all.json");
@@ -4360,10 +4596,27 @@ final class Boards {
         waiting.clear();
         Map<String, Object> touched = Verifier.getMap("/touch.json");
         Map<String, Object> clear = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> one : Verifier.getMap("/reports.json").entrySet()) {
+            Map<String, Object> from = Json.object(one.getValue());
+            if (from == null || from.size() < SKIN_REPORTS || !Verifier.userKey(one.getKey())) continue;
+            clear.put("reports/" + one.getKey(), null);
+            clear.put("skins/" + one.getKey(), null);
+            clear.put("skinwait/" + one.getKey(), (double) (now + 3L * 86400000L));
+            if (part("skins").remove(one.getKey()) != null) changed = true;
+            touched.remove(one.getKey());
+            clear.put("touch/" + one.getKey(), null);
+            Verifier.report.add("Took down a custom skin from " + Verifier.shortId(one.getKey()) + ".");
+        }
         for (String user : touched.keySet()) {
             clear.put("touch/" + user, null);
             if (!Verifier.userKey(user)) continue;
             again.add(user);
+            String design = Json.string(Verifier.getMap("/skins/" + Verifier.enc(user) + ".json"), "d");
+            Object before = design.matches("[0-9a-f]{702}") ? part("skins").put(user, design) : part("skins").remove(user);
+            if (!design.equals(before == null ? "" : before)) changed = true;
+            String handle = Json.string(Verifier.getMap("/at/" + Verifier.enc(user) + ".json"), "h");
+            Object known = SettingsActivity.Leaderboard.handleProblem(handle) == null ? part("handles").put(user, handle) : part("handles").remove(user);
+            if (!handle.equals(known == null ? "" : known)) changed = true;
             Object words = Json.parse(Verifier.orNull(Verifier.call("GET", "/profiles/" + Verifier.enc(user) + "/b.json", null, false, null).body));
             if (words instanceof String && !SettingsActivity.Leaderboard.bioAllowed(((String) words).replace('_', '\''))) {
                 clear.put("profiles/" + user + "/b", null);
@@ -4398,7 +4651,7 @@ final class Boards {
 
     private static List<Object> row(String user, Map<String, Object> entry, Map<String, Object> face, long score, long time, boolean verified, boolean classic, boolean tv) {
         String name = Json.string(face, "n");
-        if (name.isEmpty() || score <= 0 || score > SettingsActivity.Leaderboard.MAX_SCORE) return null;
+        if (name.isEmpty() || score <= 0 || score > SettingsActivity.Leaderboard.MAX_SCORE || score < GameView.BOARD_MIN_SCORE && !counts) return null;
         List<Object> row = new ArrayList<>();
         row.add(user);
         row.add(name);
@@ -4418,6 +4671,7 @@ final class Boards {
         }
         row.add(style.toString());
         row.add(Json.string(entry, "vn"));
+        row.add(Json.string(part("handles"), user));
         return row;
     }
 
@@ -4445,9 +4699,20 @@ final class Boards {
         if (row != null) rows.add(row);
     }
 
+    private static boolean counts;
+
     private static List<List<Object>> mode(int category, int week, boolean weekly) {
+        counts = category == SettingsActivity.Leaderboard.WINS;
+        try {
+            return rows(category, week, weekly);
+        } finally {
+            counts = false;
+        }
+    }
+
+    private static List<List<Object>> rows(int category, int week, boolean weekly) {
         Map<String, List<Object>> best = new LinkedHashMap<>();
-        if (category < MODES) {
+        if (category < MODES && category != SettingsActivity.Leaderboard.WINS) {
             for (List<Object> row : plain(weekly ? "vweekly" : "vscores", week, true, category == CLASSIC, false)) best.put((String) row.get(0), row);
         }
         for (Map.Entry<String, Object> one : part("modes").entrySet()) {
@@ -4484,6 +4749,7 @@ final class Boards {
         categories.add(NORMAL);
         categories.add(CLASSIC);
         categories.add(TV);
+        categories.add(SettingsActivity.Leaderboard.WINS);
         for (int twist = Challenges.CLASSIC + 1; twist < Challenges.TWIST_NAMES.length; twist++) categories.add(MODES + twist);
         for (int category : categories) {
             Map<String, Object> page = new LinkedHashMap<>();
@@ -4502,12 +4768,215 @@ final class Boards {
             }
             save("b" + category + ".json", page);
         }
+        Map<String, Object> skins = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> one : part("skins").entrySet()) {
+            Map<String, Object> face = who(one.getKey());
+            Map<String, Object> look = face == null ? null : Json.object(face.get("y"));
+            if (look != null && CustomSkins.ID.equals(look.get("s")) && skins.size() < 300) skins.put(one.getKey(), one.getValue());
+        }
+        Map<String, Object> art = new LinkedHashMap<>();
+        art.put("t", (double) now);
+        art.put("s", skins);
+        save("skins.json", art);
         save("state.json", state);
         Verifier.report.add("Leaderboard pages written.");
     }
 
     private static void save(String name, Map<String, Object> what) throws IOException {
         Files.write(new File(folder, name).toPath(), Json.write(what).getBytes(StandardCharsets.UTF_8));
+    }
+}
+=== FILE: com/flappybird/recreation/Matches.java
+package com.flappybird.recreation;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+final class Matches {
+    static final int COINS = 20, PAID_A_DAY = 10;
+    static final long WAIT_MS = 4L * 60000L, KEEP_MS = 3L * 3600000L;
+    static Matches current;
+    private static final Map<String, Matches> KNOWN = new LinkedHashMap<>();
+
+    final String code;
+    final Map<String, Object> room;
+
+    private Matches(String code, Map<String, Object> room) {
+        this.code = code;
+        this.room = room;
+    }
+
+    static Matches find(String user, String code) throws IOException {
+        Matches match = open(code);
+        return match != null && match.part("p").containsKey(user) && match.start() > 0L ? match : null;
+    }
+
+    private static Matches open(String code) throws IOException {
+        if (!SettingsActivity.Leaderboard.roomCode(code)) return null;
+        Matches known = KNOWN.get(code);
+        if (known != null) return known;
+        Map<String, Object> room = Verifier.getMap("/rooms/" + code + ".json");
+        if (room.isEmpty()) return null;
+        known = new Matches(code, room);
+        KNOWN.put(code, known);
+        return known;
+    }
+
+    private Map<String, Object> part(String key) {
+        Map<String, Object> found = Json.object(room.get(key));
+        if (found == null) {
+            found = new LinkedHashMap<>();
+            room.put(key, found);
+        }
+        return found;
+    }
+
+    private long start() {
+        return Math.max(0L, Json.number(room, "st"));
+    }
+
+    private int mode() {
+        return (int) Math.max(0L, Json.number(room, "m"));
+    }
+
+    private long claim(String user) {
+        return Math.max(0L, Json.number(Json.object(part("l").get(user)), "s"));
+    }
+
+    private long lasted(String user) {
+        return Math.max(0L, Json.number(Json.object(part("l").get(user)), "k"));
+    }
+
+    String problem(String user, Replayer.Result result, long started, long sent, int score) {
+        long begins = start() + SettingsActivity.Leaderboard.COUNTDOWN_MS;
+        boolean attack = mode() == SettingsActivity.Leaderboard.TIME_ATTACK;
+        long seed = SettingsActivity.Leaderboard.matchSeed(code, start());
+        if (result.seed != seed) return "the run was not from this match";
+        if (result.twist != SettingsActivity.Leaderboard.matchTwist(mode(), seed)) return "the run used other rules than the match";
+        if (result.restMode != SettingsActivity.FAIR_STANDARD) return "the run used other rules than the match";
+        if (started < begins - 3000L) return "the run started before the match";
+        if (!attack && started > begins + 9000L) return "the run started too late for the match";
+        if (attack && started + (long) (result.seconds * 1000.0) > begins + SettingsActivity.Leaderboard.ATTACK_MS + 9000L) return "the run went on after the time was up";
+        if (!attack && claim(user) > score) return "the score was not the one shown in the match";
+        return null;
+    }
+
+    void judge(Map<String, Object> update, String user, int outcome, int score, Replayer.Result result, long sent, boolean tv, String version) {
+        Map<String, Object> note = new LinkedHashMap<>();
+        note.put("ok", outcome == Replayer.OK);
+        note.put("s", (double) score);
+        note.put("k", result == null ? 0.0 : Math.floor(result.seconds * 1000.0));
+        note.put("t", (double) sent);
+        if (tv) note.put("tv", true);
+        if (version.matches("[0-9][0-9A-Za-z._-]{0,15}")) note.put("vn", version);
+        part("v").put(user, note);
+        update.put("rooms/" + code + "/v/" + user, note);
+    }
+
+    private static boolean ahead(long scoreA, long timeA, long scoreB, long timeB) {
+        return scoreA != scoreB ? scoreA > scoreB : timeA > timeB;
+    }
+
+    static void settle() throws IOException {
+        Map<String, Object> marked = Verifier.getMap("/meta/matches.json");
+        Set<String> codes = new LinkedHashSet<>(marked.keySet());
+        codes.addAll(KNOWN.keySet());
+        long now = System.currentTimeMillis();
+        for (String code : codes) {
+            KNOWN.remove(code);
+            Matches match = open(code);
+            Map<String, Object> update = new LinkedHashMap<>();
+            if (match == null || Boolean.TRUE.equals(match.room.get("w"))) {
+                if (marked.containsKey(code)) update.put("meta/matches/" + code, null);
+            } else if (match.decide(update, now)) {
+                update.put("meta/matches/" + code, null);
+            } else if (!marked.containsKey(code)) {
+                update.put("meta/matches/" + code, (double) now);
+            }
+            if (!update.isEmpty()) Verifier.call("PATCH", "/.json?print=silent", Json.write(update), false, null);
+        }
+    }
+
+    private boolean decide(Map<String, Object> update, long now) throws IOException {
+        List<String> order = new ArrayList<>(part("p").keySet());
+        Map<String, Object> checked = part("v");
+        long latest = 0L;
+        for (Object one : checked.values()) latest = Math.max(latest, Json.number(Json.object(one), "t"));
+        order.sort((a, b) -> ahead(claim(a), lasted(a), claim(b), lasted(b)) ? -1 : ahead(claim(b), lasted(b), claim(a), lasted(a)) ? 1 : a.compareTo(b));
+        boolean over = now - latest > WAIT_MS;
+        long begins = start() + SettingsActivity.Leaderboard.COUNTDOWN_MS;
+        for (String user : order) {
+            Map<String, Object> live = Json.object(part("l").get(user));
+            if (live != null && !Boolean.TRUE.equals(live.get("x")) && now - begins - lasted(user) < 45000L) return false;
+        }
+        String winner = null;
+        for (String user : order) {
+            Map<String, Object> note = Json.object(checked.get(user));
+            if (note == null) {
+                if (claim(user) < 1L || winner != null) continue;
+                if (over) continue;
+                return false;
+            }
+            if (!Boolean.TRUE.equals(note.get("ok"))) continue;
+            long score = Json.number(note, "s"), time = Json.number(note, "k");
+            Map<String, Object> best = winner == null ? null : Json.object(checked.get(winner));
+            if (best == null || ahead(score, time, Json.number(best, "s"), Json.number(best, "k") + 400L)) winner = user;
+        }
+        update.put("rooms/" + code + "/w", true);
+        room.put("w", true);
+        int birds = 0;
+        for (String user : order) if (part("l").containsKey(user)) birds++;
+        if (winner == null || birds < 2) return true;
+        update.put("rooms/" + code + "/winner", winner);
+        reward(update, winner, Json.object(checked.get(winner)), now, birds);
+        return true;
+    }
+
+    private void reward(Map<String, Object> update, String user, Map<String, Object> note, long now, int birds) throws IOException {
+        Map<String, Object> wallet = Verifier.getMap("/wallet/" + Verifier.enc(user) + ".json");
+        Map<String, Object> paid = Json.object(wallet.get("mw"));
+        long day = now / Verifier.DAY_MS;
+        long count = paid != null && Json.number(paid, "d") == day ? Math.max(0L, Json.number(paid, "c")) : 0L;
+        if (count >= PAID_A_DAY && !Boolean.TRUE.equals(room.get("q"))) {
+            Verifier.report.add("Match " + code + " won by " + Verifier.shortId(user) + " in a private room, past today's limit");
+            return;
+        }
+        Map<String, Object> wins = Verifier.getMap("/modes/" + Verifier.enc(user) + "/c" + SettingsActivity.Leaderboard.WINS + ".json");
+        int week = SettingsActivity.Leaderboard.week(now);
+        long total = Math.max(0L, Json.number(wins, "s")) + 1L;
+        long lately = Json.number(wins, "w") == week ? Math.max(0L, Json.number(wins, "ws")) + 1L : 1L;
+        wins.put("s", (double) total);
+        wins.put("t", (double) now);
+        wins.put("w", (double) week);
+        wins.put("ws", (double) lately);
+        wins.put("wt", (double) now);
+        if (!Json.string(note, "vn").isEmpty()) {
+            wins.put("vn", Json.string(note, "vn"));
+            wins.put("wvn", Json.string(note, "vn"));
+        }
+        update.put("modes/" + user + "/c" + SettingsActivity.Leaderboard.WINS, wins);
+        Boards.won(user, wins);
+        int coins = count >= PAID_A_DAY ? 0 : COINS + Math.min(30, (birds - 2) * 3);
+        if (coins > 0) {
+            Map<String, Object> next = new LinkedHashMap<>();
+            next.put("d", (double) day);
+            next.put("c", (double) (count + 1L));
+            update.put("wallet/" + user + "/mw", next);
+            update.put("wallet/" + user + "/b", Verifier.add(coins));
+            update.put("wallet/" + user + "/e", Verifier.add(coins));
+        }
+        Verifier.report.add("Match " + code + " won by " + Verifier.shortId(user) + " against " + (birds - 1) + (coins > 0 ? ": earned " + coins + " coins" : ""));
+    }
+
+    static void sweep(Map<String, Object> update, long now) throws IOException {
+        Map<String, Object> old = Verifier.getMap("/rooms.json?orderBy=%22c%22&endAt=" + (now - KEEP_MS));
+        for (String code : old.keySet()) Verifier.remove(update, "rooms/" + code);
+        if (!old.isEmpty()) Verifier.report.add("Closed " + old.size() + " old match room(s).");
     }
 }
 === FILE: com/flappybird/recreation/LightView.java
@@ -4527,6 +4996,7 @@ final class LightView extends View implements WorldLight {
     public void end(int width, int height) {}
     public int frames() { return 0; }
     public void steady(boolean on) {}
+    public void mark(boolean on) {}
     public void prepare(Bitmap art) {}
     public void onPause() {}
     public void onResume() {}
