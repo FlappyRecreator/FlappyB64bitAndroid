@@ -38,6 +38,7 @@ jobs:
       - name: Check waiting runs
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          DATABASE_URL: ${{ vars.DATABASE_URL }}
           GITHUB_TOKEN: ${{ github.token }}
         run: java -Dboards.dir="$RUNNER_TEMP/boards" -cp verifier/build/classes com.flappybird.recreation.Verifier
 
