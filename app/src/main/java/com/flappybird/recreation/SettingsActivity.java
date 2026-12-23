@@ -6,9 +6,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.SharedPreferences;
-import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -31,7 +29,9 @@ import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.SystemClock;
@@ -49,36 +49,32 @@ import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
-import android.transition.AutoTransition;
-import android.transition.TransitionManager;
 import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Choreographer;
-import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.Display;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.Nullable;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.res.ResourcesCompat;
 import androidx.core.graphics.Insets;
@@ -88,13 +84,6 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.core.widget.NestedScrollView;
 
-import com.google.android.material.button.MaterialButton;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.google.android.material.materialswitch.MaterialSwitch;
-import com.google.android.material.slider.LabelFormatter;
-import com.google.android.material.slider.Slider;
-import com.google.android.material.textfield.TextInputEditText;
-import com.google.android.material.textfield.TextInputLayout;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -440,6 +429,16 @@ public class SettingsActivity extends AppCompatActivity {
     public static final boolean DEFAULT_HIDE_CURSOR = true;
     public static final boolean DEFAULT_BOARD_AUTO_POST = true;
     public static final boolean DEFAULT_SHOW_COINS = true;
+    public static final String PREF_SHOW_VERSUS = "pref_show_versus";
+    public static final String PREF_SCENERY = "pref_changing_scenery", PREF_SCENERY_MAPS = "pref_changing_maps";
+    static final String FIRST_SCENE = "firstScene";
+    public static final String PREF_CUSTOM_SKINS = "pref_custom_skins";
+    public static final String PREF_EXTRA_SOUNDS = "pref_extra_sounds";
+    public static final String PREF_HOME_BUTTON = "pref_home_button";
+    public static final String PREF_SCORE_SIZE = "pref_score_size", PREF_SCORE_HEIGHT = "pref_score_height", PREF_SCORE_OPACITY = "pref_score_opacity", PREF_SHOW_BEST = "pref_show_best",
+            PREF_SHOW_CLOCK = "pref_show_clock", PREF_PAUSE_SIDE = "pref_pause_side", PREF_PAUSE_SIZE = "pref_pause_size", PREF_RESUME_COUNT = "pref_resume_count",
+            PREF_RIVAL_NAMES = "pref_rival_names", PREF_RIVAL_FADE = "pref_rival_fade", PREF_RIVAL_CHAT = "pref_rival_chat", PREF_FLAP_VOLUME = "pref_flap_volume",
+            PREF_POINT_VOLUME = "pref_point_volume", PREF_CRASH_VOLUME = "pref_crash_volume", PREF_EXTRA_VOLUME = "pref_extra_volume", PREF_CALM = "pref_calm", PREF_TEXT_SIZE = "pref_text_size";
     public static final boolean DEFAULT_MENU_BLUR = false;
     public static final boolean DEFAULT_LIGHTS = false;
     public static final boolean DEFAULT_DAILY_CHALLENGES = true;
@@ -567,6 +566,15 @@ public class SettingsActivity extends AppCompatActivity {
             if (rule[2] != null) values.put((String) rule[0], rule[2]);
         }
         return values;
+    }
+
+    static void useStandardRules(Map<String, Object> values) {
+        for (Object[] rule : fairRules()) values.put((String) rule[0], rule[1]);
+        values.put(PREF_PIXEL_STEPS_ENABLED, false);
+        Object weather = values.get(PREF_WEATHER_EFFECT);
+        if (weather != null && !(weather instanceof Integer && (Integer) weather != WEATHER_SLOW_MOTION)) values.put(PREF_WEATHER_EFFECT, 0);
+        Object rate = values.get(PREF_FIXED_STEP_RATE);
+        if (rate != null && !(rate instanceof Integer && (Integer) rate == stepRate((Integer) rate))) values.put(PREF_FIXED_STEP_RATE, DEFAULT_FIXED_STEP_RATE);
     }
 
     static boolean samePref(Object stored, Object wanted) {
@@ -1175,8 +1183,404 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     public static final class Leaderboard {
-        static String DATABASE_URL = "https://flappybird-recreation09876-default-rtdb.firebaseio.com";
-        static String API_KEY = "AIzaSyBALKV08ofRI-1ES4tz_EG8DyX6BgoEtMc";
+        static final String OFFICIAL_URL = "https://flappybird-recreation09876-default-rtdb.firebaseio.com", OFFICIAL_KEY = "AIzaSyBALKV08ofRI-1ES4tz_EG8DyX6BgoEtMc",
+                OFFICIAL_PAGES = "https://raw.githubusercontent.com/FlappyRecreator/FlappyB64bitAndroid/boards", GUIDE_URL = "https://github.com/FlappyRecreator/FlappyB64bitAndroid/blob/main/OWN_SERVER.md";
+        private static final String KEY_SERVER = "ownServer", SERVER_FILE = "FlappyServer_", SERVER_TAG = "FLAPSERVER1:";
+        private static final String[] SERVER_KEYS = {"board", "coin", "drop", "friend", "firstGiven", "firstAsked", "profileBio", "profileSent", "profileAt", "matchWins", "birdLook", "outfitKept", "ownMaps", "versionSent", "skinDirty", "nameLater"};
+        private static final String[] KEPT_KEYS = {"boardBest", "boardClassic", "boardSeconds", "boardFlaps", "boardSeal", "boardCategory", "boardShowUnverified"};
+        private static volatile boolean awake;
+        private static volatile Server own;
+
+        static final class Server {
+            String url = "", key = "", repo = "";
+            boolean open;
+
+            String host() {
+                String text = url.replaceFirst("^https?://", "");
+                int cut = text.indexOf('.');
+                return cut > 0 ? text.substring(0, cut).replace("-default-rtdb", "") : text;
+            }
+
+            private JSONObject json() throws JSONException {
+                return new JSONObject().put("u", url).put("k", key).put("r", repo).put("o", open);
+            }
+
+            String share() {
+                try {
+                    return SERVER_TAG + Base64.encodeToString(json().toString().getBytes("UTF-8"), Base64.NO_WRAP | Base64.URL_SAFE);
+                } catch (IOException | JSONException e) {
+                    return "";
+                }
+            }
+
+            static Server read(String text) {
+                if (text == null) return null;
+                try {
+                    String raw = text.trim();
+                    int at = raw.indexOf(SERVER_TAG);
+                    if (at >= 0) {
+                        raw = raw.substring(at + SERVER_TAG.length()).split("\\s")[0];
+                        raw = new String(Base64.decode(raw, Base64.NO_WRAP | Base64.URL_SAFE), "UTF-8");
+                    }
+                    if (!raw.startsWith("{")) return null;
+                    JSONObject from = new JSONObject(raw);
+                    Server server = new Server();
+                    server.url = cleanAddress(string(from.opt("u")));
+                    server.key = string(from.opt("k")).trim();
+                    server.repo = cleanRepo(string(from.opt("r")));
+                    server.open = Boolean.TRUE.equals(from.opt("o"));
+                    return server.url.isEmpty() || !server.key.matches("[A-Za-z0-9_-]{20,80}") ? null : server;
+                } catch (IOException | JSONException | RuntimeException e) {
+                    return null;
+                }
+            }
+        }
+
+        static String cleanAddress(String raw) {
+            String text = raw == null ? "" : raw.trim();
+            while (text.endsWith("/")) text = text.substring(0, text.length() - 1);
+            if (!text.isEmpty() && !text.contains("://")) text = "https://" + text;
+            boolean firebase = text.matches("https://[a-z0-9-]+(\\.[a-z0-9-]+)*\\.(firebaseio\\.com|firebasedatabase\\.app)");
+            return firebase || allowInsecure && text.startsWith("http://127.0.0.1") ? text : "";
+        }
+
+        static String cleanRepo(String raw) {
+            String text = raw == null ? "" : raw.trim().replaceFirst("^https?://(www\\.)?github\\.com/", "").replaceFirst("\\.git$", "");
+            while (text.endsWith("/")) text = text.substring(0, text.length() - 1);
+            String[] parts = text.split("/");
+            text = parts.length >= 2 ? parts[0] + "/" + parts[1] : "";
+            return text.matches("[A-Za-z0-9._-]{1,64}/[A-Za-z0-9._-]{1,100}") ? text : "";
+        }
+
+        static void wake(Context context) {
+            if (awake) return;
+            synchronized (Leaderboard.class) {
+                if (awake) return;
+                Object saved = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getAll().get(KEY_SERVER);
+                Server server = saved instanceof String ? Server.read((String) saved) : null;
+                if (server != null) point(server);
+                awake = true;
+            }
+        }
+
+        private static void point(Server server) {
+            own = server;
+            DATABASE_URL = server == null ? OFFICIAL_URL : server.url;
+            API_KEY = server == null ? OFFICIAL_KEY : server.key;
+            BOARDS_URL = server == null ? OFFICIAL_PAGES : server.repo.isEmpty() ? "" : "https://raw.githubusercontent.com/" + server.repo + "/boards";
+        }
+
+        static Server own() {
+            return own;
+        }
+
+        static boolean ownServer() {
+            return own != null;
+        }
+
+        static boolean open() {
+            Server server = own;
+            return server != null && server.open;
+        }
+
+        private static boolean serverKey(String key) {
+            for (String kept : KEPT_KEYS) if (key.equals(kept)) return false;
+            for (String start : SERVER_KEYS) if (key.startsWith(start)) return true;
+            return false;
+        }
+
+        private static void copyKey(SharedPreferences.Editor editor, String key, Object value) {
+            if (value instanceof String) editor.putString(key, (String) value);
+            else if (value instanceof Integer) editor.putInt(key, (Integer) value);
+            else if (value instanceof Long) editor.putLong(key, (Long) value);
+            else if (value instanceof Boolean) editor.putBoolean(key, (Boolean) value);
+            else if (value instanceof Float) editor.putFloat(key, (Float) value);
+        }
+
+        private static SharedPreferences shelf(Context context, Server server) {
+            String name = server == null ? "official" : server.url.replaceAll("[^A-Za-z0-9]", "_");
+            return context.getSharedPreferences(SERVER_FILE + name, Context.MODE_PRIVATE);
+        }
+
+        static void useServer(Context context, Server next) {
+            Context app = app(context);
+            wake(app);
+            synchronized (Leaderboard.class) {
+                SharedPreferences store = store(app);
+                boolean same = next == null ? own == null : own != null && own.url.equals(next.url);
+                SharedPreferences.Editor to = store.edit();
+                if (!same) {
+                    SharedPreferences.Editor away = shelf(app, own).edit().clear();
+                    for (Map.Entry<String, ?> entry : store.getAll().entrySet()) {
+                        if (!serverKey(entry.getKey())) continue;
+                        copyKey(away, entry.getKey(), entry.getValue());
+                        to.remove(entry.getKey());
+                    }
+                    away.commit();
+                    for (Map.Entry<String, ?> entry : shelf(app, next).getAll().entrySet()) if (serverKey(entry.getKey())) copyKey(to, entry.getKey(), entry.getValue());
+                    if (next != null) to.putBoolean("firstAsked", true);
+                }
+                try {
+                    if (next == null) to.remove(KEY_SERVER);
+                    else to.putString(KEY_SERVER, next.json().toString());
+                } catch (JSONException e) {
+                    return;
+                }
+                to.commit();
+                point(next);
+                idToken = null;
+                idTokenUntil = 0L;
+                mine = null;
+                matchClock = Long.MIN_VALUE;
+                skinsAt = 0L;
+                synchronized (pages) {
+                    pages.clear();
+                }
+            }
+            try {
+                new File(app.getFilesDir(), GameView.BOARD_MEMORY_FILE).delete();
+            } catch (RuntimeException ignored) {
+            }
+            log(app, next == null ? "Using the official server" : "Using an own server (" + (next.open ? "no score checking" : "with a checker") + ")");
+        }
+
+        static void testServer(final String address, final String key, final Poster poster, final Callback<Boolean> callback) {
+            fetchPool().execute(() -> {
+                String place = cleanAddress(address), code = key == null ? "" : key.trim();
+                if (place.isEmpty()) {
+                    finish(poster, callback, null, "That isn't a Realtime Database address. It looks like https://your-project-default-rtdb.firebaseio.com");
+                    return;
+                }
+                if (!code.matches("[A-Za-z0-9_-]{20,80}")) {
+                    finish(poster, callback, null, "That isn't a Web API key. It's the long code that starts with AIza");
+                    return;
+                }
+                String token = "";
+                try {
+                    JSONObject reply = parse(requestOnce("POST", SIGN_UP_URL + "?key=" + URLEncoder.encode(code, "UTF-8"), "{\"returnSecureToken\":true}", JSON_TYPE));
+                    token = reply == null ? "" : string(reply.opt("idToken"));
+                } catch (HttpError e) {
+                    finish(poster, callback, null, e.body.contains("API_KEY_INVALID") || e.body.contains("API key not valid") ? "Firebase doesn't know that API key. Copy it again from Project settings"
+                            : e.body.contains("ADMIN_ONLY") || e.body.contains("OPERATION_NOT_ALLOWED") || e.body.contains("CONFIGURATION_NOT_FOUND") ? "Turn on Anonymous sign-in in Firebase, under Authentication" : describe(e));
+                    return;
+                } catch (IOException | JSONException | RuntimeException e) {
+                    finish(poster, callback, null, NO_CONNECTION);
+                    return;
+                }
+                boolean free = false;
+                try {
+                    requestOnce("GET", place + "/config.json", null, null);
+                    try {
+                        requestOnce("GET", place + "/free.json", null, null);
+                        free = true;
+                    } catch (HttpError e) {
+                        if (e.code != 401 && e.code != 403) throw e;
+                    }
+                    if (free) {
+                        try {
+                            requestOnce("GET", place + "/meta.json", null, null);
+                            finish(poster, callback, null, "This database is open to everyone. Publish the rules file from the guide first");
+                            return;
+                        } catch (HttpError e) {
+                            if (e.code != 401 && e.code != 403) throw e;
+                        }
+                    }
+                    requestOnce("GET", place + "/names.json?shallow=true&auth=" + URLEncoder.encode(token, "UTF-8"), null, null);
+                } catch (HttpError e) {
+                    boolean shut = e.code == 401 || e.code == 403;
+                    if (!shut || !e.body.contains("denied")) {
+                        finish(poster, callback, null, e.code == 404 ? "No database at that address. Copy it again from Realtime Database" : shut ? "The API key and the database are from different projects" : describe(e));
+                        return;
+                    }
+                } catch (IOException | RuntimeException e) {
+                    finish(poster, callback, null, "That address didn't answer. Check it and your internet");
+                    return;
+                }
+                try {
+                    requestOnce("GET", place + "/config.json", null, null);
+                } catch (HttpError e) {
+                    finish(poster, callback, null, "The rules aren't published yet. Paste the rules file from the guide into Firebase");
+                    return;
+                } catch (IOException | RuntimeException e) {
+                    finish(poster, callback, null, NO_CONNECTION);
+                    return;
+                }
+                finish(poster, callback, free, null);
+            });
+        }
+
+        static void checkerSeen(final Context context, final Poster poster, final Callback<Long> callback) {
+            fetchPool().execute(() -> {
+                try {
+                    String reply = request("GET", base() + "/config/checked.json", null, null).trim();
+                    finish(poster, callback, reply.matches("[0-9]{10,16}") ? Long.parseLong(reply) : 0L, null);
+                } catch (IOException | RuntimeException e) {
+                    finish(poster, callback, null, NO_CONNECTION);
+                }
+            });
+        }
+
+        static JSONObject award(JSONObject wallet, String place, long day, int score, double seconds, int flaps, boolean[] fits, int weekBest, boolean plain) throws JSONException {
+            JSONObject update = new JSONObject(), daily = wallet.optJSONObject("d");
+            long saved = daily == null ? Long.MIN_VALUE : number(daily.opt("d"));
+            if (saved > day) return update;
+            Challenges.Goal[] goals = Challenges.forDay(day);
+            int mask = 0, gain = 0, newly = 0;
+            int[] progress = new int[Challenges.TIERS];
+            if (daily != null && saved == day) {
+                String[] parts = string(daily.opt("g")).split(",");
+                if (parts.length == Challenges.TIERS || parts.length == 3) {
+                    for (int i = 0; i < parts.length; i++) {
+                        Challenges.Goal goal = Challenges.find(parts[i]);
+                        goals[i] = goal != null && goal.tier == i ? goal : null;
+                    }
+                }
+                mask = (int) (number(daily.opt("m")) & 15L);
+                for (int i = 0; i < Challenges.TIERS; i++) progress[i] = (int) Math.max(0L, number(daily.opt("p" + i)));
+            }
+            StringBuilder ids = new StringBuilder();
+            JSONObject next = new JSONObject().put("d", day);
+            for (int i = 0; i < Challenges.TIERS; i++) {
+                if (i > 0) ids.append(',');
+                Challenges.Goal goal = goals[i];
+                ids.append(goal == null ? "" : goal.id);
+                if (goal != null && (mask & 1 << i) == 0 && fits[i]) {
+                    progress[i] = Challenges.advance(goal, progress[i], score, seconds, flaps, weekBest);
+                    if (Challenges.done(goal, progress[i])) {
+                        mask |= 1 << i;
+                        newly |= 1 << i;
+                        gain += Challenges.REWARD[i];
+                    }
+                }
+                next.put("p" + i, progress[i]);
+            }
+            update.put(place + "d", next.put("g", ids.toString()).put("m", mask));
+            long today = Challenges.streakDay(day), last = wallet.has("l") ? number(wallet.opt("l")) : Long.MIN_VALUE, streak = Math.max(0L, number(wallet.opt("s")));
+            if (last != today && last != today - 1) streak = 0L;
+            if ((mask & Challenges.MAIN) == Challenges.MAIN && (newly & Challenges.MAIN) != 0) {
+                streak = last == today - 1 ? streak + 1 : last == today ? Math.max(1L, streak) : 1L;
+                update.put(place + "s", streak).put(place + "l", today);
+                gain += Challenges.bonus((int) Math.min(100000L, streak));
+            }
+            long extremes = Math.max(0L, number(wallet.opt("x")));
+            if ((newly & 1 << Challenges.EXTREME) != 0) update.put(place + "x", ++extremes);
+            JSONObject paid = wallet.optJSONObject("u");
+            long spent = paid != null && number(paid.opt("d")) == today ? Math.max(0L, number(paid.opt("c"))) : 0L;
+            int pay = (int) Math.max(0L, Math.min(score, Challenges.PIPE_PAY - spent));
+            if (pay > 0) {
+                update.put(place + "u", new JSONObject().put("d", today).put("c", spent + pay));
+                gain += pay;
+            }
+            if (plain) {
+                int week = week(now());
+                JSONObject kept = wallet.optJSONObject("k");
+                if (score > (kept != null && number(kept.opt("w")) == week ? number(kept.opt("s")) : 0L)) update.put(place + "k", new JSONObject().put("w", week).put("s", score));
+            }
+            long earned = Math.max(0L, number(wallet.opt("e")));
+            if (gain > 0) pay(update, wallet, place, gain);
+            earned = Math.min(Integer.MAX_VALUE, earned + gain);
+            JSONObject owned = wallet.optJSONObject("o");
+            StringBuilder unlocked = new StringBuilder();
+            for (Shop.Item item : Shop.ITEMS) {
+                if (!item.earned() || owned != null && owned.has(item.id) || !item.reached((int) Math.min(100000L, streak), (int) earned, (int) Math.min(1000000L, extremes))) continue;
+                update.put(place + "o/" + item.id, true);
+                if (unlocked.length() > 0) unlocked.append(',');
+                unlocked.append(item.id);
+            }
+            JSONObject news = new JSONObject().put("t", serverTime()).put("g", gain).put("m", newly).put("ok", true);
+            if (unlocked.length() > 0) news.put("u", unlocked.toString());
+            return update.put(place + "n", news);
+        }
+
+        private static void pay(JSONObject update, JSONObject wallet, String place, int gain) throws JSONException {
+            long balance = Math.max(0L, number(wallet.opt("b")));
+            update.put(place + "b", Math.min(Challenges.MAX_BALANCE, balance + gain)).put(place + "e", Math.min(Integer.MAX_VALUE, Math.max(0L, number(wallet.opt("e"))) + gain));
+        }
+
+        private static void mark(JSONObject update, JSONObject modes, String user, int category, int score, int seconds) throws JSONException {
+            JSONObject had = modes.optJSONObject("c" + category), next = had == null ? new JSONObject() : new JSONObject(had.toString());
+            int week = week(now());
+            boolean better = false;
+            if (number(next.opt("s")) < score) {
+                next.put("s", score).put("t", serverTime()).put("d", seconds).put("vn", appVersionName);
+                if (tvDevice == 1) next.put("tv", true);
+                better = true;
+            }
+            if (number(next.opt("w")) != week || number(next.opt("ws")) < score) {
+                next.put("w", week).put("ws", score).put("wt", serverTime()).put("wvn", appVersionName);
+                better = true;
+            }
+            if (better) update.put("modes/" + user + "/c" + category, next);
+        }
+
+        static void openRound(final Context context, final int score, final double seconds, final int flaps, final int category, final boolean[] fits, final int weekBest, final boolean plain, final boolean coins,
+                final Poster poster, final Callback<String> callback) {
+            work(context, poster, callback, "This round couldn't be saved", (token, user) -> {
+                ready(app(context), store(context), token);
+                JSONObject wallet = parse(request("GET", path("wallet", user, token), null, null)), modes = parse(request("GET", path("modes", user, token), null, null));
+                if (wallet == null) wallet = new JSONObject();
+                if (modes == null) modes = new JSONObject();
+                JSONObject update = coins ? award(wallet, "wallet/" + user + "/", Challenges.day(now()), score, seconds, flaps, fits, weekBest, plain) : new JSONObject();
+                int whole = (int) Math.ceil(seconds);
+                mark(update, modes, user, category, score, whole);
+                JSONObject all = modes.optJSONObject("all");
+                if (all == null) all = new JSONObject();
+                update.put("modes/" + user + "/all", new JSONObject().put("r", number(all.opt("r")) + 1).put("p", number(all.opt("p")) + score).put("f", number(all.opt("f")) + flaps).put("d", number(all.opt("d")) + whole));
+                request("PATCH", base() + "/.json?print=silent&auth=" + URLEncoder.encode(token, "UTF-8"), update.toString(), JSON_TYPE);
+                mine = null;
+                return POSTED;
+            });
+        }
+
+        static void openWin(final Context context, final int birds, final Poster poster, final Callback<String> callback) {
+            work(context, poster, callback, "Your win couldn't be saved", (token, user) -> {
+                JSONObject wallet = parse(request("GET", path("wallet", user, token), null, null)), modes = parse(request("GET", path("modes", user, token), null, null)), update = new JSONObject();
+                if (wallet == null) wallet = new JSONObject();
+                JSONObject wins = modes == null ? null : modes.optJSONObject("c" + WINS);
+                int week = week(now());
+                long day = now() / DAY, total = wins == null ? 1L : number(wins.opt("s")) + 1L, lately = wins != null && number(wins.opt("w")) == week ? number(wins.opt("ws")) + 1L : 1L;
+                update.put("modes/" + user + "/c" + WINS, new JSONObject().put("s", total).put("t", serverTime()).put("w", week).put("ws", lately).put("wt", serverTime()).put("vn", appVersionName).put("wvn", appVersionName));
+                JSONObject paid = wallet.optJSONObject("mw");
+                long count = paid != null && number(paid.opt("d")) == day ? Math.max(0L, number(paid.opt("c"))) : 0L;
+                if (count < 10L) {
+                    update.put("wallet/" + user + "/mw", new JSONObject().put("d", day).put("c", count + 1L));
+                    pay(update, wallet, "wallet/" + user + "/", 20 + Math.min(30, Math.max(0, birds - 2) * 3));
+                }
+                request("PATCH", base() + "/.json?print=silent&auth=" + URLEncoder.encode(token, "UTF-8"), update.toString(), JSON_TYPE);
+                mine = null;
+                return POSTED;
+            });
+        }
+
+        private static List<Entry> openRows(SharedPreferences store, int category, boolean weekly, int size, int week) throws IOException, JSONException {
+            String token = token(store, false), auth = "auth=" + URLEncoder.encode(token, "UTF-8");
+            List<Entry> rows = new ArrayList<>();
+            if (category < WINS) {
+                String range = weekly ? "?orderBy=%22k%22&startAt=" + (week * WEEK_KEY + 1) + "&endAt=" + (week * WEEK_KEY + MAX_SCORE) + "&limitToLast=100" : "?orderBy=%22s%22&startAt=1&limitToLast=100";
+                for (Entry entry : list(parse(request("GET", base() + "/" + (weekly ? "weekly" : "scores") + ".json" + range, null, null)), false)) {
+                    if (category == NORMAL_ONLY && entry.classic || category == CLASSIC_ONLY && !entry.classic || category == TV_ONLY && !entry.tv || rows.size() >= size) continue;
+                    rows.add(entry);
+                }
+                return rows;
+            }
+            JSONObject modes = parse(request("GET", base() + "/modes.json?" + auth, null, null)), people = parse(request("GET", base() + "/scores.json?orderBy=%22s%22&limitToLast=100", null, null));
+            java.util.Iterator<String> users = modes == null ? null : modes.keys();
+            while (users != null && users.hasNext()) {
+                String user = users.next();
+                JSONObject all = modes.optJSONObject(user), one = all == null ? null : all.optJSONObject("c" + category), person = people == null ? null : people.optJSONObject(user);
+                if (one == null || person == null || weekly && number(one.opt("w")) != week) continue;
+                Entry entry = entry(user, person, false);
+                entry.score = (int) Math.max(0L, Math.min(MAX_SCORE, number(one.opt(weekly ? "ws" : "s"))));
+                entry.time = number(one.opt(weekly ? "wt" : "t"));
+                entry.classic = false;
+                if (entry.score > 0) rows.add(entry);
+            }
+            Collections.sort(rows, (a, b) -> a.score != b.score ? Integer.compare(b.score, a.score) : Long.compare(a.time, b.time));
+            return rows.size() > size ? new ArrayList<>(rows.subList(0, size)) : rows;
+        }
+
+        static String DATABASE_URL = OFFICIAL_URL;
+        static String API_KEY = OFFICIAL_KEY;
         static String SIGN_UP_URL = "https://identitytoolkit.googleapis.com/v1/accounts:signUp";
         static String DELETE_ACCOUNT_URL = "https://identitytoolkit.googleapis.com/v1/accounts:delete";
         static String TOKEN_URL = "https://securetoken.googleapis.com/v1/token";
@@ -1340,16 +1744,43 @@ public class SettingsActivity extends AppCompatActivity {
         static final String REFUSED = "refused";
         static final String CURRENT = "current";
         static final String NO_CONNECTION = "No connection. Try again later";
+        static final String YOU_OFFLINE = "You're offline. Connect to the internet and try again";
+        static final String SERVERS_DOWN = "Our servers aren't answering. Try again in a few minutes";
+        private static Context home;
+
+        static boolean online(Context context) {
+            try {
+                Context from = context == null ? home : context;
+                ConnectivityManager manager = from == null ? null : (ConnectivityManager) from.getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (manager == null) return true;
+                NetworkInfo info = manager.getActiveNetworkInfo();
+                if (info == null || !info.isConnected()) return false;
+                if (Build.VERSION.SDK_INT < 23) return true;
+                NetworkCapabilities able = manager.getNetworkCapabilities(manager.getActiveNetwork());
+                return able == null || able.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+            } catch (RuntimeException e) {
+                return true;
+            }
+        }
+
+        static String trouble() {
+            return online(home) ? SERVERS_DOWN : YOU_OFFLINE;
+        }
+
+        static boolean troubled(String error) {
+            return NO_CONNECTION.equals(error) || YOU_OFFLINE.equals(error) || SERVERS_DOWN.equals(error);
+        }
         static final String NAME_TAKEN = "That name is taken";
         static final String OUTDATED = "This version is too old for the leaderboard. Update from GitHub";
         static final int MIN_VERSION = 156;
         static final int FORCE_VERSION = 160;
+        static final String LATEST_URL = "https://api.github.com/repos/FlappyRecreator/FlappyB64bitAndroid/releases/latest";
         static final String RELEASES_URL = "https://github.com/FlappyRecreator/FlappyB64bitAndroid/releases/latest";
         private static final String KEY_CONFIG_MIN = "boardConfigMin";
         private static final String KEY_CONFIG_LATEST = "boardConfigLatest";
         private static final String KEY_CONFIG_NAME = "boardConfigName";
         private static final String KEY_CONFIG_AT = "boardConfigAt";
-        private static final long CONFIG_EVERY_MS = 6L * 3600000L;
+        private static final long CONFIG_EVERY_MS = 20L * 60000L;
         static final String OFFLINE = "offline";
         static final String VERIFYING = "verifying";
         static final int REPLAY_TEXT_MAX = 2500000;
@@ -1402,6 +1833,7 @@ public class SettingsActivity extends AppCompatActivity {
             String version = "";
             String[] look;
             Object lookCache;
+            String handle = "";
 
             String now = "";
             int seconds;
@@ -1566,6 +1998,8 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         private static SharedPreferences store(Context context) {
+            if (home == null) home = context.getApplicationContext();
+            if (!awake) wake(context);
             return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         }
 
@@ -1642,6 +2076,7 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         static boolean wantsReplay(SharedPreferences store, int score) {
+            if (open()) return false;
             return score > 0 && score <= MAX_SCORE && (score > replayBest(store) || score > replayWeekBest(store));
         }
 
@@ -1764,7 +2199,7 @@ public class SettingsActivity extends AppCompatActivity {
             }
         }
 
-        static String BOARDS_URL = "https://raw.githubusercontent.com/FlappyRecreator/FlappyB64bitAndroid/boards";
+        static String BOARDS_URL = OFFICIAL_PAGES;
         static final int EVERYONE = 0;
         static final int NORMAL_ONLY = 1;
         static final int CLASSIC_ONLY = 2;
@@ -1772,7 +2207,7 @@ public class SettingsActivity extends AppCompatActivity {
         static final int MODES = 10;
         private static final long PAGE_FRESH_MS = 60000L;
         private static final long PAGE_OLD_MS = 30L * 3600000L;
-        private static final long MINE_FRESH_MS = 10L * 60000L;
+        private static final long MINE_FRESH_MS = 30L * 60000L;
         private static final int DIRECT_ROWS = 25;
         private static final String KEY_MODES = "boardModes";
         private static final String KEY_MODES_WEEK = "boardModesWeek";
@@ -1796,6 +2231,13 @@ public class SettingsActivity extends AppCompatActivity {
             mine = null;
         }
 
+        private static final String KEY_SENT_AT = "boardSentAt";
+
+        private static long numberPref(SharedPreferences store, String key) {
+            Object value = store.getAll().get(key);
+            return value instanceof Long ? (Long) value : 0L;
+        }
+
         private static Page page(int category) throws IOException, JSONException {
             Page page;
             synchronized (pages) {
@@ -1808,6 +2250,10 @@ public class SettingsActivity extends AppCompatActivity {
             synchronized (page) {
                 long now = SystemClock.elapsedRealtime();
                 if (now - page.at < PAGE_FRESH_MS) return page;
+                if (BOARDS_URL.isEmpty()) {
+                    page.at = now;
+                    return page;
+                }
                 HttpURLConnection connection = (HttpURLConnection) new URL(BOARDS_URL + "/b" + category + ".json").openConnection();
                 try {
                     connection.setConnectTimeout(TIMEOUT_MS);
@@ -1847,16 +2293,26 @@ public class SettingsActivity extends AppCompatActivity {
             fresh.user = user;
             Future<String> all = later(path("scores", user, token)), week = later(path("weekly", user, token));
             Future<String> checkedAll = later(path("vscores", user, token)), checkedWeek = later(path("vweekly", user, token));
-            Future<String> modes = later(path("modes", user, token)), verdict = later(path("verdicts", user, token));
-            Future<String> waiting = later(path("replays", user, token) + "&shallow=true");
+            long sentAt = numberPref(store, KEY_SENT_AT);
+            boolean asking = sentAt == 0L || now() - sentAt < 2L * DAY;
+            Future<String> modes = later(path("modes", user, token)), verdict = asking ? later(path("verdicts", user, token)) : null;
+            Future<String> waiting = asking ? later(path("replays", user, token) + "&shallow=true") : null;
             fresh.all = result(all);
             fresh.week = result(week);
             fresh.checkedAll = result(checkedAll);
             fresh.checkedWeek = result(checkedWeek);
             fresh.modes = quiet(modes);
-            fresh.verdict = quiet(verdict);
-            fresh.waiting = result(waiting) != null;
+            fresh.verdict = verdict == null ? null : quiet(verdict);
+            JSONObject left = waiting == null ? null : result(waiting);
+            if (left != null) left.remove("m");
+            fresh.waiting = left != null && left.length() > 0;
+            if (asking && !fresh.waiting && sentAt == 0L) store.edit().putLong(KEY_SENT_AT, 1L).apply();
             fresh.at = SystemClock.elapsedRealtime();
+            if (open()) {
+                fresh.checkedAll = fresh.all;
+                fresh.checkedWeek = fresh.week;
+                fresh.waiting = false;
+            }
             if (!fresh.waiting) {
                 int thisWeek = week(now());
                 boolean current = fresh.checkedWeek != null && number(fresh.checkedWeek.opt("w")) == thisWeek;
@@ -1904,6 +2360,11 @@ public class SettingsActivity extends AppCompatActivity {
             return version.matches("[0-9][0-9A-Za-z._-]{0,15}") ? version : "";
         }
 
+        private static String shownHandle(String raw) {
+            String handle = cleanHandle(raw);
+            return handle.isEmpty() || handleProblem(handle) != null ? "" : handle;
+        }
+
         private static Entry rowEntry(JSONArray row) {
             if (row == null || row.length() < 8) return null;
             Entry entry = new Entry();
@@ -1919,6 +2380,7 @@ public class SettingsActivity extends AppCompatActivity {
             entry.now = versionText(row.opt(6));
             entry.version = row.length() > 8 ? versionText(row.opt(8)) : entry.now;
             entry.seconds = (int) Math.max(0L, Math.min(86400L, number(row.opt(5))));
+            if (row.length() > 9) entry.handle = shownHandle(string(row.opt(9)));
             String style = string(row.opt(7));
             if (!style.isEmpty()) {
                 JSONObject look = new JSONObject();
@@ -1938,13 +2400,14 @@ public class SettingsActivity extends AppCompatActivity {
         private static Entry ownEntry(SharedPreferences store, Mine mine, int category, boolean weekly, boolean verified, int week) {
             if (mine == null || mine.all == null && mine.checkedAll == null) return null;
             Entry best = null;
-            JSONObject checked = weekly ? thisWeeks(mine.checkedWeek, week) ? mine.checkedWeek : null : mine.checkedAll;
+            boolean free = open();
+            JSONObject checked = free ? weekly ? thisWeeks(mine.week, week) ? mine.week : null : mine.all : weekly ? thisWeeks(mine.checkedWeek, week) ? mine.checkedWeek : null : mine.checkedAll;
             if (category == EVERYONE && !verified) {
                 JSONObject raw = weekly ? thisWeeks(mine.week, week) ? mine.week : null : mine.all;
                 if (raw != null) best = entry(mine.user, raw, false);
-                if (best != null && checked != null && number(checked.opt("s")) >= best.score) best.verified = true;
+                if (best != null && !free && checked != null && number(checked.opt("s")) >= best.score) best.verified = true;
             } else if (checked != null) {
-                Entry one = entry(mine.user, checked, true);
+                Entry one = entry(mine.user, checked, !free);
                 if (category == EVERYONE || category == TV_ONLY && one.tv || category == NORMAL_ONLY && !one.classic || category == CLASSIC_ONLY && one.classic) best = one;
             }
             JSONObject mode = category == EVERYONE || category == TV_ONLY || mine.modes == null ? null : mine.modes.optJSONObject("c" + category);
@@ -1955,7 +2418,7 @@ public class SettingsActivity extends AppCompatActivity {
                     best.uid = mine.user;
                     best.score = score;
                     best.time = number(mode.opt(weekly ? "wt" : "t"));
-                    best.verified = true;
+                    best.verified = !free;
                     best.classic = category == CLASSIC_ONLY;
                     best.tv = Boolean.TRUE.equals(mode.opt("tv"));
                     best.version = versionText(mode.opt(weekly ? "wvn" : "vn"));
@@ -2050,7 +2513,9 @@ public class SettingsActivity extends AppCompatActivity {
                         seconds = number(reply.opt("expires_in"));
                     }
                 } catch (HttpError e) {
-                    if (e.code != 400 && e.code != 401 && e.code != 403) throw e;
+                    boolean gone = false;
+                    for (String why : new String[] {"TOKEN_EXPIRED", "USER_NOT_FOUND", "USER_DISABLED", "INVALID_REFRESH_TOKEN"}) gone |= e.body.contains(why);
+                    if (!gone) throw e;
                 }
             }
             if (token.isEmpty() || user.isEmpty()) {
@@ -2065,7 +2530,7 @@ public class SettingsActivity extends AppCompatActivity {
             SharedPreferences.Editor editor = store.edit().putString(KEY_UID, user);
             if (!newRefresh.isEmpty()) editor.putString(KEY_REFRESH, newRefresh);
             if (!user.equals(uid(store))) editor.putInt(KEY_POSTED, 0).putInt(KEY_WEEK_POSTED, 0).putInt(KEY_REPLAY_BEST, 0)
-                    .putInt(KEY_REPLAY_WEEK_BEST, 0).remove(KEY_NAME_SENT).remove(KEY_NAME_CLAIMED);
+                    .putInt(KEY_REPLAY_WEEK_BEST, 0).remove(KEY_NAME_SENT).remove(KEY_NAME_CLAIMED).remove(KEY_HANDLE).remove(KEY_CHECKED_IN);
             editor.apply();
             idToken = token;
             idTokenUntil = now + Math.max(60L, seconds - 120L) * 1000L;
@@ -2165,7 +2630,7 @@ public class SettingsActivity extends AppCompatActivity {
             final long wall = System.currentTimeMillis();
             long last = store.getLong(KEY_CONFIG_AT, 0L);
             boolean soon = store.getInt(KEY_CONFIG_LATEST, 0) < Math.max(FORCE_VERSION, versionCode(app(context))) || dropAwaited(store, versionCode(app(context)));
-            if (last > 0L && wall - last >= 0L && wall - last < (soon ? CONFIG_EVERY_MS / 24L : CONFIG_EVERY_MS)) return;
+            if (last > 0L && wall - last >= 0L && wall - last < (soon ? 90000L : CONFIG_EVERY_MS)) return;
             fetchPool().execute(() -> {
                 try {
                     JSONObject config = parse(request("GET", base() + "/config.json", null, null));
@@ -2309,6 +2774,7 @@ public class SettingsActivity extends AppCompatActivity {
             if (error instanceof HttpError) {
                 HttpError http = (HttpError) error;
                 if (http.code == 401 || http.code == 403) return "The leaderboard refused the request";
+                if (http.code == 402 || http.code == 404 || http.code == 423 || http.code == 429 || http.code >= 500) return SERVERS_DOWN;
                 if (http.code == 400) return "The leaderboard is not set up correctly";
                 return "Leaderboard error " + http.code;
             }
@@ -2322,7 +2788,8 @@ public class SettingsActivity extends AppCompatActivity {
 
         private static <T> void finish(Poster poster, final Callback<T> callback, final T value, final String error) {
             if (callback == null) return;
-            Runnable task = () -> callback.done(value, error);
+            final String said = NO_CONNECTION.equals(error) ? trouble() : error;
+            Runnable task = () -> callback.done(value, said);
             if (poster != null) poster.post(task);
             else task.run();
         }
@@ -2682,7 +3149,7 @@ public class SettingsActivity extends AppCompatActivity {
                 request("PUT", base() + "/ping.json?print=silent&" + auth, serverTime().toString(), JSON_TYPE);
             } catch (IOException ignored) {
             }
-            SharedPreferences.Editor editor = store.edit().putInt(KEY_REPLAY_WEEK, thisWeek)
+            SharedPreferences.Editor editor = store.edit().putLong(KEY_SENT_AT, now()).putInt(KEY_REPLAY_WEEK, thisWeek)
                     .putInt(KEY_REPLAY_WEEK_BEST, Math.max(score, replayWeekBest(store)));
             if (allTime) editor.putInt(KEY_REPLAY_BEST, score);
             editor.apply();
@@ -2982,10 +3449,11 @@ public class SettingsActivity extends AppCompatActivity {
         private static final String KEY_BIO = "profileBio";
         private static final String KEY_PROFILE_SENT = "profileSent";
         private static final String KEY_PROFILE_AT = "profileAt";
-        private static final long PROFILE_EVERY_MS = 3L * 3600000L;
+        private static final long PROFILE_EVERY_MS = 8L * 3600000L;
         static final int FIRST_PLAYERS = 100;
 
         static final class Profile {
+            String handle = "";
             String bio = "";
             String model = "";
             String android = "";
@@ -3057,7 +3525,7 @@ public class SettingsActivity extends AppCompatActivity {
         private static void shareVersion(Context app, SharedPreferences store) {
             int code = codeOf(versionName(app));
             String user = uid(store), mark = user + ":" + code;
-            if (code < 100 || code > 9999 || name(store).isEmpty() || mark.equals(text(store, KEY_VERSION_SENT)) || dropAwaited(store, versionCode(app))) return;
+            if (open() || code < 100 || code > 9999 || name(store).isEmpty() || mark.equals(text(store, KEY_VERSION_SENT)) || dropAwaited(store, versionCode(app))) return;
             for (Shop.Drop drop : Shop.DROPS) if (dropOpen(app, drop)) return;
             try {
                 JSONObject note = new JSONObject().put("c", VERSION_NOTE + code).put("t", serverTime());
@@ -3113,8 +3581,8 @@ public class SettingsActivity extends AppCompatActivity {
             final String before = bio(store);
             store.edit().putString(KEY_BIO, bio).apply();
             syncProfile(context, true, poster, (status, error) -> {
-                if (error != null && !NO_CONNECTION.equals(error)) store.edit().putString(KEY_BIO, before).apply();
-                if (callback != null) callback.done(status, NO_CONNECTION.equals(error) ? null : error);
+                if (error != null && !troubled(error)) store.edit().putString(KEY_BIO, before).apply();
+                if (callback != null) callback.done(status, troubled(error) ? null : error);
             });
         }
 
@@ -3126,6 +3594,11 @@ public class SettingsActivity extends AppCompatActivity {
                     String key = URLEncoder.encode(user, "UTF-8");
                     JSONObject raw = parse(request("GET", base() + "/profiles/" + key + ".json", null, null));
                     Profile profile = new Profile();
+                    try {
+                        JSONObject at = parse(request("GET", base() + "/at/" + key + ".json", null, null));
+                        if (at != null) profile.handle = shownHandle(string(at.opt("h")));
+                    } catch (HttpError ignored) {
+                    }
                     if (raw != null) {
                         String bio = cleanBio(string(raw.opt("b")).replace('_', '\''));
                         if (bioAllowed(bio)) profile.bio = bio;
@@ -3157,6 +3630,10 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         static void sendCode(final Context context, final String code, final Poster poster, final Callback<String> callback) {
+            if (ownServer()) {
+                finish(poster, callback, null, "Codes only work on the official server");
+                return;
+            }
             if (!configured()) {
                 finish(poster, callback, null, "Flight Coins are not set up in this build");
                 return;
@@ -3229,16 +3706,286 @@ public class SettingsActivity extends AppCompatActivity {
             final SharedPreferences store = store(context);
             fetchPool().execute(() -> {
                 try {
-                    String token = token(store, false);
-                    JSONObject order = new JSONObject().put("c", drop.claim).put("t", serverTime());
-                    request("PUT", path("codes", uid(store), token) + "&print=silent", order.toString(), JSON_TYPE);
-                    store.edit().putBoolean(KEY_DROP_ASKED + drop.claim, true).apply();
-                    ping(token);
-                    finish(poster, callback, VERIFYING, null);
+                    String token = token(store, false), user = uid(store), auth = "?auth=" + URLEncoder.encode(token, "UTF-8");
+                    for (int tries = 0; tries < 6; tries++) {
+                        String reply = request("GET", base() + "/drops/" + drop.claim + "/n.json" + auth, null, null).trim();
+                        if (!reply.matches("[0-9]{1,6}")) break;
+                        int given = Integer.parseInt(reply);
+                        if (given >= drop.players) {
+                            store.edit().putInt(KEY_DROP_GIVEN + drop.claim, given).apply();
+                            break;
+                        }
+                        JSONObject update = new JSONObject().put("drops/" + drop.claim + "/n", given + 1).put("drops/" + drop.claim + "/u/" + user, given + 1)
+                                .put("wallet/" + user + "/o/" + drop.hat, true).put("wallet/" + user + "/g/" + drop.hat, given + 1);
+                        try {
+                            request("PATCH", base() + "/.json" + auth + "&print=silent", update.toString(), JSON_TYPE);
+                        } catch (HttpError e) {
+                            if (e.code != 401 && e.code != 403) throw e;
+                            if (!request("GET", base() + "/wallet/" + user + "/g/" + drop.hat + ".json" + auth, null, null).trim().matches("[0-9]+")) {
+                                Thread.sleep(120L + new SecureRandom().nextInt(500));
+                                continue;
+                            }
+                        }
+                        store.edit().putBoolean(KEY_DROP_ASKED + drop.claim, true).apply();
+                        log(app(context), "Got a special hat, number " + (given + 1));
+                        finish(poster, callback, POSTED, null);
+                        return;
+                    }
+                    finish(poster, callback, null, NO_CONNECTION);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } catch (IOException | JSONException | RuntimeException e) {
+                    finish(poster, callback, null, NO_CONNECTION);
+                }
+            });
+        }
+
+        private static long skinsAt;
+
+        static void saveSkin(final Context context, final String design, final Poster poster, final Callback<String> callback) {
+            final SharedPreferences store = store(context);
+            if (!configured()) return;
+            fetchPool().execute(() -> {
+                try {
+                    String token = token(store, false), user = uid(store);
+                    request("PUT", path("skins", user, token) + "&print=silent", new JSONObject().put("d", design).put("t", serverTime()).toString(), JSON_TYPE);
+                    touch(user, token);
+                    finish(poster, callback, POSTED, null);
                 } catch (HttpError e) {
-                    log(app(context), "The special hat will be asked for again next time (" + e.getMessage() + ")");
+                    finish(poster, callback, null, e.code == 401 || e.code == 403 ? "Saved here. Wait a bit before sharing it again" : describe(e));
+                } catch (IOException | JSONException | RuntimeException e) {
+                    finish(poster, callback, null, "Saved here. Others see it once you're online");
+                }
+            });
+        }
+
+        static void reportSkin(final Context context, final String uid) {
+            work(context, null, null, "", (token, user) -> {
+                request("PUT", spot("reports/" + uid + "/" + user, token) + "&print=silent", serverTime().toString(), JSON_TYPE);
+                return null;
+            });
+        }
+
+        static void fetchSkins(final Context context, final List<String> owners, final Poster poster, final Runnable done) {
+            final SharedPreferences store = store(context);
+            if (!configured() || owners.isEmpty()) return;
+            fetchPool().execute(() -> {
+                long now = SystemClock.elapsedRealtime();
+                if (skinsAt == 0L || now - skinsAt > 5L * 60000L) {
+                    skinsAt = now;
+                    try {
+                        JSONObject page = BOARDS_URL.isEmpty() ? null : parse(request("GET", BOARDS_URL + "/skins.json", null, null)), all = page == null ? null : page.optJSONObject("s");
+                        java.util.Iterator<String> keys = all == null ? null : all.keys();
+                        while (keys != null && keys.hasNext()) {
+                            String uid = keys.next();
+                            CustomSkins.put(uid, string(all.opt(uid)));
+                        }
+                    } catch (IOException | JSONException | RuntimeException ignored) {
+                    }
+                }
+                int asked = 0;
+                for (String owner : owners) {
+                    if (CustomSkins.known(owner)) continue;
+                    if (++asked > 8) break;
+                    try {
+                        JSONObject one = parse(request("GET", path("skins", owner, token(store, false)), null, null));
+                        CustomSkins.put(owner, one == null ? null : string(one.opt("d")));
+                    } catch (HttpError e) {
+                        CustomSkins.put(owner, null);
+                    } catch (IOException | JSONException | RuntimeException e) {
+                        break;
+                    }
+                }
+                poster.post(done);
+            });
+        }
+
+        private static final String KEY_HANDLE = "boardHandle", KEY_CHECKED_IN = "boardCheckedIn";
+        static final int HANDLE_MIN = 3, HANDLE_MAX = 15;
+        static final String HANDLE_TAKEN = "Someone already has that handle. Try another one";
+
+        static String handle(SharedPreferences store) {
+            return cleanHandle(text(store, KEY_HANDLE));
+        }
+
+        static boolean needsHandle(SharedPreferences store) {
+            return configured() && !name(store).isEmpty() && handle(store).isEmpty();
+        }
+
+        static String cleanHandle(String raw) {
+            if (raw == null) return "";
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i < raw.length() && out.length() < HANDLE_MAX; i++) {
+                char c = Character.toLowerCase(raw.charAt(i));
+                if (c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') out.append(c);
+                else if ((c == ' ' || c == '-' || c == '.') && out.length() > 0 && out.charAt(out.length() - 1) != '_') out.append('_');
+            }
+            return out.toString();
+        }
+
+        static String handleProblem(String handle) {
+            if (handle.length() < HANDLE_MIN) return "Use at least " + HANDLE_MIN + " letters or numbers";
+            boolean letter = false;
+            for (int i = 0; i < handle.length(); i++) letter |= handle.charAt(i) >= 'a' && handle.charAt(i) <= 'z';
+            if (!letter) return "Use at least one letter";
+            if (handle.matches("admin|administrator|moderator|mod|official|support|staff|system|server|everyone|gears") || !nameAllowed(handle)) return "That handle isn't allowed. Try another one";
+            return null;
+        }
+
+        private static String handleOwner(String handle) throws IOException, JSONException {
+            return string(new JSONArray("[" + request("GET", base() + "/handles/" + URLEncoder.encode(handle, "UTF-8") + ".json", null, null) + "]").opt(0));
+        }
+
+        static String handleIdea(String name, int tries) {
+            String start = cleanHandle(name);
+            while (start.endsWith("_")) start = start.substring(0, start.length() - 1);
+            if (start.length() < HANDLE_MIN || handleProblem(start) != null) start = "bird" + (start.matches("[0-9]+") ? start : "");
+            if (tries == 0 && start.length() >= HANDLE_MIN && !start.equals("bird")) return start;
+            int digits = tries < 4 ? 2 : 4;
+            if (start.length() > HANDLE_MAX - digits) start = start.substring(0, HANDLE_MAX - digits);
+            StringBuilder made = new StringBuilder(start);
+            synchronized (nameDice) {
+                for (int i = 0; i < digits; i++) made.append((char) ('0' + (i == 0 ? 1 + nameDice.nextInt(9) : nameDice.nextInt(10))));
+            }
+            return made.toString();
+        }
+
+        static void freeHandle(final String name, final boolean another, final Poster poster, final Callback<String> callback) {
+            fetchPool().execute(() -> {
+                try {
+                    for (int tries = another ? 1 : 0; tries < 8; tries++) {
+                        String idea = handleIdea(name, tries);
+                        if (!handleOwner(idea).isEmpty()) continue;
+                        finish(poster, callback, idea, null);
+                        return;
+                    }
                 } catch (IOException | JSONException | RuntimeException ignored) {
                 }
+                finish(poster, callback, handleIdea(name, 7), OFFLINE);
+            });
+        }
+
+        private static void claimHandle(SharedPreferences store, String token, String handle) throws IOException, JSONException, MatchError {
+            String user = uid(store), before = "";
+            JSONObject mine = parse(request("GET", path("at", user, token), null, null));
+            if (mine != null) before = string(mine.opt("h"));
+            if (before.equals(handle)) return;
+            String owner = handleOwner(handle);
+            if (!owner.isEmpty() && !owner.equals(user)) throw new MatchError(HANDLE_TAKEN);
+            JSONObject update = new JSONObject();
+            update.put("at/" + user, new JSONObject().put("h", handle).put("t", serverTime()));
+            update.put("handles/" + handle, user);
+            if (!before.isEmpty()) update.put("handles/" + before, JSONObject.NULL);
+            try {
+                request("PATCH", base() + "/.json?print=silent&auth=" + URLEncoder.encode(token, "UTF-8"), update.toString(), JSON_TYPE);
+            } catch (HttpError e) {
+                if (e.code != 401 && e.code != 403) throw e;
+                owner = handleOwner(handle);
+                if (!owner.isEmpty() && !owner.equals(user)) throw new MatchError(HANDLE_TAKEN);
+                if (!before.isEmpty()) throw new MatchError("You can change your handle once every 3 days");
+                throw e;
+            }
+        }
+
+        static void setHandle(final Context context, String raw, final Poster poster, final Callback<String> callback) {
+            final String handle = cleanHandle(raw), problem = handleProblem(handle);
+            if (problem != null) {
+                finish(poster, callback, null, problem);
+                return;
+            }
+            final SharedPreferences store = store(context);
+            final Context app = app(context);
+            fetchPool().execute(() -> {
+                try {
+                    try {
+                        claimHandle(store, token(store, false), handle);
+                    } catch (HttpError e) {
+                        if (e.code != 401 && e.code != 403) throw e;
+                        claimHandle(store, token(store, true), handle);
+                    }
+                    store.edit().putString(KEY_HANDLE, handle).remove(KEY_FRIENDS_TOLD).apply();
+                    log(app, "Handle set to @" + handle);
+                    touch(uid(store), token(store, false));
+                    finish(poster, callback, handle, null);
+                } catch (MatchError e) {
+                    finish(poster, callback, null, e.getMessage());
+                } catch (HttpError e) {
+                    log(app, "Saving the handle failed: " + e);
+                    finish(poster, callback, null, e.code == 401 || e.code == 403 ? "That handle can't be used. Try another one" : describe(e));
+                } catch (IOException | JSONException | RuntimeException e) {
+                    log(app, "Saving the handle failed: " + e);
+                    finish(poster, callback, null, NO_CONNECTION);
+                }
+            });
+        }
+
+        static void checkIn(final Context context, final Poster poster, final Callback<Boolean> callback) {
+            final SharedPreferences store = store(context);
+            if (!configured() || name(store).isEmpty()) return;
+            final Context app = app(context);
+            Object at = store.getAll().get(KEY_CHECKED_IN);
+            long gone = now() - (at instanceof Long ? (Long) at : 0L);
+            if (!handle(store).isEmpty() && gone >= 0L && gone < 20L * 3600000L) {
+                finish(poster, callback, false, null);
+                return;
+            }
+            fetchPool().execute(() -> {
+                try {
+                    String token = token(store, false), user = uid(store), mine = handle(store);
+                    try {
+                        request("PUT", path("seen", user, token) + "&print=silent", serverTime().toString(), JSON_TYPE);
+                    } catch (HttpError e) {
+                        if (e.code != 401 && e.code != 403) throw e;
+                    }
+                    JSONObject kept = parse(request("GET", path("at", user, token), null, null));
+                    String known = kept == null ? "" : cleanHandle(string(kept.opt("h")));
+                    if (known.isEmpty() && !mine.isEmpty()) {
+                        try {
+                            claimHandle(store, token, mine);
+                            known = mine;
+                        } catch (MatchError e) {
+                            log(app, "The handle @" + mine + " belongs to someone else now");
+                        }
+                    }
+                    if (!text(store, KEY_NAME_SENT).isEmpty()) {
+                        String there = request("GET", spot("scores/" + user + "/n", token), null, null).trim();
+                        if (there.isEmpty() || there.equals("null")) ensureEntry(app, store, token);
+                    }
+                    SharedPreferences.Editor editor = store.edit();
+                    if (known.isEmpty()) editor.remove(KEY_HANDLE);
+                    else editor.putString(KEY_HANDLE, known).putLong(KEY_CHECKED_IN, now());
+                    editor.apply();
+                    finish(poster, callback, known.isEmpty(), null);
+                } catch (NameTaken e) {
+                    finish(poster, callback, false, NAME_TAKEN);
+                } catch (IOException | JSONException | RuntimeException e) {
+                    finish(poster, callback, null, NO_CONNECTION);
+                }
+            });
+        }
+
+        static void checkUpdate(final Context context, final Poster poster, final Callback<String> callback) {
+            final SharedPreferences store = store(context);
+            fetchPool().execute(() -> {
+                String name = "";
+                try {
+                    name = string(parse(request("GET", LATEST_URL, null, null)).opt("tag_name")).trim();
+                } catch (IOException | JSONException | RuntimeException ignored) {
+                }
+                if (codeOf(name) == 0) {
+                    try {
+                        name = string(parse(request("GET", base() + "/config.json", null, null)).opt("name")).trim();
+                    } catch (IOException | JSONException | RuntimeException ignored) {
+                    }
+                }
+                int code = codeOf(name);
+                if (code == 0) {
+                    finish(poster, callback, null, NO_CONNECTION);
+                    return;
+                }
+                if (name.startsWith("v") || name.startsWith("V")) name = name.substring(1);
+                if (code > store.getInt(KEY_CONFIG_LATEST, 0)) store.edit().putInt(KEY_CONFIG_LATEST, code).putString(KEY_CONFIG_NAME, name.length() > 12 ? name.substring(0, 12) : name).apply();
+                finish(poster, callback, code > versionCode(app(context)) ? name : "", null);
             });
         }
 
@@ -3402,6 +4149,762 @@ public class SettingsActivity extends AppCompatActivity {
             return "x" + (next % 8);
         }
 
+        static final int LAST_BIRD = 0, TIME_ATTACK = 1, SQUEEZE = 2, SURPRISE = 3, STANDARD = 4, TURBO = 5;
+        static final String[] MATCH_NAMES = {"LAST BIRD", "TIME ATTACK", "SQUEEZE", "SURPRISE", "STANDARD", "TURBO"};
+        static final String[] MATCH_NOTES = {"It gets faster. Last one flying wins", "90 seconds, as many tries as you want. Best run wins",
+                "The gaps keep shrinking. Last one flying wins", "A random special mode for everyone", "Normal speed. Last one flying wins", "Fast from the start. Last one flying wins"};
+        static final String[] MATCH_MAPS = {"*", "=", "@day", "@night", "k_meadow", "k_beach", "k_forest", "k_snow", "k_night", "k_sunset", "k_blossom", "k_candy", "k_sea", "k_rainbow", "k_desert",
+                "k_jungle", "k_neon", "k_space", "k_windmills", "k_lake", "k_balloons", "k_volcano", "k_isles", "k_fair", "k_bamboo", "k_harbor"};
+        static final int DUEL_SEATS = 2, ROYALE_SEATS = 20, WINS = 5;
+        static final long COUNTDOWN_MS = 6000L, ATTACK_MS = 90000L, MATCH_MAX_MS = 15L * 60000L, SEAT_LOST_MS = 25000L;
+        private static final String ROOM_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        private static final String KEY_MATCH_CODE = "boardMatchCode", KEY_MATCH_SLOT = "boardMatchSlot";
+        private static final int[] SURPRISES = {Challenges.STORM, Challenges.UPSIDE, Challenges.DIZZY, Challenges.REVERSE, Challenges.GIANT, Challenges.WIDE, Challenges.MOON, Challenges.TINY, Challenges.CLOSE, Challenges.TIGHT};
+
+        static final class Seat {
+            String uid = "", name = "";
+            String[] look;
+            Object lookCache;
+            long at, joined;
+            boolean live, out;
+            int score, y, emote;
+            long lasted, heard;
+        }
+
+        static final class Room {
+            String code = "", host = "", next = "";
+            int mode, map, seats;
+            boolean open;
+            long made, start;
+            final List<Seat> players = new ArrayList<>();
+
+            Seat seat(String uid) {
+                for (Seat seat : players) if (seat.uid.equals(uid)) return seat;
+                return null;
+            }
+        }
+
+        static final class Friend {
+            String uid = "", name = "";
+            String handle = "";
+            String[] look;
+            Object lookCache;
+            long seen;
+            int score;
+        }
+
+        static final class Invite {
+            String uid = "", name = "", code = "";
+            int mode;
+            long at;
+        }
+
+        static final class Crew {
+            final List<Friend> friends = new ArrayList<>(), asking = new ArrayList<>();
+            final List<Invite> invites = new ArrayList<>();
+        }
+
+        static long matchSeed(String code, long start) {
+            long mixed = start * 0x9E3779B97F4A7C15L;
+            for (int i = 0; i < code.length(); i++) mixed = (mixed ^ code.charAt(i)) * 0x100000001B3L;
+            mixed ^= mixed >>> 31;
+            mixed *= 0xBF58476D1CE4E5B9L;
+            return mixed ^ mixed >>> 29;
+        }
+
+        static int matchTwist(int mode, long seed) {
+            switch (mode) {
+                case LAST_BIRD: return Challenges.RAMP;
+                case SQUEEZE: return Challenges.SHRINK;
+                case TURBO: return Challenges.FAST;
+                case SURPRISE: return SURPRISES[(int) ((seed >>> 7 & 0x7FFFFFFFL) % SURPRISES.length)];
+                default: return Challenges.ANY;
+            }
+        }
+
+        static String matchMap(int map, long seed) {
+            return MATCH_MAPS[map > 0 && map < MATCH_MAPS.length ? map : 2 + (int) ((seed >>> 23 & 0x7FFFFFFFL) % (MATCH_MAPS.length - 2))];
+        }
+
+        static boolean roomCode(String code) {
+            if (code == null || code.length() != 5) return false;
+            for (int i = 0; i < 5; i++) if (ROOM_LETTERS.indexOf(code.charAt(i)) < 0) return false;
+            return true;
+        }
+
+        private static String freshCode() {
+            SecureRandom dice = new SecureRandom();
+            StringBuilder code = new StringBuilder();
+            for (int i = 0; i < 5; i++) code.append(ROOM_LETTERS.charAt(dice.nextInt(ROOM_LETTERS.length())));
+            return code.toString();
+        }
+
+        private static ExecutorService crewPool;
+
+        private static synchronized ExecutorService crew() {
+            if (crewPool == null) {
+                crewPool = Executors.newSingleThreadExecutor(task -> {
+                    Thread thread = new Thread(task, "Matches");
+                    thread.setDaemon(true);
+                    return thread;
+                });
+            }
+            return crewPool;
+        }
+
+        private static volatile long matchClock = Long.MIN_VALUE;
+
+        static long matchNow() {
+            long clock = matchClock;
+            return clock == Long.MIN_VALUE ? now() : SystemClock.elapsedRealtime() + clock;
+        }
+
+        private static final String KEY_SEEN_FRIENDS = "friendCount", KEY_FRIENDS_TOLD = "friendsTold", KEY_FRIENDS_AT = "friendsToldAt";
+        private static final long FRIENDS_EVERY_MS = 10L * 60000L;
+
+        static boolean friendly(SharedPreferences store) {
+            return whole(store.getAll(), KEY_SEEN_FRIENDS) != 0;
+        }
+
+        interface Job<T> {
+            T run(String token, String user) throws IOException, JSONException, MatchError, NameTaken;
+        }
+
+        static final class MatchError extends Exception {
+            private static final long serialVersionUID = 1L;
+
+            MatchError(String why) {
+                super(why);
+            }
+        }
+
+        private static <T> void work(final Context context, final Poster poster, final Callback<T> callback, final String refused, final Job<T> job) {
+            if (!configured()) {
+                finish(poster, callback, null, "Multiplayer is not set up in this build");
+                return;
+            }
+            final SharedPreferences store = store(context);
+            final Context app = app(context);
+            crew().execute(() -> {
+                try {
+                    T value;
+                    try {
+                        String token = token(store, false);
+                        value = job.run(token, uid(store));
+                    } catch (HttpError e) {
+                        if (e.code != 401 || e.body.contains("denied")) throw e;
+                        String token = token(store, true);
+                        value = job.run(token, uid(store));
+                    }
+                    finish(poster, callback, value, null);
+                } catch (MatchError e) {
+                    finish(poster, callback, null, e.getMessage());
+                } catch (NameTaken e) {
+                    finish(poster, callback, null, NAME_TAKEN);
+                } catch (HttpError e) {
+                    log(app, "Multiplayer: " + refused + " (" + e.getMessage() + ")");
+                    finish(poster, callback, null, e.code == 401 || e.code == 403 ? refused : describe(e));
+                } catch (IOException e) {
+                    finish(poster, callback, null, NO_CONNECTION);
+                } catch (JSONException | RuntimeException e) {
+                    log(app, "Multiplayer: " + e);
+                    finish(poster, callback, null, NO_CONNECTION);
+                }
+            });
+        }
+
+        private static String spot(String path, String token) throws IOException {
+            return base() + "/" + path + ".json?auth=" + URLEncoder.encode(token, "UTF-8");
+        }
+
+        private static JSONObject seatEntry(Context context) throws JSONException {
+            SharedPreferences store = store(context);
+            JSONObject seat = new JSONObject().put("n", name(store)).put("t", serverTime()).put("j", serverTime());
+            JSONObject look = styleJson(birdLook(context)), worn = new JSONObject();
+            for (String kind : new String[] {"s", "h"}) if (look.has(kind)) worn.put(kind, look.opt(kind));
+            if (worn.length() > 0) seat.put("y", worn);
+            return seat;
+        }
+
+        private static void takeClock(JSONObject seat, long sent) {
+            if (seat == null) return;
+            long back = SystemClock.elapsedRealtime(), time = number(seat.opt("t"));
+            if (time > 0L && (back - sent < 1500L || matchClock == Long.MIN_VALUE)) matchClock = time - (sent + back) / 2L;
+        }
+
+        private static void sit(Context context, String code, String token, String user) throws IOException, JSONException, MatchError {
+            String place = spot("rooms/" + code + "/p/" + user, token);
+            for (int tries = 0; tries < 2; tries++) {
+                JSONObject seat = seatEntry(context);
+                if (tries > 0) seat.remove("y");
+                long sent = SystemClock.elapsedRealtime();
+                try {
+                    takeClock(parse(request("PUT", place, seat.toString(), JSON_TYPE)), sent);
+                    return;
+                } catch (HttpError e) {
+                    if (e.code != 401 && e.code != 403 || tries > 0 || !seat.has("y")) throw e;
+                }
+            }
+        }
+
+        private static Room readRoom(String code, JSONObject raw) {
+            if (raw == null || raw.opt("p") == null && raw.opt("l") == null) return null;
+            Room room = new Room();
+            room.code = code;
+            room.host = string(raw.opt("h"));
+            room.mode = (int) Math.max(0L, Math.min(MATCH_NAMES.length - 1, number(raw.opt("m"))));
+            room.map = (int) Math.max(0L, Math.min(MATCH_MAPS.length - 1, number(raw.opt("b"))));
+            room.seats = (int) Math.max(2L, Math.min(ROYALE_SEATS, number(raw.opt("z"))));
+            room.open = Boolean.TRUE.equals(raw.opt("q"));
+            room.made = number(raw.opt("c"));
+            room.start = number(raw.opt("st"));
+            String next = string(raw.opt("nx"));
+            if (roomCode(next)) room.next = next;
+            JSONObject seats = raw.optJSONObject("p"), live = raw.optJSONObject("l");
+            if (seats != null) {
+                java.util.Iterator<String> keys = seats.keys();
+                while (keys.hasNext()) {
+                    String uid = keys.next();
+                    JSONObject one = seats.optJSONObject(uid);
+                    if (one == null) continue;
+                    Seat seat = new Seat();
+                    seat.uid = uid;
+                    seat.name = cleanName(string(one.opt("n")));
+                    if (seat.name.isEmpty() || !nameAllowed(seat.name)) seat.name = "Player";
+                    seat.at = number(one.opt("t"));
+                    seat.joined = number(one.opt("j"));
+                    seat.look = look(one.opt("y"));
+                    if (live != null) readSeat(seat, live.optJSONObject(uid));
+                    room.players.add(seat);
+                }
+            }
+            java.util.Collections.sort(room.players, (a, b) -> a.joined != b.joined ? Long.compare(a.joined, b.joined) : a.uid.compareTo(b.uid));
+            while (room.players.size() > room.seats) room.players.remove(room.players.size() - 1);
+            return room;
+        }
+
+        private static void readSeat(Seat seat, JSONObject one) {
+            if (one == null) return;
+            seat.live = true;
+            seat.score = (int) Math.max(0L, Math.min(MAX_SCORE, number(one.opt("s"))));
+            seat.y = (int) Math.max(-4000L, Math.min(4000L, number(one.opt("y"))));
+            seat.lasted = Math.max(0L, number(one.opt("k")));
+            seat.out = Boolean.TRUE.equals(one.opt("x"));
+            seat.emote = (int) Math.max(0L, Math.min(9999999L, number(one.opt("e"))));
+        }
+
+        private static Room look(String code, String token) throws IOException, JSONException {
+            return readRoom(code, parse(request("GET", spot("rooms/" + code, token), null, null)));
+        }
+
+        private static void ready(Context app, SharedPreferences store, String token) throws MatchError, IOException, JSONException, NameTaken {
+            if (outdated(app)) throw new MatchError("Update the game to play online");
+            if (name(store).isEmpty() || nameTaken(store)) throw new MatchError("Pick a name first");
+            if (!name(store).equals(text(store, KEY_NAME_SENT))) ensureEntry(app, store, token);
+        }
+
+        private static Room openRoom(Context app, SharedPreferences store, String token, String user, int mode, int map, boolean open, int seats) throws IOException, JSONException, MatchError, NameTaken {
+            ready(app, store, token);
+            for (int tries = 0; ; tries++) {
+                String code = freshCode();
+                JSONObject seat = seatEntry(app);
+                if (tries > 0) seat.remove("y");
+                JSONObject raw = new JSONObject().put("h", user).put("m", mode).put("c", serverTime()).put("q", open).put("z", seats).put("p", new JSONObject().put(user, seat));
+                if (map > 0) raw.put("b", map);
+                long sent = SystemClock.elapsedRealtime();
+                try {
+                    JSONObject saved = parse(request("PUT", spot("rooms/" + code, token), raw.toString(), JSON_TYPE));
+                    Room room = readRoom(code, saved);
+                    if (room == null) throw new IOException("The room was not saved");
+                    takeClock(new JSONObject().put("t", room.made), sent);
+                    return room;
+                } catch (HttpError e) {
+                    if (e.code != 401 && e.code != 403 || tries >= 2) throw e;
+                }
+            }
+        }
+
+        static void roomMake(final Context context, final int mode, final Poster poster, final Callback<Room> callback) {
+            final SharedPreferences store = store(context);
+            final Context app = app(context);
+            work(context, poster, callback, "The room couldn't be made", (token, user) -> openRoom(app, store, token, user, mode, 0, false, ROYALE_SEATS));
+        }
+
+        static void roomJoin(final Context context, final String code, final Poster poster, final Callback<Room> callback) {
+            final SharedPreferences store = store(context);
+            final Context app = app(context);
+            work(context, poster, callback, "You can't join that room", (token, user) -> joinRoom(app, store, token, user, code));
+        }
+
+        private static Room joinRoom(Context app, SharedPreferences store, String token, String user, String code) throws IOException, JSONException, MatchError, NameTaken {
+            ready(app, store, token);
+            Room room = look(code, token);
+            if (room == null) throw new MatchError("That room doesn't exist");
+            if (room.start > 0L) throw new MatchError("That match already started");
+            if (room.seat(user) == null && seated(room) >= room.seats) throw new MatchError("That room is full");
+            sit(app, code, token, user);
+            room = look(code, token);
+            if (room == null || room.seat(user) == null) throw new MatchError("That room is full");
+            return room;
+        }
+
+        static int seated(Room room) {
+            int count = 0;
+            long now = matchNow();
+            for (Seat seat : room.players) if (now - seat.at < SEAT_LOST_MS) count++;
+            return count;
+        }
+
+        static void roomFind(final Context context, final boolean duel, final Poster poster, final Callback<Room> callback) {
+            final SharedPreferences store = store(context);
+            final Context app = app(context);
+            work(context, poster, callback, "No match right now. Try again", (token, user) -> {
+                ready(app, store, token);
+                Room found = waitingRoom(app, store, token, user, duel, "");
+                if (found != null) return found;
+                Room room = openRoom(app, store, token, user, new SecureRandom().nextInt(MATCH_NAMES.length), 0, true, duel ? DUEL_SEATS : ROYALE_SEATS);
+                advertise(room.code, duel, token);
+                return room;
+            });
+        }
+
+        private static void advertise(String code, boolean duel, String token) throws IOException, JSONException {
+            request("PUT", spot("open/" + (duel ? "d" : "r"), token) + "&print=silent", new JSONObject().put("r", code).put("t", serverTime()).toString(), JSON_TYPE);
+        }
+
+        private static Room waitingRoom(Context app, SharedPreferences store, String token, String user, boolean duel, String mine) throws IOException, JSONException, NameTaken {
+            JSONObject sign = parse(request("GET", spot("open/" + (duel ? "d" : "r"), token), null, null));
+            String code = sign == null ? "" : string(sign.opt("r"));
+            if (!roomCode(code) || code.equals(mine) || Math.abs(now() - number(sign.opt("t"))) > 60000L) return null;
+            try {
+                return joinRoom(app, store, token, user, code);
+            } catch (MatchError e) {
+                return null;
+            } catch (HttpError e) {
+                if (e.code == 401 || e.code == 403) return null;
+                throw e;
+            }
+        }
+
+        static void roomWait(final Context context, final Room now, final boolean duel, final boolean lonely, final Poster poster, final Callback<Room> callback) {
+            final SharedPreferences store = store(context);
+            final Context app = app(context);
+            work(context, poster, callback, "The room is closed", (token, user) -> {
+                if (lonely) {
+                    Room other = waitingRoom(app, store, token, user, duel, now.code);
+                    if (other != null) {
+                        try {
+                            request("DELETE", spot("rooms/" + now.code, token), null, null);
+                        } catch (IOException ignored) {
+                        }
+                        return other;
+                    }
+                    advertise(now.code, duel, token);
+                }
+                Room room = look(now.code, token);
+                if (room == null) throw new MatchError("The room is closed");
+                if (room.start == 0L) {
+                    Seat mine = room.seat(user);
+                    if (mine == null || matchNow() - mine.at > 9000L) try {
+                        if (mine == null) {
+                            sit(app, now.code, token, user);
+                            room = look(now.code, token);
+                        } else {
+                            long sent = SystemClock.elapsedRealtime();
+                            String at = request("PUT", spot("rooms/" + now.code + "/p/" + user + "/t", token), serverTime().toString(), JSON_TYPE).trim();
+                            takeClock(new JSONObject().put("t", number(at)), sent);
+                            mine.at = matchNow();
+                        }
+                        if (room == null) throw new MatchError("The room is closed");
+                    } catch (HttpError e) {
+                        if (e.code != 401 && e.code != 403) throw e;
+                        room = look(now.code, token);
+                        if (room == null || room.seat(user) == null) throw new MatchError("The match already started");
+                        if (room.start > 0L) return room;
+                    }
+                    if (room.seat(room.host) == null || matchNow() - room.seat(room.host).at > SEAT_LOST_MS) {
+                        boolean first = true;
+                        for (Seat seat : room.players) {
+                            if (matchNow() - seat.at > SEAT_LOST_MS || seat.uid.equals(room.host)) continue;
+                            first = seat.uid.equals(user);
+                            break;
+                        }
+                        if (first) {
+                            try {
+                                request("PUT", spot("rooms/" + now.code + "/h", token) + "&print=silent", JSONObject.quote(user), JSON_TYPE);
+                                room.host = user;
+                            } catch (HttpError ignored) {
+                            }
+                        }
+                    }
+                }
+                return room;
+            });
+        }
+
+        static void roomMode(final Context context, final String code, final int mode, final int map, final Poster poster, final Callback<String> callback) {
+            work(context, poster, callback, "Only the host can change that", (token, user) -> {
+                request("PATCH", spot("rooms/" + code, token) + "&print=silent", new JSONObject().put("m", mode).put("b", map).toString(), JSON_TYPE);
+                return CURRENT;
+            });
+        }
+
+        static void roomStart(final Context context, final String code, final Poster poster, final Callback<Room> callback) {
+            work(context, poster, callback, "The match couldn't start", (token, user) -> {
+                try {
+                    request("PUT", spot("rooms/" + code + "/st", token) + "&print=silent", serverTime().toString(), JSON_TYPE);
+                } catch (HttpError e) {
+                    if (e.code != 401 && e.code != 403) throw e;
+                }
+                return look(code, token);
+            });
+        }
+
+        static void roomLeave(final Context context, final Room room, final int score, final long lasted) {
+            if (room == null) return;
+            work(context, null, null, "", (token, user) -> {
+                if (room.start > 0L) {
+                    JSONObject state = new JSONObject().put("s", score).put("y", 0).put("k", Math.max(0L, lasted)).put("x", true);
+                    request("PUT", spot("rooms/" + room.code + "/l/" + user, token) + "&print=silent", state.toString(), JSON_TYPE);
+                } else if (room.players.size() < 2 && room.host.equals(user)) {
+                    request("DELETE", spot("rooms/" + room.code, token), null, null);
+                } else {
+                    request("DELETE", spot("rooms/" + room.code + "/p/" + user, token), null, null);
+                }
+                return null;
+            });
+        }
+
+        static void roomBeat(final Context context, final Room room, final JSONObject state, final boolean listen, final Poster poster, final Callback<Map<String, Seat>> callback) {
+            work(context, poster, callback, "The match lost its connection", (token, user) -> {
+                if (state != null) {
+                    try {
+                        request("PUT", spot("rooms/" + room.code + "/l/" + user, token) + "&print=silent", state.toString(), JSON_TYPE);
+                    } catch (HttpError e) {
+                        if (e.code != 401 && e.code != 403) throw e;
+                    }
+                }
+                Map<String, Seat> heard = new HashMap<>();
+                if (!listen) return heard;
+                JSONObject live = parse(request("GET", spot("rooms/" + room.code + "/l", token), null, null));
+                if (live != null) {
+                    java.util.Iterator<String> keys = live.keys();
+                    while (keys.hasNext()) {
+                        String uid = keys.next();
+                        Seat seat = new Seat();
+                        seat.uid = uid;
+                        readSeat(seat, live.optJSONObject(uid));
+                        heard.put(uid, seat);
+                    }
+                }
+                return heard;
+            });
+        }
+
+        static void roomAgain(final Context context, final Room old, final Poster poster, final Callback<Room> callback) {
+            final SharedPreferences store = store(context);
+            final Context app = app(context);
+            work(context, poster, callback, "The next match couldn't be made", (token, user) -> {
+                for (int tries = 0; tries < 2; tries++) {
+                    String next = string(new JSONArray("[" + request("GET", spot("rooms/" + old.code + "/nx", token), null, null) + "]").opt(0));
+                    if (roomCode(next)) return joinRoom(app, store, token, user, next);
+                    Room room = openRoom(app, store, token, user, old.mode, old.map, false, old.seats);
+                    try {
+                        request("PUT", spot("rooms/" + old.code + "/nx", token) + "&print=silent", JSONObject.quote(room.code), JSON_TYPE);
+                        return room;
+                    } catch (HttpError e) {
+                        if (e.code != 401 && e.code != 403) throw e;
+                        request("DELETE", spot("rooms/" + room.code, token), null, null);
+                    }
+                }
+                throw new MatchError("The next match couldn't be made");
+            });
+        }
+
+        private static int matchSlot(SharedPreferences store, String code) {
+            int slot = store.getInt(KEY_MATCH_SLOT, 0) & 3;
+            if (code.equals(store.getString(KEY_MATCH_CODE, ""))) return slot;
+            slot = slot + 1 & 3;
+            store.edit().putString(KEY_MATCH_CODE, code).putInt(KEY_MATCH_SLOT, slot).apply();
+            return slot;
+        }
+
+        static void matchClaim(final Context context, final String code, final int score, final boolean last, final Replay replay, final Poster poster, final Callback<String> callback) {
+            final SharedPreferences store = store(context);
+            final Context app = app(context);
+            if (open()) {
+                finish(poster, callback, POSTED, null);
+                return;
+            }
+            if (!configured() || replay == null || score < 1 || score > MAX_SCORE) {
+                finish(poster, callback, null, "This round can't be checked");
+                return;
+            }
+            worker().execute(() -> {
+                String why = NO_CONNECTION;
+                for (int attempt = 0; attempt < 3; attempt++) {
+                    try {
+                        if (attempt > 0) Thread.sleep(retryDelayMs * attempt);
+                        String token = token(store, false);
+                        JSONObject entry = runEntry(app, store, token, score, false, replay, versionCode(app), "match run of " + score);
+                        if (entry == null) {
+                            finish(poster, callback, null, "Your run couldn't be checked");
+                            return;
+                        }
+                        entry.put("g", code);
+                        request("PUT", path("replays/" + URLEncoder.encode(uid(store), "UTF-8"), "m" + matchSlot(store, code), token) + "&print=silent", entry.toString(), JSON_TYPE);
+                        if (last) ping(token);
+                        log(app, "Match run of " + score + " sent to be checked");
+                        finish(poster, callback, VERIFYING, null);
+                        return;
+                    } catch (HttpError e) {
+                        log(app, "Match run of " + score + " was not accepted (" + e.getMessage() + ")");
+                        finish(poster, callback, null, describe(e));
+                        return;
+                    } catch (IOException e) {
+                        why = NO_CONNECTION;
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    } catch (JSONException | RuntimeException e) {
+                        why = describe(e);
+                        break;
+                    }
+                }
+                finish(poster, callback, null, why);
+            });
+        }
+
+        static void matchPing(final Context context) {
+            final SharedPreferences store = store(context);
+            if (!configured()) return;
+            worker().execute(() -> {
+                try {
+                    ping(token(store, false));
+                } catch (IOException | JSONException | RuntimeException ignored) {
+                }
+            });
+        }
+
+        static void crewLoad(final Context context, final Poster poster, final Callback<Crew> callback) {
+            final SharedPreferences store = store(context);
+            work(context, poster, callback, "Friends couldn't load", (token, user) -> {
+                Crew crew = new Crew();
+                JSONObject inbox = parse(request("GET", spot("inbox/" + user, token), null, null));
+                JSONObject friends = parse(request("GET", spot("friends/" + user, token), null, null));
+                if (friends != null) {
+                    java.util.Iterator<String> keys = friends.keys();
+                    while (keys.hasNext()) {
+                        String uid = keys.next();
+                        Friend friend = readFriend(uid, friends.optJSONObject(uid));
+                        if (friend != null) crew.friends.add(friend);
+                    }
+                    java.util.Collections.sort(crew.friends, (a, b) -> a.seen != b.seen ? Long.compare(b.seen, a.seen) : a.name.compareToIgnoreCase(b.name));
+                }
+                JSONObject asking = inbox == null ? null : inbox.optJSONObject("a");
+                if (asking != null) {
+                    java.util.Iterator<String> keys = asking.keys();
+                    while (keys.hasNext()) {
+                        String uid = keys.next();
+                        JSONObject one = asking.optJSONObject(uid);
+                        if (one == null || Boolean.TRUE.equals(one.opt("x")) || friends != null && friends.has(uid)) continue;
+                        Friend friend = readFriend(uid, one);
+                        if (friend != null) crew.asking.add(friend);
+                    }
+                    java.util.Collections.sort(crew.asking, (a, b) -> Long.compare(b.seen, a.seen));
+                }
+                readInvites(inbox == null ? null : inbox.optJSONObject("i"), friends, crew);
+                store.edit().putInt(KEY_SEEN_FRIENDS, crew.friends.isEmpty() ? 0 : 1).apply();
+                return crew;
+            });
+        }
+
+        private static void readInvites(JSONObject raw, JSONObject friends, Crew crew) {
+            if (raw == null) return;
+            java.util.Iterator<String> keys = raw.keys();
+            while (keys.hasNext()) {
+                String uid = keys.next();
+                JSONObject one = raw.optJSONObject(uid);
+                if (one == null || friends != null && !friends.has(uid)) continue;
+                Invite invite = new Invite();
+                invite.uid = uid;
+                invite.code = string(one.opt("r"));
+                invite.name = cleanName(string(one.opt("n")));
+                invite.mode = (int) Math.max(0L, Math.min(MATCH_NAMES.length - 1, number(one.opt("m"))));
+                invite.at = number(one.opt("t"));
+                if (!roomCode(invite.code) || invite.name.isEmpty() || Math.abs(now() - invite.at) > 180000L) continue;
+                if (!nameAllowed(invite.name)) invite.name = "Player";
+                crew.invites.add(invite);
+            }
+            java.util.Collections.sort(crew.invites, (a, b) -> Long.compare(b.at, a.at));
+        }
+
+        static void invitesOnly(final Context context, final Poster poster, final Callback<Crew> callback) {
+            work(context, poster, callback, "", (token, user) -> {
+                Crew crew = new Crew();
+                readInvites(parse(request("GET", spot("inbox/" + user + "/i", token), null, null)), null, crew);
+                return crew;
+            });
+        }
+
+        private static Friend readFriend(String uid, JSONObject one) {
+            if (one == null) return null;
+            Friend friend = new Friend();
+            friend.uid = uid;
+            friend.name = cleanName(string(one.opt("n")));
+            if (friend.name.isEmpty()) return null;
+            if (!nameAllowed(friend.name)) friend.name = "Player";
+            friend.seen = number(one.opt("t"));
+            friend.score = (int) Math.max(0L, Math.min(MAX_SCORE, number(one.opt("s"))));
+            friend.look = look(one.opt("y"));
+            friend.handle = shownHandle(string(one.opt("h")));
+            return friend;
+        }
+
+        private static JSONObject friendEntry(Context app, SharedPreferences store, int less) throws JSONException {
+            JSONObject entry = seatEntry(app);
+            entry.remove("j");
+            if (less > 1) entry.remove("y");
+            int score = posted(store);
+            if (less == 0 && score > 0) entry.put("s", score);
+            if (less < 2 && !handle(store).isEmpty()) entry.put("h", handle(store));
+            return entry;
+        }
+
+        static void friendAsk(final Context context, final String rawName, final String knownUid, final Poster poster, final Callback<String> callback) {
+            final SharedPreferences store = store(context);
+            final Context app = app(context);
+            work(context, poster, callback, "You already asked, or they can't be added", (token, user) -> {
+                ready(app, store, token);
+                String uid = knownUid;
+                String name = cleanName(rawName);
+                if (uid == null || uid.isEmpty()) {
+                    String handle = cleanHandle(rawName);
+                    if (handle.isEmpty()) throw new MatchError("Type a handle or a name");
+                    uid = handle.length() < HANDLE_MIN ? "" : handleOwner(handle);
+                    if (uid.isEmpty()) uid = rawName.trim().startsWith("@") || name.isEmpty() ? null : nameOwner(nameKey(name));
+                    if (uid == null || uid.isEmpty()) throw new MatchError("No player has that handle or name");
+                }
+                if (uid.equals(user)) throw new MatchError("That's you");
+                String known = request("GET", spot("friends/" + user + "/" + uid + "/n", token), null, null).trim();
+                if (known.startsWith("\"")) throw new MatchError("You're already friends");
+                JSONObject theirs = parse(request("GET", spot("inbox/" + user + "/a/" + uid, token), null, null));
+                if (theirs != null) {
+                    accept(app, store, token, user, uid, cleanName(string(theirs.opt("n"))));
+                    return "friends";
+                }
+                JSONObject update = new JSONObject();
+                update.put("asks/" + user, serverTime());
+                JSONObject note = new JSONObject().put("n", name(store)).put("t", serverTime());
+                if (!handle(store).isEmpty()) note.put("h", handle(store));
+                update.put("inbox/" + uid + "/a/" + user, note);
+                request("PATCH", base() + "/.json?print=silent&auth=" + URLEncoder.encode(token, "UTF-8"), update.toString(), JSON_TYPE);
+                return "asked";
+            });
+        }
+
+        private static void accept(Context app, SharedPreferences store, String token, String user, String uid, String theirName) throws IOException, JSONException, MatchError {
+            String owned = string(new JSONArray("[" + request("GET", spot("scores/" + uid + "/n", token), null, null) + "]").opt(0));
+            if (!owned.isEmpty()) theirName = owned;
+            JSONObject theirs = parse(request("GET", spot("at/" + uid, token), null, null));
+            String handle = theirs == null ? "" : string(theirs.opt("h"));
+            for (int tries = 0; tries < 3; tries++) {
+                JSONObject update = new JSONObject();
+                JSONObject them = new JSONObject().put("n", theirName).put("t", 0);
+                if (!handle.isEmpty() && tries < 2) them.put("h", handle);
+                update.put("friends/" + user + "/" + uid, them);
+                update.put("friends/" + uid + "/" + user, friendEntry(app, store, tries));
+                update.put("inbox/" + user + "/a/" + uid, JSONObject.NULL);
+                try {
+                    request("PATCH", base() + "/.json?print=silent&auth=" + URLEncoder.encode(token, "UTF-8"), update.toString(), JSON_TYPE);
+                    break;
+                } catch (HttpError e) {
+                    if (e.code != 401 && e.code != 403 || tries > 1) throw e;
+                }
+            }
+            store.edit().putInt(KEY_SEEN_FRIENDS, 1).remove(KEY_FRIENDS_TOLD).apply();
+        }
+
+        static void friendAnswer(final Context context, final Friend friend, final boolean yes, final Poster poster, final Callback<String> callback) {
+            final SharedPreferences store = store(context);
+            final Context app = app(context);
+            work(context, poster, callback, "That request is gone", (token, user) -> {
+                ready(app, store, token);
+                if (yes) accept(app, store, token, user, friend.uid, friend.name);
+                else request("PUT", spot("inbox/" + user + "/a/" + friend.uid + "/x", token) + "&print=silent", "true", JSON_TYPE);
+                return yes ? "friends" : "declined";
+            });
+        }
+
+        static void friendDrop(final Context context, final String uid, final Poster poster, final Callback<String> callback) {
+            work(context, poster, callback, "They couldn't be removed", (token, user) -> {
+                JSONObject update = new JSONObject();
+                update.put("friends/" + user + "/" + uid, JSONObject.NULL);
+                update.put("friends/" + uid + "/" + user, JSONObject.NULL);
+                request("PATCH", base() + "/.json?print=silent&auth=" + URLEncoder.encode(token, "UTF-8"), update.toString(), JSON_TYPE);
+                return "removed";
+            });
+        }
+
+        static void friendInvite(final Context context, final Friend friend, final Room room, final Poster poster, final Callback<String> callback) {
+            final SharedPreferences store = store(context);
+            work(context, poster, callback, "They can't be invited right now", (token, user) -> {
+                JSONObject invite = new JSONObject().put("r", room.code).put("m", room.mode).put("n", name(store)).put("t", serverTime());
+                request("PUT", spot("inbox/" + friend.uid + "/i/" + user, token) + "&print=silent", invite.toString(), JSON_TYPE);
+                return "invited";
+            });
+        }
+
+        static void inviteDone(final Context context, final Invite invite) {
+            work(context, null, null, "", (token, user) -> {
+                request("DELETE", spot("inbox/" + user + "/i/" + invite.uid, token), null, null);
+                return null;
+            });
+        }
+
+        static void crewShare(final Context context, final List<Friend> friends) {
+            final SharedPreferences store = store(context);
+            final Context app = app(context);
+            if (friends == null || friends.isEmpty() || name(store).isEmpty()) return;
+            final StringBuilder who = new StringBuilder(name(store)).append('|').append(posted(store));
+            for (Friend friend : friends) who.append('|').append(friend.uid);
+            Map<String, ?> all = store.getAll();
+            Object at = all.get(KEY_FRIENDS_AT);
+            long gone = now() - (at instanceof Long ? (Long) at : 0L);
+            if (gone >= 0L && gone < FRIENDS_EVERY_MS && who.toString().equals(text(store, KEY_FRIENDS_TOLD))) return;
+            work(context, null, null, "", (token, user) -> {
+                boolean told = false;
+                for (int tries = 0; tries < 3 && !told; tries++) {
+                    JSONObject update = new JSONObject(), mine = friendEntry(app, store, tries);
+                    java.util.Iterator<String> keys = mine.keys();
+                    while (keys.hasNext()) {
+                        String key = keys.next();
+                        for (Friend friend : friends) update.put(friend.uid + "/" + user + "/" + key, mine.opt(key));
+                    }
+                    try {
+                        request("PATCH", spot("friends", token) + "&print=silent", update.toString(), JSON_TYPE);
+                        told = true;
+                    } catch (HttpError e) {
+                        if (e.code != 401 && e.code != 403) throw e;
+                    }
+                }
+                if (!told && friends.size() > 1) {
+                    List<Friend> lost = new ArrayList<>();
+                    for (Friend friend : friends) {
+                        try {
+                            request("PATCH", spot("friends/" + friend.uid + "/" + user, token) + "&print=silent", friendEntry(app, store, 2).toString(), JSON_TYPE);
+                        } catch (HttpError e) {
+                            if (e.code != 401 && e.code != 403) throw e;
+                            lost.add(friend);
+                        }
+                    }
+                    if (lost.size() < friends.size()) for (Friend friend : lost) request("DELETE", spot("friends/" + user + "/" + friend.uid, token), null, null);
+                }
+                store.edit().putString(KEY_FRIENDS_TOLD, who.toString()).putLong(KEY_FRIENDS_AT, now()).apply();
+                return null;
+            });
+        }
+
         private static List<Entry> list(JSONObject reply, boolean verified) {
             List<Entry> entries = new ArrayList<>();
             if (reply == null) return entries;
@@ -3506,7 +5009,8 @@ public class SettingsActivity extends AppCompatActivity {
                     int size = Math.max(1, Math.min(MAX_BOARD_SIZE, limit));
                     boolean weekly = view == VIEW_WEEKLY || view == VIEW_VERIFIED_WEEKLY;
                     boolean verified = view == VIEW_VERIFIED_ALL_TIME || view == VIEW_VERIFIED_WEEKLY;
-                    Future<Page> paged = fetchPool().submit(() -> page(category));
+                    final boolean free = open();
+                    Future<Page> paged = free ? null : fetchPool().submit(() -> page(category));
                     Mine known = null;
                     IOException offline = null;
                     try {
@@ -3518,8 +5022,7 @@ public class SettingsActivity extends AppCompatActivity {
                     }
                     JSONObject data = null;
                     try {
-                        Page page = paged.get();
-                        data = page.data;
+                        if (!free) data = paged.get().data;
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                         throw new IOException("Interrupted");
@@ -3529,7 +5032,9 @@ public class SettingsActivity extends AppCompatActivity {
                     if (data != null && category == EVERYONE && now() - number(data.opt("t")) > PAGE_OLD_MS) data = null;
                     List<Entry> entries = new ArrayList<>();
                     JSONObject counts = null;
-                    if (data != null) {
+                    if (free) {
+                        entries = openRows(store, category, weekly, size, thisWeek);
+                    } else if (data != null) {
                         if (!weekly || number(data.opt("w")) == thisWeek) {
                             String part = (verified ? "v" : "") + (weekly ? "k" : "a");
                             JSONArray rows = data.optJSONArray(part);
@@ -3605,7 +5110,7 @@ public class SettingsActivity extends AppCompatActivity {
                 store.edit().remove(KEY_BEST).remove(KEY_CLASSIC).remove(KEY_SECONDS).remove(KEY_FLAPS).remove(KEY_SEAL)
                         .remove(KEY_POSTED).remove(KEY_WEEK_POSTED).remove(KEY_WEEK).remove(KEY_NAME).remove(KEY_NAME_SENT)
                         .remove(KEY_UID).remove(KEY_REFRESH).remove(KEY_NAME_CLAIMED).remove(KEY_NAME_TAKEN).remove(KEY_REPLAY_BEST)
-                        .remove(KEY_REPLAY_WEEK_BEST).remove(KEY_REPLAY_WEEK).remove(KEY_BIRD_LOOK).remove(KEY_BIRD_SEAL).putBoolean(KEY_ASKED, true).apply();
+                        .remove(KEY_REPLAY_WEEK_BEST).remove(KEY_REPLAY_WEEK).remove(KEY_BIRD_LOOK).remove(KEY_BIRD_SEAL).remove(KEY_HANDLE).remove(KEY_CHECKED_IN).putBoolean(KEY_ASKED, true).apply();
                 synchronized (Leaderboard.class) {
                     idToken = null;
                 }
@@ -3619,7 +5124,22 @@ public class SettingsActivity extends AppCompatActivity {
                 try {
                     String token = token(store, false);
                     String user = uid(store);
-                    for (String branch : new String[] {"replays", "verdicts", "vscores", "vweekly", "modes", "profiles", "buy", "wallet"}) {
+                    try {
+                        JSONObject friends = parse(request("GET", spot("friends/" + user, token), null, null)), gone = new JSONObject();
+                        java.util.Iterator<String> others = friends == null ? null : friends.keys();
+                        while (others != null && others.hasNext()) gone.put(others.next() + "/" + user, JSONObject.NULL);
+                        if (gone.length() > 0) request("PATCH", spot("friends", token) + "&print=silent", gone.toString(), JSON_TYPE);
+                    } catch (HttpError ignored) {
+                    }
+                    String handle = handle(store);
+                    if (!handle.isEmpty()) {
+                        try {
+                            JSONObject gone = new JSONObject().put("handles/" + handle, JSONObject.NULL).put("at/" + user, JSONObject.NULL);
+                            request("PATCH", base() + "/.json?print=silent&auth=" + URLEncoder.encode(token, "UTF-8"), gone.toString(), JSON_TYPE);
+                        } catch (HttpError ignored) {
+                        }
+                    }
+                    for (String branch : new String[] {"seen", "skins", "friends", "inbox", "replays", "verdicts", "vscores", "vweekly", "modes", "profiles", "buy", "wallet"}) {
                         try {
                             request("DELETE", path(branch, user, token), null, null);
                         } catch (HttpError ignored) {
@@ -3727,25 +5247,10 @@ public class SettingsActivity extends AppCompatActivity {
             + "# Type default as a value to go back to the default.\n"
             + "# Settings you delete keep their current value.\n";
     private static final String CLASSIC_SUMMARY = "Matches the flight, pipes and scoring of the 2013 Android game";
-    private static final int TAB_COUNT = 16;
-    private static final int GRAPHICS_PAGE = 15;
-    private static final int CLASSIC_PAGE = 13;
-    private static final int ABOUT_PAGE = 10;
-    private static final int SCORING_PAGE = 11;
-    private static final int LEADERBOARD_PAGE = 12;
     public static final String PROJECT_URL = "https://github.com/FlappyRecreator/FlappyB64bitAndroid";
     private static final String MADE_BY = "Breathe";
     public static final String APP_NAME = "Flappy Bird Recreation";
-    private static final int SOUND_PAGE = 7;
-    private static final int CONTROLS_PAGE = 6;
-    private static final int REPLAYS_PAGE = 14;
-    private static final int PRESETS_PAGE = 8;
-    private static final int ALL_PAGE = 9;
     private static final int[] CRASH_FLASH_COLORS = {0xFFFFFFFF, 0xFFFF3B30, 0xFFFFD23F, 0xFF000000};
-    private static final String TAG_SWITCH = "switch";
-    private static final String TAG_SLIDER = "slider";
-    private static final String TAG_VALUE = "value";
-    private static final String TAG_OPTION = "option";
     private static final int PROFILE_COUNT = 3;
     private static final long SAVE_DELAY_MS = 250L;
     private static final long CAPTION_VISIBLE_MS = 2200L;
@@ -3763,59 +5268,16 @@ public class SettingsActivity extends AppCompatActivity {
     private static final int UNIT_MS = 5;
     private static final int UNIT_SECONDS = 6;
 
-    private static final int COLOR_ROW = 0xFF182134;
-    private static final int COLOR_HIGH = 0xFF253049;
-    private static final int COLOR_ON = 0xFFE8ECF6;
-    private static final int COLOR_ON_VARIANT = 0xFFA4AEC4;
-    private static final int COLOR_PRIMARY = 0xFFFFD23F;
-    private static final int COLOR_ON_PRIMARY = 0xFF2B2100;
-    private static final int COLOR_PRIMARY_CONTAINER = 0xFF4A3D0A;
-    private static final int COLOR_ON_PRIMARY_CONTAINER = 0xFFFFE38A;
-    private static final int COLOR_OUTLINE = 0xFF8791A8;
-    private static final int COLOR_TRACK_OFF = 0xFF2E3A57;
-    private static final int COLOR_RIPPLE = 0x29FFFFFF;
-    private static final int COLOR_PRIMARY_RIPPLE = 0x33FFD23F;
-    private static final int COLOR_SELECTION = 0x66FFD23F;
-    private static final int COLOR_SKY = 0xFF63D2E0;
-    private static final int COLOR_ON_ACCENT = 0xFF101522;
-
-    private static final int[] TAB_ORDER = {ALL_PAGE, CLASSIC_PAGE, GRAPHICS_PAGE, 0, 1, 2, 3, SCORING_PAGE, 5, 4, SOUND_PAGE, CONTROLS_PAGE,
-            REPLAYS_PAGE, LEADERBOARD_PAGE, PRESETS_PAGE, ABOUT_PAGE};
-    private static final int[] TAB_IDS = {
-            R.id.tab_bird, R.id.tab_world, R.id.tab_pipes, R.id.tab_physics,
-            R.id.tab_effects, R.id.tab_modes, R.id.tab_system, R.id.tab_presets};
+    private static final int COLOR_ON = 0xFFE8ECF6, COLOR_PRIMARY = 0xFFFFD23F, COLOR_SKY = 0xFF63D2E0;
 
     private final Random random = new Random();
     private final List<Setting> settings = new ArrayList<>();
     private final Map<String, Setting> settingsByKey = new HashMap<>();
     private final Set<Setting> unsaved = new LinkedHashSet<>();
-    private final TextView[] tabs = new TextView[TAB_COUNT];
-    private final View[] pages = new View[TAB_COUNT];
-    private final ChipStyle[] tabStyles = new ChipStyle[TAB_COUNT];
-    private final List<TextView> intros = new ArrayList<>();
-    private final TextView[] slotSummaries = new TextView[PROFILE_COUNT];
-    private final Button[] slotLoadButtons = new Button[PROFILE_COUNT];
-    private final Button[] slotClearButtons = new Button[PROFILE_COUNT];
 
     private SharedPreferences prefs;
     private SettingsPreviewView previewView;
     private float density;
-    private View root;
-    private LinearLayout panes;
-    private LinearLayout previewPane;
-    private LinearLayout settingsPane;
-    private View previewCard;
-    private HorizontalScrollView categoryScroll;
-    private NestedScrollView scrollView;
-    private ViewGroup content;
-    private TextView caption;
-    private ToastCard.Plate captionPlate;
-    private TextView highScoreSummary;
-    private TextView classicSummary;
-    private int currentPage;
-    private int lastWidth = -1;
-    private int tallest;
-    private int lastHeight = -1;
 
     private ToggleSetting wingAnimation;
     private ToggleSetting dayNight;
@@ -3838,29 +5300,11 @@ public class SettingsActivity extends AppCompatActivity {
     private ToggleSetting sound;
     private ToggleSetting keyboard;
     private final List<KeySetting> keySettings = new ArrayList<>();
-    private final Map<View, Setting> rowSettings = new HashMap<>();
-    private final List<Setting> twins = new ArrayList<>();
-    private final Set<View> twinRows = new HashSet<>();
-    private boolean buildingTwin;
-    private final Map<ViewGroup, TextView> groupLabels = new HashMap<>();
-    private final Map<ViewGroup, String> groupTitles = new HashMap<>();
-    private final Set<View> dependencyHidden = new HashSet<>();
-    private LinearLayout pageStack;
-    private TextView titleView;
-    private TextView noResults;
-    private ImageView searchButton;
-    private EditText searchField;
-    private OnBackPressedCallback searchBack;
-    private boolean searching;
-    private String searchQuery = "";
     private Map<String, Setting> textNames;
     private List<HiddenValue> hiddenValues;
     private ToggleSetting activityLog;
     private final Map<String, String> loggedValues = new HashMap<>();
     private String changeSource;
-
-    private final Runnable saveRunnable = () -> flushSave();
-    private final Runnable hideCaptionRunnable = () -> caption.animate().alpha(0f).translationY(dp(8)).setInterpolator(null).setDuration(220L).start();
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -3872,24 +5316,23 @@ public class SettingsActivity extends AppCompatActivity {
         setTheme(R.style.Theme_Material3Expressive_Dark_NoActionBar);
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        Leaderboard.wake(this);
         adoptOldHighScore(prefs);
         Object logSetting = prefs.getAll().get(PREF_ACTIVITY_LOG_ENABLED);
         ActivityLog.setEnabled(!(logSetting instanceof Boolean) || (Boolean) logSetting);
-        DisplayMetrics metrics = getResources().getDisplayMetrics();
-        density = metrics.density;
-
+        density = getResources().getDisplayMetrics().density;
+        Object calm = prefs.getAll().get(PREF_CALM), size = prefs.getAll().get(PREF_TEXT_SIZE);
+        Flap.calm = Boolean.TRUE.equals(calm);
+        textScale = size instanceof Integer ? textScales[Math.max(0, Math.min(2, (Integer) size))] : 1f;
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
-        setContentView(R.layout.settings);
-        hideSystemBars();
-
+        previewView = new SettingsPreviewView(this);
         bindLayout();
-        createPreview();
+        hideSystemBars();
+        stage.addView(previewView, new FrameLayout.LayoutParams(MATCH, MATCH));
+        previewView.setHostResumed(false);
         buildPages();
         createSettings();
-        buildClassicTwins();
-        bindPresets();
-        reachByKeys(root);
-
+        bindRows();
         readAll(prefs.getAll());
         resolveAllKeyConflicts(null);
         for (Setting setting : settings) loggedValues.put(setting.key, setting.textValue());
@@ -3898,12 +5341,15 @@ public class SettingsActivity extends AppCompatActivity {
         syncAllViews();
         refreshDependencies(false, true);
         refreshSlots();
+        buildHome();
         pushPreview();
-        selectPage(savedInstanceState != null ? savedInstanceState.getInt(STATE_PAGE, ALL_PAGE) : ALL_PAGE, false);
-        applyPaneLayout(metrics.widthPixels, metrics.heightPixels);
-
+        int start = savedInstanceState == null ? HOME : savedInstanceState.getInt(STATE_PAGE, HOME);
+        goHome(0);
+        if (start >= 0) openPage(start, 0, null);
         if (!isDisclaimerShown()) showDisclaimerDialog();
     }
+
+    private static final float[] textScales = {0.88f, 1f, 1.2f};
 
     @Override
     public void onAttachedToWindow() {
@@ -3915,16 +5361,21 @@ public class SettingsActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         hideSystemBars();
-        if (previewView != null) previewView.setHostResumed(true);
+        awake = true;
+        if (previewView != null) previewView.setHostResumed(frame.getVisibility() == View.VISIBLE);
         if (lightView != null) lightView.onResume();
-        if (currentPage == ABOUT_PAGE) refreshAbout();
+        if (currentPage == P_ABOUT) refreshAbout();
+        if (currentPage == P_REPLAYS) refreshReplayHero();
         refreshBoardName();
-        refreshReplayHero();
+        refreshHome();
+        if (sky != null) sky.invalidate();
+        if (scene != null) scene.invalidate();
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        awake = false;
         flushSave();
         if (isFinishing()) ActivityLog.add(this, "SETTINGS", "Settings closed");
         if (previewView != null) previewView.setHostResumed(false);
@@ -3939,6 +5390,7 @@ public class SettingsActivity extends AppCompatActivity {
         if (root != null) {
             root.removeCallbacks(saveRunnable);
             root.removeCallbacks(hideCaptionRunnable);
+            stopGlide();
             dropLight();
         }
         if (replayHeroWorker != null) replayHeroWorker.shutdownNow();
@@ -3969,604 +5421,14 @@ public class SettingsActivity extends AppCompatActivity {
         return shown instanceof Boolean && (Boolean) shown;
     }
 
-    private void showDisclaimerDialog() {
-        showDialog(new MaterialAlertDialogBuilder(this)
-                .setTitle("Before you change things")
-                .setMessage("Some of these can make the game very hard or strange. Reset to defaults puts everything back.")
-                .setPositiveButton("I Understand", (dialog, which) ->
-                        prefs.edit().putBoolean(PREF_SETTINGS_DISCLAIMER_SHOWN, true).apply())
-                .setCancelable(false)
-                );
-    }
-
     private int dp(float value) {
         return Math.round(value * density);
     }
 
-    private static int blend(int from, int to, float amount) {
-        float t = Math.max(0f, Math.min(1f, amount));
-        int a = Math.round(Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * t);
-        int r = Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * t);
-        int g = Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * t);
-        int b = Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t);
-        return Color.argb(a, r, g, b);
-    }
-
-    private static GradientDrawable rounded(int color, float radius) {
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(color);
-        shape.setCornerRadius(radius);
-        return shape;
-    }
-
-    private static Drawable rowBackground(float top, float bottom, boolean clickable) {
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(COLOR_ROW);
-        shape.setCornerRadii(new float[]{top, top, top, top, bottom, bottom, bottom, bottom});
-        if (!clickable) return shape;
-        return new RippleDrawable(ColorStateList.valueOf(COLOR_RIPPLE), shape, null);
-    }
-
-    private static void collectTagged(View view, String tag, List<View> out) {
-        if (tag.equals(view.getTag())) out.add(view);
-        if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) collectTagged(group.getChildAt(i), tag, out);
-        }
-    }
-
-    private static String firstText(View view) {
-        if (view instanceof TextView) return ((TextView) view).getText().toString();
-        if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) {
-                String text = firstText(group.getChildAt(i));
-                if (text != null && text.length() > 0) return text;
-            }
-        }
-        return null;
-    }
-
-    private void bindLayout() {
-        root = findViewById(R.id.settings_container);
-        panes = findViewById(R.id.settings_panes);
-        previewPane = findViewById(R.id.pane_preview);
-        settingsPane = findViewById(R.id.pane_settings);
-        previewCard = findViewById(R.id.preview_card);
-        categoryScroll = findViewById(R.id.category_scroll);
-        scrollView = findViewById(R.id.settings_scrollview);
-        content = findViewById(R.id.settings_content_layout);
-        caption = findViewById(R.id.preview_caption);
-
-        ImageView back = findViewById(R.id.button_back);
-        styleRoundButton(back);
-        back.setImageDrawable(new IconDrawable(IconDrawable.BACK, dp(22), dp(2.5f), COLOR_ON));
-        back.setOnClickListener(v -> {
-            if (searching) closeSearch();
-            else finish();
-        });
-        createSearch(back);
-
-        View badge = findViewById(R.id.preview_badge);
-        badge.setBackground(rounded(COLOR_SKY, dp(12)));
-        captionPlate = new ToastCard.Plate(getResources().getDisplayMetrics().density, 18f, true);
-        caption.setBackground(captionPlate);
-        caption.setPadding(dp(44), dp(10), dp(25), dp(10));
-        caption.setMinHeight(dp(56));
-        caption.setIncludeFontPadding(false);
-        caption.setGravity(Gravity.CENTER_VERTICAL);
-        FrameLayout.LayoutParams captionPlace = (FrameLayout.LayoutParams) caption.getLayoutParams();
-        captionPlace.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        captionPlace.leftMargin = captionPlace.rightMargin = captionPlace.bottomMargin = dp(2);
-        captionPlace.topMargin = 0;
-        caption.setLayoutParams(captionPlace);
-
-        TextView presetsTab = findViewById(R.id.tab_presets);
-        for (int i = 0; i < TAB_COUNT; i++) {
-            final int index = i;
-            if (i == SOUND_PAGE) tabs[i] = createTab("Sound", presetsTab, presetsTab);
-            else if (i == REPLAYS_PAGE) tabs[i] = createTab("Replays", presetsTab, presetsTab);
-            else if (i == ALL_PAGE) tabs[i] = createTab("All", presetsTab, tabs[0]);
-            else if (i == ABOUT_PAGE) tabs[i] = createTab("About", presetsTab, null);
-            else if (i == SCORING_PAGE) tabs[i] = createTab("Scoring", presetsTab, tabs[4]);
-            else if (i == LEADERBOARD_PAGE) tabs[i] = createTab("Leaderboard", presetsTab, presetsTab);
-            else if (i == GRAPHICS_PAGE) tabs[i] = createTab("Graphics", presetsTab, presetsTab);
-            else if (i == CLASSIC_PAGE) tabs[i] = createTab("Classic", presetsTab, presetsTab);
-            else tabs[i] = findViewById(TAB_IDS[i < SOUND_PAGE ? i : i - 1]);
-            tabStyles[i] = new ChipStyle(tabs[i], COLOR_ROW, COLOR_PRIMARY, COLOR_ON_VARIANT, COLOR_ON_PRIMARY,
-                    dp(12), dp(20), 0, 0);
-            tabs[i].setOnClickListener(v -> {
-                if (searching) closeSearch();
-                if (currentPage != index) feel().play(Feel.TICK);
-                selectPage(index, true);
-            });
-        }
-
-        tabs[4].setText("Screen");
-        tabs[CONTROLS_PAGE].setText("Controls");
-        ViewGroup bar = (ViewGroup) presetsTab.getParent();
-        for (int index : TAB_ORDER) bar.removeView(tabs[index]);
-        for (int index : TAB_ORDER) bar.addView(tabs[index]);
-        for (int i = 0; i < TAB_ORDER.length; i++) {
-            final int index = TAB_ORDER[i];
-            tabs[index].setFocusable(true);
-            tabs[index].setContentDescription(tabs[index].getText() + " settings");
-        }
-        categoryScroll.setOnGenericMotionListener((view, event) -> {
-            if (event.getActionMasked() != MotionEvent.ACTION_SCROLL) return false;
-            float amount = event.getAxisValue(MotionEvent.AXIS_HSCROLL) - event.getAxisValue(MotionEvent.AXIS_VSCROLL);
-            if (amount == 0f) return false;
-            categoryScroll.smoothScrollBy(Math.round(amount * dp(48)), 0);
-            return true;
-        });
-
-        ViewCompat.setOnApplyWindowInsetsListener(root, (view, windowInsets) -> {
-            Insets safe = windowInsets.getInsets(
-                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
-                            | WindowInsetsCompat.Type.ime());
-            view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
-            return WindowInsetsCompat.CONSUMED;
-        });
-
-        root.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-            final int width = right - left - view.getPaddingLeft() - view.getPaddingRight();
-            final int height = bottom - top - view.getPaddingTop() - view.getPaddingBottom();
-            if (width == lastWidth && height == lastHeight) return;
-            view.post(() -> applyPaneLayout(width, height));
-        });
-    }
-
-    private void styleRoundButton(ImageView button) {
-        GradientDrawable shape = new GradientDrawable();
-        shape.setShape(GradientDrawable.OVAL);
-        shape.setColor(COLOR_HIGH);
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(COLOR_RIPPLE), shape, null));
-    }
-
-    private void createSearch(ImageView back) {
-        titleView = findViewById(R.id.tv_settings_title);
-        LinearLayout header = (LinearLayout) back.getParent();
-
-        searchField = dialogInput("", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, "Search settings");
-        searchField.setBackground(null);
-        searchField.setTextColor(COLOR_ON);
-        searchField.setHintTextColor(COLOR_ON_VARIANT);
-        searchField.setTextSize(18);
-        searchField.setSelectAllOnFocus(false);
-        searchField.setPadding(0, 0, 0, 0);
-        searchField.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        searchField.setFilters(new InputFilter[]{new InputFilter.LengthFilter(60)});
-        searchField.setVisibility(View.GONE);
-        LinearLayout.LayoutParams fieldParams = new LinearLayout.LayoutParams(0, WRAP, 1f);
-        fieldParams.setMarginStart(dp(14));
-        header.addView(searchField, header.indexOfChild(titleView) + 1, fieldParams);
-        searchField.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence text, int start, int count, int after) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence text, int start, int before, int count) {
-            }
-
-            @Override
-            public void afterTextChanged(Editable text) {
-                if (searching) applySearch(text.toString(), true);
-            }
-        });
-        searchField.setOnEditorActionListener((view, actionId, event) -> {
-            hideKeyboard();
-            return true;
-        });
-
-        searchButton = new ImageView(this);
-        searchButton.setScaleType(ImageView.ScaleType.CENTER);
-        styleRoundButton(searchButton);
-        searchButton.setImageDrawable(new IconDrawable(IconDrawable.SEARCH, dp(22), dp(2.5f), COLOR_ON));
-        searchButton.setContentDescription("Search settings");
-        LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(dp(44), dp(44));
-        buttonParams.setMarginStart(dp(10));
-        header.addView(searchButton, buttonParams);
-        searchButton.setOnClickListener(v -> {
-            if (searching) closeSearch();
-            else openSearch();
-        });
-
-        searchBack = new OnBackPressedCallback(false) {
-            @Override
-            public void handleOnBackPressed() {
-                closeSearch();
-            }
-        };
-        getOnBackPressedDispatcher().addCallback(this, searchBack);
-    }
-
-    @Override
-    public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getAction() == KeyEvent.ACTION_DOWN && shortcut(event)) return true;
-        return super.dispatchKeyEvent(event);
-    }
-
-    private boolean shortcut(KeyEvent event) {
-        if (tabs[0] == null || scrollView == null) return false;
-        int code = event.getKeyCode();
-        boolean ctrl = event.isCtrlPressed();
-        View focus = getCurrentFocus();
-        boolean typing = focus instanceof EditText && focus.getVisibility() == View.VISIBLE;
-        if (ctrl && code == KeyEvent.KEYCODE_F || !typing && !ctrl && code == KeyEvent.KEYCODE_SLASH) {
-            if (searching) {
-                searchField.requestFocus();
-                searchField.selectAll();
-            } else {
-                openSearch();
-            }
-            return true;
-        }
-        if (ctrl && (code == KeyEvent.KEYCODE_TAB || code == KeyEvent.KEYCODE_PAGE_DOWN || code == KeyEvent.KEYCODE_PAGE_UP)
-                || code == KeyEvent.KEYCODE_BUTTON_R1 || code == KeyEvent.KEYCODE_BUTTON_L1) {
-            boolean back = code == KeyEvent.KEYCODE_PAGE_UP || code == KeyEvent.KEYCODE_BUTTON_L1
-                    || code == KeyEvent.KEYCODE_TAB && event.isShiftPressed();
-            stepPage(back ? -1 : 1);
-            return true;
-        }
-        if (typing) return false;
-        int height = Math.max(1, scrollView.getHeight() - dp(64));
-        switch (code) {
-            case KeyEvent.KEYCODE_PAGE_DOWN: scrollView.smoothScrollBy(0, height); return true;
-            case KeyEvent.KEYCODE_PAGE_UP: scrollView.smoothScrollBy(0, -height); return true;
-            case KeyEvent.KEYCODE_MOVE_HOME: scrollView.smoothScrollTo(0, 0); return true;
-            case KeyEvent.KEYCODE_MOVE_END: scrollView.smoothScrollTo(0, Math.max(0, content.getHeight())); return true;
-            default: return false;
-        }
-    }
-
-    private void stepPage(int direction) {
-        if (searching) closeSearch();
-        int at = 0;
-        for (int i = 0; i < TAB_ORDER.length; i++) if (TAB_ORDER[i] == currentPage) at = i;
-        int next = TAB_ORDER[(at + direction + TAB_ORDER.length) % TAB_ORDER.length];
-        feel().play(Feel.TICK);
-        selectPage(next, true);
-    }
-
-    private void openSearch() {
-        if (searching) return;
-        searching = true;
-        searchBack.setEnabled(true);
-        titleView.setVisibility(View.GONE);
-        searchField.setVisibility(View.VISIBLE);
-        searchField.setText("");
-        searchButton.setImageDrawable(new IconDrawable(IconDrawable.CLOSE, dp(22), dp(2.5f), COLOR_ON));
-        searchButton.setContentDescription("Close search");
-        selectPage(ALL_PAGE, false);
-        applySearch("", true);
-        searchField.requestFocus();
-        searchField.post(() -> {
-            InputMethodManager keyboardService = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (keyboardService != null && searching) keyboardService.showSoftInput(searchField, InputMethodManager.SHOW_IMPLICIT);
-        });
-    }
-
-    private void closeSearch() {
-        if (!searching) return;
-        searching = false;
-        searchBack.setEnabled(false);
-        hideKeyboard();
-        searchField.setText("");
-        searchField.clearFocus();
-        searchField.setVisibility(View.GONE);
-        titleView.setVisibility(View.VISIBLE);
-        searchButton.setImageDrawable(new IconDrawable(IconDrawable.SEARCH, dp(22), dp(2.5f), COLOR_ON));
-        searchButton.setContentDescription("Search settings");
-        noResults.setVisibility(View.GONE);
-        for (ViewGroup group : groups) {
-            group.setVisibility(View.VISIBLE);
-            groupLabels.get(group).setVisibility(View.VISIBLE);
-            for (int i = 0; i < group.getChildCount(); i++) {
-                View row = group.getChildAt(i);
-                row.setVisibility(dependencyHidden.contains(row) ? View.GONE : View.VISIBLE);
-            }
-        }
-        styleAllGroups();
-        selectPage(currentPage, false);
-    }
-
-    private void hideKeyboard() {
-        InputMethodManager keyboardService = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (keyboardService != null) keyboardService.hideSoftInputFromWindow(searchField.getWindowToken(), 0);
-    }
-
-    private int pageOf(View view) {
-        View parent = view;
-        while (parent != null) {
-            for (int i = 0; i < pages.length; i++) {
-                if (pages[i] == parent) return i;
-            }
-            parent = parent.getParent() instanceof View ? (View) parent.getParent() : null;
-        }
-        return 0;
-    }
-
-    private String pageName(int page) {
-        return tabs[page] != null ? tabs[page].getText().toString() : "";
-    }
-
-    private static String searchable(String text) {
-        return text == null ? "" : text.toLowerCase(Locale.US).replace('_', ' ').replace('-', ' ');
-    }
-
-    private static void collectText(View view, StringBuilder out) {
-        if (view instanceof TextView) out.append(' ').append(((TextView) view).getText());
-        CharSequence description = view.getContentDescription();
-        if (description != null) out.append(' ').append(description);
-        if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) collectText(group.getChildAt(i), out);
-        }
-    }
-
-    private void applySearch(String query, boolean backToTop) {
-        searchQuery = query == null ? "" : query;
-        String[] words = searchable(searchQuery).trim().split("\\s+");
-        int found = 0;
-        for (int page = 0; page < pages.length; page++) {
-            boolean pageShown = false;
-            for (ViewGroup group : groups) {
-                if (pageOf(group) != page) continue;
-                String context = pageName(page) + " " + groupTitles.get(group);
-                int shown = 0;
-                for (int i = 0; i < group.getChildCount(); i++) {
-                    View row = group.getChildAt(i);
-                    boolean visible = !dependencyHidden.contains(row) && !twinRows.contains(row)
-                            && (page == ABOUT_PAGE ? titleMatches(row, context, words) : matches(row, context, words));
-                    row.setVisibility(visible ? View.VISIBLE : View.GONE);
-                    if (visible) shown++;
-                }
-                group.setVisibility(shown > 0 ? View.VISIBLE : View.GONE);
-                groupLabels.get(group).setVisibility(shown > 0 ? View.VISIBLE : View.GONE);
-                found += shown;
-                pageShown |= shown > 0;
-            }
-            pages[page].setVisibility(pageShown ? View.VISIBLE : View.GONE);
-            pages[page].setAlpha(1f);
-            pages[page].setTranslationY(0f);
-        }
-        for (TextView intro : intros) intro.setVisibility(View.GONE);
-        noResults.setText("No settings match \"" + searchQuery.trim() + "\"");
-        noResults.setVisibility(found == 0 ? View.VISIBLE : View.GONE);
-        placeSections();
-        styleAllGroups();
-        if (backToTop) scrollView.scrollTo(0, 0);
-    }
-
-    private boolean titleMatches(View row, String context, String[] words) {
-        String title = firstText(row);
-        String haystack = searchable(context + " " + (title == null ? "" : title));
-        for (String word : words) {
-            if (!word.isEmpty() && !haystack.contains(word)) return false;
-        }
-        return true;
-    }
-
-    private boolean matches(View row, String context, String[] words) {
-        StringBuilder text = new StringBuilder(context);
-        collectText(row, text);
-        Setting setting = rowSettings.get(row);
-        if (setting != null) text.append(' ').append(setting.key).append(' ').append(textName(setting));
-        String haystack = searchable(text.toString());
-        for (String word : words) {
-            if (!word.isEmpty() && !haystack.contains(word)) return false;
-        }
-        return true;
-    }
-
-    private TextView createTab(String name, TextView template, View before) {
-        TextView tab = new TextView(this);
-        tab.setText(name);
-        tab.setTextSize(14);
-        tab.setTypeface(template.getTypeface());
-        tab.setGravity(Gravity.CENTER);
-        tab.setMaxLines(1);
-        tab.setPadding(template.getPaddingLeft(), template.getPaddingTop(), template.getPaddingRight(), template.getPaddingBottom());
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(WRAP, dp(40));
-        params.setMarginEnd(dp(6));
-        ViewGroup bar = (ViewGroup) template.getParent();
-        int position = 0;
-        while (position < bar.getChildCount() && bar.getChildAt(position) != before) position++;
-        bar.addView(tab, position, params);
-        return tab;
-    }
-
-    private void createPreview() {
-        FrameLayout container = findViewById(R.id.live_preview_container);
-        previewView = new SettingsPreviewView(this);
-        container.addView(previewView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-    }
-
-    private void applyPaneLayout(int width, int height) {
-        if (width <= 0 || height <= 0) return;
-        if (width != lastWidth) tallest = 0;
-        lastWidth = width;
-        lastHeight = height;
-        tallest = Math.max(tallest, height);
-
-        boolean sideBySide = width > tallest && width >= dp(520);
-        panes.setOrientation(sideBySide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-
-        LinearLayout.LayoutParams previewParams = (LinearLayout.LayoutParams) previewPane.getLayoutParams();
-        LinearLayout.LayoutParams settingsParams = (LinearLayout.LayoutParams) settingsPane.getLayoutParams();
-        LinearLayout.LayoutParams cardParams = (LinearLayout.LayoutParams) previewCard.getLayoutParams();
-
-        if (sideBySide) {
-            previewParams.width = Math.max(dp(220), Math.min(Math.round(width * 0.42f), dp(480)));
-            previewParams.height = ViewGroup.LayoutParams.MATCH_PARENT;
-            settingsParams.width = 0;
-            settingsParams.height = ViewGroup.LayoutParams.MATCH_PARENT;
-            cardParams.height = 0;
-            cardParams.weight = 1f;
-            cardParams.bottomMargin = dp(16);
-        } else {
-            previewParams.width = ViewGroup.LayoutParams.MATCH_PARENT;
-            previewParams.height = ViewGroup.LayoutParams.WRAP_CONTENT;
-            settingsParams.width = ViewGroup.LayoutParams.MATCH_PARENT;
-            settingsParams.height = 0;
-            cardParams.height = Math.max(dp(120), Math.min(Math.min(Math.round(tallest * 0.30f), Math.round(height * 0.55f)), dp(300)));
-            cardParams.weight = 0f;
-            cardParams.bottomMargin = dp(6);
-        }
-        previewParams.weight = 0f;
-        settingsParams.weight = 1f;
-
-        previewPane.setLayoutParams(previewParams);
-        settingsPane.setLayoutParams(settingsParams);
-        previewCard.setLayoutParams(cardParams);
-    }
-
-    private void selectPage(int index, boolean animate) {
-        int page = index >= 0 && index < pages.length ? index : ALL_PAGE;
-        boolean all = page == ALL_PAGE;
-        for (int i = 0; i < pages.length; i++) {
-            tabStyles[i].set(i == page, animate);
-            if (!searching) pages[i].setVisibility((all && i != ABOUT_PAGE && i != CLASSIC_PAGE) || i == page ? View.VISIBLE : View.GONE);
-            if (i != ALL_PAGE) {
-                ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) pages[i].getLayoutParams();
-                params.topMargin = all ? dp(14) : 0;
-                pages[i].setLayoutParams(params);
-            }
-        }
-        for (ViewGroup group : groups) {
-            int owner = pageOf(group);
-            String title = groupTitles.get(group);
-            String text = all && owner != ALL_PAGE ? pageName(owner) + "  /  " + title : title;
-            groupLabels.get(group).setText(text.toUpperCase(Locale.US));
-        }
-        for (TextView intro : intros) intro.setVisibility(all || searching ? View.GONE : View.VISIBLE);
-        currentPage = page;
-        placeSections();
-        if (page == ABOUT_PAGE) refreshAbout();
-        scrollView.scrollTo(0, 0);
-
-        final View tab = tabs[page];
-        categoryScroll.post(() -> categoryScroll.smoothScrollTo(Math.max(0, tab.getLeft() - dp(32)), 0));
-
-        if (animate) {
-            View shown = pages[page];
-            shown.setAlpha(0f);
-            shown.setTranslationY(dp(10));
-            shown.animate().alpha(1f).translationY(0f).setDuration(200L).start();
-        }
-    }
-
-    private void styleGroup(ViewGroup group) {
-        float outer = dp(24);
-        float inner = dp(6);
-        int visible = 0;
-        for (int i = 0; i < group.getChildCount(); i++) {
-            if (group.getChildAt(i).getVisibility() == View.VISIBLE) visible++;
-        }
-        int position = 0;
-        for (int i = 0; i < group.getChildCount(); i++) {
-            View row = group.getChildAt(i);
-            if (row.getVisibility() != View.VISIBLE) continue;
-            row.setBackground(rowBackground(position == 0 ? outer : inner, position == visible - 1 ? outer : inner, row.isClickable()));
-            ViewGroup.LayoutParams params = row.getLayoutParams();
-            if (params instanceof ViewGroup.MarginLayoutParams) {
-                ((ViewGroup.MarginLayoutParams) params).topMargin = position == 0 ? 0 : dp(3);
-                row.setLayoutParams(params);
-            }
-            position++;
-        }
-    }
-
-    private void styleAllGroups() {
-        for (ViewGroup group : groups) styleGroup(group);
-    }
-
-    private void showCaption(String text) {
-        caption.animate().cancel();
-        int cut = text.indexOf(": ");
-        String value = cut < 0 ? text : text.substring(cut + 2);
-        captionPlate.dress(value.startsWith("off") ? ToastCard.OFF : ToastCard.DONE);
-        caption.setText(text);
-        if (caption.getAlpha() < 0.05f) {
-            caption.setTranslationY(dp(14));
-            caption.setScaleX(0.94f);
-            caption.setScaleY(0.94f);
-        }
-        caption.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setInterpolator(new OvershootInterpolator(1.4f)).setDuration(260L).start();
-        root.removeCallbacks(hideCaptionRunnable);
-        root.postDelayed(hideCaptionRunnable, CAPTION_VISIBLE_MS);
-    }
-
-    private void announce(String message, String actionLabel, View.OnClickListener action) {
-        ToastCard.show((FrameLayout) root, message, actionLabel, action, 0);
-    }
-
-    private void confirm(String title, String message, String positive, Runnable onConfirmed) {
-        showDialog(new MaterialAlertDialogBuilder(this)
-                .setTitle(title)
-                .setMessage(message)
-                .setPositiveButton(positive, (dialog, which) -> onConfirmed.run())
-                .setNegativeButton("Cancel", null)
-                );
-    }
-
-    private EditText dialogInput(String text, int inputType, String hint) {
-        EditText input = new EditText(this);
-        input.setInputType(inputType);
-        input.setSingleLine(true);
-        input.setHint(hint);
-        input.setText(text);
-        input.setSelectAllOnFocus(true);
-        input.setHighlightColor(COLOR_SELECTION);
-        input.setBackgroundTintList(new ColorStateList(
-                new int[][]{{android.R.attr.state_focused}, {}},
-                new int[]{COLOR_PRIMARY, COLOR_OUTLINE}));
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            GradientDrawable cursor = new GradientDrawable();
-            cursor.setColor(COLOR_PRIMARY);
-            cursor.setSize(dp(2), dp(20));
-            input.setTextCursorDrawable(cursor);
-            input.setTextSelectHandle(tinted(input.getTextSelectHandle()));
-            input.setTextSelectHandleLeft(tinted(input.getTextSelectHandleLeft()));
-            input.setTextSelectHandleRight(tinted(input.getTextSelectHandleRight()));
-        }
-        return input;
-    }
-
-    private static Drawable tinted(Drawable drawable) {
-        if (drawable == null) return null;
-        Drawable copy = drawable.mutate();
-        copy.setTint(COLOR_PRIMARY);
-        return copy;
-    }
-
-    private AlertDialog showDialog(MaterialAlertDialogBuilder builder) {
-        AlertDialog dialog = builder.show();
-        int[] which = {DialogInterface.BUTTON_POSITIVE, DialogInterface.BUTTON_NEGATIVE, DialogInterface.BUTTON_NEUTRAL};
-        for (int type : which) {
-            Button button = dialog.getButton(type);
-            if (button == null) continue;
-            button.setTextColor(COLOR_PRIMARY);
-            if (button instanceof MaterialButton) {
-                ((MaterialButton) button).setRippleColor(ColorStateList.valueOf(COLOR_PRIMARY_RIPPLE));
-            }
-        }
-        return dialog;
-    }
-
-    private View dialogBody(EditText input) {
-        FrameLayout holder = new FrameLayout(this);
-        holder.setPadding(dp(24), dp(8), dp(24), 0);
-        holder.addView(input, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        return holder;
-    }
+    private boolean updateChecking;
 
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
-    private static final int COLOR_ERROR = 0xFFFF8A80;
     public static final String[] PIPE_COLOR_NAMES = {"Green", "Red", "Blue", "Yellow", "White", "Pink", "Black", "Purple", "Orange",
             "Teal", "Sky", "Mint", "Brown", "Navy", "Wine"};
     private static final int[] PIPE_COLORS = {0xFF73BF2E, 0xFFCF5B55, 0xFF638ED4, 0xFFDCC357, 0xFFE6E9EA, 0xFFDD84C7, 0xFF484B51, 0xFF9566CA,
@@ -4641,558 +5503,6 @@ public class SettingsActivity extends AppCompatActivity {
                 {co2 / det, (b * g - a * h) / det, (a * e - b * d) / det}};
     }
 
-    private final Map<String, View> rowViews = new HashMap<>();
-    private final Map<String, TextView> summaries = new HashMap<>();
-    private final List<ViewGroup> groups = new ArrayList<>();
-    private final Button[] slotSaveButtons = new Button[PROFILE_COUNT];
-    private Typeface pixelFont;
-    private Typeface pixelBold;
-    private Typeface mediumFont;
-
-    private View rowView(String name) {
-        View view = rowViews.get(name);
-        if (view == null) throw new IllegalStateException("Missing settings row " + name);
-        return view;
-    }
-
-    private void loadFonts() {
-        TextView title = findViewById(R.id.tv_settings_title);
-        pixelBold = title.getTypeface();
-        try {
-            pixelFont = ResourcesCompat.getFont(this, R.font.flappy_font);
-        } catch (RuntimeException e) {
-            pixelFont = null;
-        }
-        if (pixelFont == null) pixelFont = pixelBold;
-        mediumFont = Typeface.create("sans-serif-medium", Typeface.NORMAL);
-    }
-
-    private TextView newText(String value, float size, int color, Typeface face) {
-        TextView view = new TextView(this);
-        view.setText(value);
-        view.setTextSize(size);
-        view.setTextColor(color);
-        if (face != null) view.setTypeface(face);
-        return view;
-    }
-
-    private static LinearLayout.LayoutParams linear(int width, int height) {
-        return new LinearLayout.LayoutParams(width, height);
-    }
-
-    private static LinearLayout.LayoutParams weighted(int height) {
-        return new LinearLayout.LayoutParams(0, height, 1f);
-    }
-
-    private static LinearLayout.LayoutParams weightedHeight() {
-        return new LinearLayout.LayoutParams(MATCH, 0, 1f);
-    }
-
-    private LinearLayout newLinear(boolean horizontal) {
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(horizontal ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        return layout;
-    }
-
-    private LinearLayout addPage(int index) {
-        if (pageStack == null) {
-            pageStack = newLinear(false);
-            content.addView(pageStack, new FrameLayout.LayoutParams(MATCH, WRAP));
-            noResults = newText("", 15, COLOR_ON_VARIANT, pixelFont);
-            noResults.setGravity(Gravity.CENTER);
-            noResults.setPadding(dp(16), dp(40), dp(16), dp(40));
-            noResults.setVisibility(View.GONE);
-        }
-        LinearLayout page = newLinear(false);
-        if (index == ALL_PAGE) pageStack.addView(page, 0, linear(MATCH, WRAP));
-        else pageStack.addView(page, linear(MATCH, WRAP));
-        pages[index] = page;
-        return page;
-    }
-
-    private void pageIntro(LinearLayout page, String text) {
-        TextView intro = newText(text, 14, COLOR_ON_VARIANT, null);
-        intro.setLineSpacing(dp(2), 1f);
-        LinearLayout.LayoutParams params = linear(MATCH, WRAP);
-        params.setMarginStart(dp(8));
-        params.setMarginEnd(dp(8));
-        params.topMargin = dp(4);
-        page.addView(intro, params);
-        intros.add(intro);
-    }
-
-    private LinearLayout addGroup(LinearLayout page, String title) {
-        TextView label = newText(title.toUpperCase(Locale.US), 12, COLOR_PRIMARY, pixelBold);
-        label.setLetterSpacing(0.12f);
-        LinearLayout.LayoutParams labelParams = linear(WRAP, WRAP);
-        labelParams.setMarginStart(dp(8));
-        boolean first = page.getChildCount() == 0;
-        labelParams.topMargin = dp(first ? 6 : page.getChildCount() == 1 && intros.contains(page.getChildAt(0)) ? 18 : 24);
-        labelParams.bottomMargin = dp(10);
-        page.addView(label, labelParams);
-
-        LinearLayout group = newLinear(false);
-        page.addView(group, linear(MATCH, WRAP));
-        groups.add(group);
-        groupLabels.put(group, label);
-        groupTitles.put(group, title);
-        return group;
-    }
-
-    private void keyRow(LinearLayout group, String name, String title, String summary, int defaultKey) {
-        valueRow(group, name, title, summary, keyName(defaultKey));
-    }
-
-    private static void reachByKeys(View view) {
-        if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) reachByKeys(group.getChildAt(i));
-        }
-        if (view.isClickable() && !TAG_SWITCH.equals(view.getTag())) view.setFocusable(true);
-    }
-
-    private LinearLayout addRow(LinearLayout group, String name, boolean horizontal, int top, int bottom) {
-        LinearLayout row = newLinear(horizontal);
-        row.setPadding(dp(20), dp(top), dp(16), dp(bottom));
-        if (horizontal) {
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setMinimumHeight(dp(64));
-        }
-        group.addView(row, linear(MATCH, WRAP));
-        rowViews.put(name, row);
-        return row;
-    }
-
-    private void addTexts(LinearLayout parent, String name, String title, String summary, boolean weight, int titleColor) {
-        LinearLayout box = newLinear(false);
-        box.addView(newText(title, 16, titleColor, mediumFont), linear(MATCH, WRAP));
-        if (summary != null) {
-            TextView summaryView = newText(summary, 13, COLOR_ON_VARIANT, null);
-            LinearLayout.LayoutParams summaryParams = linear(MATCH, WRAP);
-            summaryParams.topMargin = dp(2);
-            box.addView(summaryView, summaryParams);
-            summaries.put(name, summaryView);
-        }
-        parent.addView(box, weight ? weighted(WRAP) : linear(MATCH, WRAP));
-    }
-
-    private void addPill(LinearLayout parent, String sample, boolean wide) {
-        TextView pill = newText(sample, 14, COLOR_ON, pixelFont);
-        pill.setTag(TAG_VALUE);
-        pill.setGravity(Gravity.CENTER);
-        pill.setMinWidth(dp(64));
-        pill.setPadding(dp(12), 0, dp(12), 0);
-        pill.setMaxLines(1);
-        if (wide) {
-            pill.setMaxWidth(dp(170));
-            pill.setEllipsize(TextUtils.TruncateAt.END);
-        }
-        LinearLayout.LayoutParams params = linear(WRAP, dp(32));
-        params.setMarginStart(dp(12));
-        parent.addView(pill, params);
-    }
-
-    private void toggleRow(LinearLayout group, String name, String title, String summary) {
-        LinearLayout row = addRow(group, name, true, 12, 12);
-        addTexts(row, name, title, summary, true, COLOR_ON);
-        MaterialSwitch toggle = new MaterialSwitch(this);
-        toggle.setTag(TAG_SWITCH);
-        toggle.setFocusable(false);
-        toggle.setSaveEnabled(false);
-        LinearLayout.LayoutParams params = linear(WRAP, WRAP);
-        params.setMarginStart(dp(12));
-        row.addView(toggle, params);
-    }
-
-    private void sliderRow(LinearLayout group, String name, String title, String summary, String sample) {
-        LinearLayout row = addRow(group, name, false, 14, 4);
-        LinearLayout head = newLinear(true);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        addTexts(head, name, title, summary, true, COLOR_ON);
-        addPill(head, sample, false);
-        row.addView(head, linear(MATCH, WRAP));
-
-        Slider slider = new Slider(this);
-        slider.setTag(TAG_SLIDER);
-        slider.setSaveEnabled(false);
-        slider.setLabelBehavior(LabelFormatter.LABEL_GONE);
-        slider.setThumbTintList(ColorStateList.valueOf(COLOR_PRIMARY));
-        slider.setTrackActiveTintList(ColorStateList.valueOf(COLOR_PRIMARY));
-        slider.setTrackInactiveTintList(ColorStateList.valueOf(COLOR_TRACK_OFF));
-        slider.setHaloTintList(ColorStateList.valueOf(0x33FFD23F));
-        LinearLayout.LayoutParams params = linear(MATCH, WRAP);
-        params.setMarginStart(dp(-8));
-        params.setMarginEnd(dp(-8));
-        params.topMargin = dp(2);
-        row.addView(slider, params);
-    }
-
-    private void choiceRow(LinearLayout group, String name, String title, String... options) {
-        LinearLayout row = addRow(group, name, false, 14, 14);
-        addTexts(row, name, title, null, false, COLOR_ON);
-        LinearLayout line = newLinear(true);
-        line.setBaselineAligned(false);
-        for (int i = 0; i < options.length; i++) {
-            TextView chip = newText(options[i], 14, COLOR_ON_VARIANT, mediumFont);
-            chip.setTag(TAG_OPTION);
-            chip.setGravity(Gravity.CENTER);
-            chip.setMaxLines(1);
-            LinearLayout.LayoutParams params = weighted(dp(44));
-            if (i < options.length - 1) params.setMarginEnd(dp(6));
-            line.addView(chip, params);
-        }
-        LinearLayout.LayoutParams lineParams = linear(MATCH, WRAP);
-        lineParams.topMargin = dp(12);
-        row.addView(line, lineParams);
-    }
-
-    private void choiceRowWithNote(LinearLayout group, String name, String title, String summary, String... options) {
-        LinearLayout row = addRow(group, name, false, 14, 14);
-        addTexts(row, name, title, summary, false, COLOR_ON);
-        LinearLayout line = newLinear(true);
-        line.setBaselineAligned(false);
-        for (int i = 0; i < options.length; i++) {
-            TextView chip = newText(options[i], 14, COLOR_ON_VARIANT, mediumFont);
-            chip.setTag(TAG_OPTION);
-            chip.setGravity(Gravity.CENTER);
-            chip.setMaxLines(1);
-            LinearLayout.LayoutParams params = weighted(dp(44));
-            if (i < options.length - 1) params.setMarginEnd(dp(6));
-            line.addView(chip, params);
-        }
-        LinearLayout.LayoutParams lineParams = linear(MATCH, WRAP);
-        lineParams.topMargin = dp(12);
-        row.addView(line, lineParams);
-    }
-
-    private void swatchRow(LinearLayout group, String name, String title, int[] colors, String[] labels) {
-        int perLine = 5;
-        LinearLayout row = addRow(group, name, false, 14, 14);
-        LinearLayout head = newLinear(true);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        addTexts(head, name, title, null, true, COLOR_ON);
-        addPill(head, labels[0], false);
-        row.addView(head, linear(MATCH, WRAP));
-
-        for (int start = 0; start < colors.length; start += perLine) {
-            LinearLayout line = newLinear(true);
-            for (int i = 0; i < perLine; i++) {
-                View swatch = new View(this);
-                int index = start + i;
-                if (index < colors.length) {
-                    swatch.setTag(TAG_OPTION);
-                    swatch.setBackgroundColor(colors[index]);
-                    swatch.setContentDescription(labels[index]);
-                } else {
-                    swatch.setVisibility(View.INVISIBLE);
-                }
-                LinearLayout.LayoutParams params = weighted(dp(44));
-                if (i < perLine - 1) params.setMarginEnd(dp(6));
-                line.addView(swatch, params);
-            }
-            LinearLayout.LayoutParams lineParams = linear(MATCH, WRAP);
-            lineParams.topMargin = dp(start == 0 ? 12 : 6);
-            row.addView(line, lineParams);
-        }
-    }
-
-    private void valueRow(LinearLayout group, String name, String title, String summary, String sample) {
-        LinearLayout row = addRow(group, name, true, 12, 12);
-        addTexts(row, name, title, summary, true, COLOR_ON);
-        addPill(row, sample, true);
-    }
-
-    private void actionRow(LinearLayout group, String name, String title, String summary, int titleColor) {
-        LinearLayout row = addRow(group, name, true, 12, 12);
-        addTexts(row, name, title, summary, true, titleColor);
-    }
-
-    private Button slotButton(LinearLayout parent, String label, int fill, int textColor, int marginStart) {
-        MaterialButton button = new MaterialButton(this);
-        button.setText(label);
-        button.setTextSize(14);
-        button.setAllCaps(false);
-        button.setTextColor(textColor);
-        button.setBackgroundTintList(ColorStateList.valueOf(fill));
-        if (pixelFont != null) button.setTypeface(pixelFont);
-        LinearLayout.LayoutParams params = linear(WRAP, dp(48));
-        params.setMarginStart(dp(marginStart));
-        parent.addView(button, params);
-        return button;
-    }
-
-    private void slotRow(LinearLayout group, int slot) {
-        String name = "slot_" + slot;
-        LinearLayout row = addRow(group, "row_" + name, false, 14, 8);
-        addTexts(row, name, "Slot " + slot, "Empty", false, COLOR_ON);
-        LinearLayout actions = newLinear(true);
-        actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        slotClearButtons[slot - 1] = slotButton(actions, "Clear", Color.TRANSPARENT, COLOR_ERROR, 0);
-        slotLoadButtons[slot - 1] = slotButton(actions, "Load", COLOR_HIGH, COLOR_ON, 4);
-        slotSaveButtons[slot - 1] = slotButton(actions, "Save", COLOR_PRIMARY, COLOR_ON_PRIMARY, 8);
-        slotSummaries[slot - 1] = summaries.get(name);
-        LinearLayout.LayoutParams params = linear(MATCH, WRAP);
-        params.topMargin = dp(4);
-        row.addView(actions, params);
-    }
-
-    private void buildPages() {
-        loadFonts();
-        searchField.setTypeface(pixelFont);
-
-        LinearLayout start = addPage(ALL_PAGE);
-        LinearLayout quick = addGroup(start, "Start here");
-        replayHeroRow(quick);
-        actionRow(quick, "button_reset_all_quick", "Reset to defaults",
-                "Puts every setting back to what you first picked", COLOR_PRIMARY);
-
-        LinearLayout page;
-        LinearLayout group;
-        page = addPage(CLASSIC_PAGE);
-        pageIntro(page, "One tap to play like the 2013 original, and a check of every setting it changes");
-        group = addGroup(page, "Classic feel");
-        actionRow(group, "button_classic_feel", "Use classic feel", CLASSIC_SUMMARY, COLOR_PRIMARY);
-        actionRow(group, "button_standard_feel", "Back to standard feel", "Puts every setting below back to its default", COLOR_ON);
-        valueRow(group, "row_classic_status", "Matching Classic feel", "Each setting below shows its Classic value", "0/0");
-
-        page = addPage(0);
-        pageIntro(page, "How the bird looks, how big it is, where it flies and how it tilts");
-        group = addGroup(page, "Look");
-        choiceRow(group, "row_bird_color", "Color", "Yellow", "Blue", "Red", "Random");
-        sliderRow(group, "row_bird_hue", "Tint", "Shifts the bird around the color wheel", "0 deg");
-        toggleRow(group, "row_rainbow_bird", "Rainbow bird", "Cycles through every color in flight");
-        toggleRow(group, "row_bird_trail", "Trail", "Leaves fading copies behind the bird");
-        toggleRow(group, "row_wing_animation", "Wing animation", "Flaps the wings after each tap");
-        sliderRow(group, "row_wing_speed", "Wing speed", "How quickly the wings beat", "1x");
-        toggleRow(group, "row_flap_timeout", "Keep flapping", "Wings never rest between taps");
-        toggleRow(group, "row_ghost_mode", "See-through bird", "Makes the bird partly see-through");
-        group = addGroup(page, "Size");
-        sliderRow(group, "row_bird_size", "Bird size", null, "1x");
-        sliderRow(group, "row_bird_hitbox", "Hitbox", "How much of the bird can be hit", "1x");
-        choiceRow(group, "row_hitbox_shape", "Hitbox shape", "Bird", "Square");
-        group = addGroup(page, "Position");
-        sliderRow(group, "row_bird_position", "Distance across", "How far across the screen the bird flies", "33%");
-        sliderRow(group, "row_start_height", "Starting height", "Where the bird waits for the first tap", "50%");
-        group = addGroup(page, "Tilt");
-        toggleRow(group, "row_bird_tilt", "Bird tilts", "Noses up on a flap and dives when falling");
-        choiceRow(group, "row_tilt_style", "Tilt style", "Smooth", "Classic");
-        sliderRow(group, "row_max_tilt_up", "Nose-up angle", null, "25 deg");
-        sliderRow(group, "row_max_tilt_down", "Dive angle", null, "90 deg");
-        sliderRow(group, "row_tilt_speed", "Tilt speed", null, "1x");
-
-        page = addPage(1);
-        pageIntro(page, "The sky behind the game and the weather in it");
-        group = addGroup(page, "Sky");
-        toggleRow(group, "row_day_night_cycle", "Day and night cycle", "Slowly fades from day to night and back");
-        sliderRow(group, "row_day_night_length", "Cycle length", "Time for one full day and night", "120 s");
-        choiceRow(group, "row_background", "Background", "Day", "Night", "Random");
-        sliderRow(group, "row_bg_scroll", "Sky speed", "How fast the background drifts", "1x");
-        sliderRow(group, "row_ground_scroll", "Ground speed", null, "1x");
-        group = addGroup(page, "Weather");
-        choiceRow(group, "row_weather", "Weather", "Clear", "Rain", "Storm", "Snow");
-        valueRow(group, "row_lightning_scores", "Lightning strikes", "Scores where a bolt hits the bird", "11, 34, 79, 210");
-        sliderRow(group, "row_mega_strike_score", "Mega strike", "Score that calls down the big one", "350");
-
-        page = addPage(2);
-        pageIntro(page, "How pipes look, how far apart they are and how they move");
-        group = addGroup(page, "Look");
-        swatchRow(group, "row_pipe_color", "Color", PIPE_COLORS, PIPE_COLOR_NAMES);
-        toggleRow(group, "row_random_pipe_colors", "Random colors", "Every pipe picks its own color");
-        sliderRow(group, "row_pipe_width", "Width", null, "1x");
-        group = addGroup(page, "Layout");
-        sliderRow(group, "row_pipe_gap", "Gap", "Opening between the top and bottom pipe", "1x");
-        sliderRow(group, "row_pipe_spacing", "Spacing", "Distance from one pipe to the next", "1x");
-        sliderRow(group, "row_pipe_variation", "Height variation", "How far the gaps wander up and down", "1x");
-        choiceRow(group, "row_gap_placement", "Gap heights", "Even", "Classic");
-        group = addGroup(page, "Moving pipes");
-        toggleRow(group, "row_moving_pipes", "Moving pipes", "Pipes drift up and down at high scores");
-        sliderRow(group, "row_pipe_move_tier1", "Start moving at", "Score where the pipes begin to drift", "2000");
-        sliderRow(group, "row_pipe_move_tier2", "Move faster at", "Score where they speed up", "3000");
-        group = addGroup(page, "Golden pipes");
-        toggleRow(group, "row_golden_pipe", "Golden pipes", "Rare shiny pipes worth bonus points");
-        sliderRow(group, "row_golden_pipe_chance", "Chance", "How often a pipe turns golden", "5%");
-        sliderRow(group, "row_golden_pipe_bonus", "Bonus", "Extra points for passing one", "+10");
-
-        page = addPage(3);
-        pageIntro(page, "How the bird flies and falls, how fast the game runs and how it gets harder");
-        group = addGroup(page, "Flight");
-        sliderRow(group, "row_gravity", "Gravity", null, "1x");
-        sliderRow(group, "row_jump", "Flap strength", null, "1x");
-        sliderRow(group, "row_hang_delay", "Hang time", "Pause before the bird tips into a dive", "1x");
-        group = addGroup(page, "Falling");
-        sliderRow(group, "row_max_fall_speed", "Max fall speed", "Caps how fast the bird drops, compared to a flap", "Off");
-        toggleRow(group, "row_ceiling", "Ceiling", "Keeps the bird from flying far above the screen");
-        toggleRow(group, "row_flap_limit", "No flapping off screen", "Taps do nothing while the bird is above the top edge");
-        sliderRow(group, "row_crash_gravity", "Crash fall", "How hard the bird drops after a crash", "1.5x");
-        group = addGroup(page, "Speed");
-        sliderRow(group, "row_game_speed", "Game speed", null, "1x");
-        sliderRow(group, "row_pipe_speed_variation", "Speed surprise", "Random speed change every round", "0x");
-        group = addGroup(page, "Difficulty");
-        sliderRow(group, "row_speed_ramp", "Speeds up", "Faster for every 10 points you score", "0%");
-        sliderRow(group, "row_ramp_top_speed", "Top speed", "Where the speeding up stops", "3x");
-        sliderRow(group, "row_gap_shrink", "Gap shrinks", "Tighter for every 10 points you score", "0%");
-        sliderRow(group, "row_ramp_min_gap", "Smallest gap", "Where the shrinking stops", "55%");
-        group = addGroup(page, "Timing");
-        toggleRow(group, "row_original_motion", "Original motion",
-                "Flies exactly like the original's 60 steps a second, drawn smoothly at your screen's full refresh rate");
-        toggleRow(group, "row_fixed_step", "Fixed-step physics", "Moves the game in fixed steps instead of once per screen refresh. Smoothest left off");
-        choiceRowWithNote(group, "row_fixed_step_rate", "Step rate", "Steps per second. Classic feel uses 60", "30 Hz", "60 Hz", "120 Hz");
-        choiceRowWithNote(group, "row_fixed_step_timing", "Step timing",
-                "Smooth matches steps to your screen and draws the motion in between. Original is the v1.5.1 timing", "Smooth", "Original");
-        toggleRow(group, "row_pixel_steps", "Whole-pixel movement", "The bird moves a whole number of game pixels per step");
-
-        page = addPage(SCORING_PAGE);
-        pageIntro(page, "How points are counted and what each medal takes");
-        group = addGroup(page, "Points");
-        sliderRow(group, "row_score_multiplier", "Points per pipe", null, "1");
-        choiceRow(group, "row_score_point", "Point is scored at the pipe's", "Start", "Middle", "End", "Classic");
-        group = addGroup(page, "Medals");
-        sliderRow(group, "row_medal_bronze", "Bronze", "Score needed for each medal", "10");
-        sliderRow(group, "row_medal_silver", "Silver", null, "20");
-        sliderRow(group, "row_medal_gold", "Gold", null, "30");
-        sliderRow(group, "row_medal_platinum", "Platinum", null, "40");
-
-        page = addPage(5);
-        pageIntro(page, "Cheats and twists for fun rounds. Turning any of them on keeps scores off the leaderboard");
-        group = addGroup(page, "Cheats");
-        toggleRow(group, "row_no_clip", "Invincible mode", "Nothing can stop the bird");
-        toggleRow(group, "row_god_fall", "Fall out to end the run", "Leaving the screen for too long ends the round, so the score still counts");
-        sliderRow(group, "row_god_fall_seconds", "Time off screen", "How long the bird can stay off screen in Invincible mode", "2 s");
-        sliderRow(group, "row_extra_lives", "Extra lives", "Hits you can survive in each round", "0");
-        toggleRow(group, "row_autopilot", "Autopilot", "The bird flies itself after you tap to start");
-        group = addGroup(page, "Twists");
-        toggleRow(group, "row_jetpack_mode", "Jetpack", "Hold the screen to rise instead of tapping");
-        toggleRow(group, "row_drunk_mode", "Wobble mode", "The bird sways from side to side");
-        sliderRow(group, "row_drunk_mode_strength", "Sway strength", null, "1x");
-        toggleRow(group, "row_upside_down", "Upside down", "Flips the whole world over");
-        toggleRow(group, "row_reverse_pipes", "Reverse pipes", "Pipes come from the left instead");
-
-        buildGraphicsPage();
-        page = addPage(4);
-        pageIntro(page, "Effects, what shows on screen during a round, and smoothness");
-        group = addGroup(page, "Effects");
-        toggleRow(group, "row_screen_shake", "Screen shake", "Rattles the screen on crashes and thunder");
-        sliderRow(group, "row_screen_shake_strength", "Shake strength", null, "1x");
-        toggleRow(group, "row_motion_blur", "Motion blur", "Smears fast movement like a camera");
-        sliderRow(group, "row_motion_blur_strength", "Blur strength", null, "1x");
-        group = addGroup(page, "Crash flash");
-        toggleRow(group, "row_crash_flash", "Crash flash", "Flashes the screen when the bird hits something");
-        choiceRow(group, "row_crash_flash_color", "Flash color", "White", "Red", "Yellow", "Black");
-        sliderRow(group, "row_crash_flash_strength", "Brightness", null, "100%");
-        sliderRow(group, "row_crash_flash_length", "Length", "How long the flash takes to fade", "170 ms");
-        choiceRow(group, "row_crash_flash_fade", "Fade", "Even", "Sharp");
-        group = addGroup(page, "Game over");
-        sliderRow(group, "row_opacity", "Screen dimming", "How dark it gets behind the score panel", "5%");
-        toggleRow(group, "row_menu_blur", "Blur behind menus", "A live blur instead of a dark shade behind the score screen, pause, leaderboard and pop-ups");
-        group = addGroup(page, "On screen");
-        toggleRow(group, "row_hide_settings_icon", "Hide settings button", "The top right corner still opens settings");
-        toggleRow(group, "row_classic_menu", "Original menu buttons", "Rate button on the home screen and a leaderboard button after a crash");
-        toggleRow(group, "row_show_get_ready", "Get Ready sign", "Shown before each round starts");
-        toggleRow(group, "row_show_tap_guide", "Tap guide", "The tap hint under the bird before each round");
-        toggleRow(group, "row_show_score", "Score while playing", "Turn off to play without watching the count. Your score still shows after the round");
-        group = addGroup(page, "Performance");
-        choiceRowWithNote(group, "row_frame_rate_limit", "Frame rate limit", "Lower limits save battery. Unlimited follows your screen",
-                "Unlimited", "30", "60", "90", "120");
-        group = addGroup(page, "Debug");
-        toggleRow(group, "row_show_fps", "FPS counter", "Shows frames per second in the top left corner");
-        toggleRow(group, "row_show_hitboxes", "Show hitboxes", "Outlines everything that can collide");
-
-        page = addPage(SOUND_PAGE);
-        pageIntro(page, "Sound effects, volume and vibration");
-        group = addGroup(page, "Sound");
-        toggleRow(group, "row_sound", "Sound effects", "Flaps, points, crashes and weather");
-        sliderRow(group, "row_sound_volume", "Effects volume", null, "100%");
-        sliderRow(group, "row_weather_volume", "Weather volume", "Rain and storm loops", "100%");
-        group = addGroup(page, "Vibration");
-        toggleRow(group, "row_haptic_feedback", "Vibration", "Feel flaps, points, crashes and buttons. Phones without a motor skip it");
-        choiceRow(group, "row_haptic_strength", "Strength", "Light", "Normal", "Strong");
-        toggleRow(group, "row_haptic_flap", "Flaps", "A short click every time the bird flaps");
-        toggleRow(group, "row_haptic_score", "Points", "A soft tick for each pipe, and a sparkle for golden ones");
-        toggleRow(group, "row_haptic_crash", "Crashes", "A thud when you hit something, and a bump when you land");
-        toggleRow(group, "row_haptic_best", "New best and medals", "A little celebration on the score screen");
-        toggleRow(group, "row_haptic_menus", "Buttons and menus", "Clicks for buttons, switches and sliders, and ticks on the leaderboard");
-
-        page = addPage(6);
-        pageIntro(page, "Keyboard, mouse and pausing. Works with USB and Bluetooth keyboards and on PC emulators");
-        group = addGroup(page, "Keyboard and mouse");
-        toggleRow(group, "row_keyboard", "Keyboard controls", "Play with a keyboard, controller or TV remote. Arrows move around the menus, Enter or OK picks, and C opens Flight Coins");
-        keyRow(group, "row_key_flap", "Flap", "Also presses Play on the menus", DEFAULT_KEY_FLAP);
-        keyRow(group, "row_key_flap_alt", "Flap, second key", null, DEFAULT_KEY_FLAP_ALT);
-        keyRow(group, "row_key_pause", "Pause and resume", "Esc also pauses during a run", DEFAULT_KEY_PAUSE);
-        keyRow(group, "row_key_play", "Play and restart", null, DEFAULT_KEY_PLAY);
-        keyRow(group, "row_key_settings", "Open settings", "From the home and score screens", DEFAULT_KEY_SETTINGS);
-        toggleRow(group, "row_right_click_pause", "Right click pauses", "Right mouse button pauses and resumes a run");
-        toggleRow(group, "row_hide_cursor", "Hide the mouse pointer", "Hidden during a run until you move the mouse");
-        group = addGroup(page, "Pausing");
-        toggleRow(group, "row_pause_button", "Pause button", "Shows a pause button while you play");
-        toggleRow(group, "row_auto_pause", "Pause when you leave", "Freezes the round until you tap again");
-
-        page = addPage(REPLAYS_PAGE);
-        pageIntro(page, "Watch your rounds again and save them as videos");
-        group = addGroup(page, "Watch");
-        actionRow(group, "button_replays", "Watch replays", "Watch your rounds again or save them as videos", COLOR_PRIMARY);
-        group = addGroup(page, "Recording");
-        toggleRow(group, "row_replay_enabled", "Record replays", "Quietly saves your rounds. Uses almost no battery or storage");
-        choiceRowWithNote(group, "row_replay_mode", "Replays to keep", "Best only keeps your top round until you beat it", "Latest", "Best only");
-        choiceRow(group, "row_replay_keep", "Rounds kept", "1", "3", "5", "10");
-        group = addGroup(page, "Videos");
-        choiceRow(group, "row_replay_resolution", "Video size", "Full", "1080p", "720p");
-        choiceRow(group, "row_replay_fps", "Video frame rate", "30 fps", "60 fps");
-        choiceRow(group, "row_replay_quality", "Video quality", "High", "Very high", "Best");
-        toggleRow(group, "row_replay_sound", "Sound in videos", "Mixes the game's sounds into saved videos");
-        toggleRow(group, "row_replay_credit", "Credit on videos", "A small Flappy Bird Recreation tag with the version and an unofficial note in the corner");
-
-        page = addPage(LEADERBOARD_PAGE);
-        pageIntro(page, "Your name, posting scores and how the leaderboard looks");
-        group = addGroup(page, "Posting scores");
-        toggleRow(group, "row_board_auto_post", "Post scores automatically", "Fair rounds go to the online leaderboard when you're connected");
-        actionRow(group, "button_board_name", "Leaderboard name", "Not set", COLOR_ON);
-        actionRow(group, "button_board_rules", "What counts as a real score", "Checking your settings...", COLOR_ON);
-        toggleRow(group, "row_board_show_status", "Show posting status", "A short note on the score screen says whether the round was posted");
-        group = addGroup(page, "Your profile");
-        actionRow(group, "button_board_bio", "About you", "Not set", COLOR_ON);
-        toggleRow(group, "row_profile_device", "Show my device", "Players who open your profile see which phone, tablet or TV you play on");
-        toggleRow(group, "row_profile_android", "Show my Android version", "Players who open your profile see which Android version you use");
-        toggleRow(group, "row_profile_seen", "Show when I play", "Players who open your profile see when you last played and when you started");
-        group = addGroup(page, "Flight Coins");
-        toggleRow(group, "row_show_coins", "Flight Coins and shop", "Turn this off for the authentic look and feel. It hides the coins, shop, challenges and everything you're wearing. Nothing is lost");
-        toggleRow(group, "row_daily_challenges", "Daily challenges", "Earn Flight Coins from four new challenges every 8 hours when you're connected");
-        group = addGroup(page, "Leaderboard screen");
-        toggleRow(group, "row_board_styles", "Show player styles", "Colors, badges and effects players bought for their leaderboard rows");
-        toggleRow(group, "row_board_open_on_best", "Open the leaderboard after a new best", "Shows where you placed when a posted score beats your best");
-        choiceRow(group, "row_board_tab", "Leaderboard opens on", "Weekly", "All time");
-        choiceRow(group, "row_board_size", "Scores shown on the leaderboard", "10", "25", "50", "100");
-
-        page = addPage(PRESETS_PAGE);
-        pageIntro(page, "Save, share and reset your setup, and send a bug report");
-        group = addGroup(page, "Saved setups");
-        for (int slot = 1; slot <= PROFILE_COUNT; slot++) slotRow(group, slot);
-        group = addGroup(page, "Quick actions");
-        actionRow(group, "button_randomize_all", "Randomize", "Shuffles looks, physics and modes", COLOR_ON);
-        actionRow(group, "button_reset_high_score", "Reset high score", "Current high score: 0", COLOR_ON);
-        actionRow(group, "button_reset_profiles", "Delete saved setups", "Clears all three slots", COLOR_ERROR);
-        group = addGroup(page, "Reset");
-        actionRow(group, "button_reset_all", "Reset to defaults", "Saved setups and your high score are kept", COLOR_PRIMARY);
-        choiceRowWithNote(group, "row_reset_to", "Reset goes back to", "First picks", "First picks", "Standard", "My setup");
-        actionRow(group, "button_keep_reset", "Use my settings now as My setup", "Reset will bring back exactly how the game is right now", COLOR_ON);
-        toggleRow(group, "row_reset_keep_graphics", "Keep graphics when resetting", "Leaves enhanced graphics, looks and menu blur alone");
-        toggleRow(group, "row_reset_keep_controls", "Keep sound and controls when resetting", "Leaves volume, vibration and keys alone");
-        group = addGroup(page, "Share and back up");
-        actionRow(group, "button_export_settings", "Export to file", "Saves every setting as a .json file", COLOR_ON);
-        actionRow(group, "button_import_settings", "Import from file", "Loads a settings file, and can be undone", COLOR_ON);
-        actionRow(group, "button_share_settings", "Share settings", "Sends your setup to a friend as text", COLOR_ON);
-        actionRow(group, "button_paste_settings", "Paste settings", "Imports a setup someone sent you as text", COLOR_ON);
-        actionRow(group, "button_edit_text", "Edit as text", "See and change every setting at once, past the slider limits", COLOR_ON);
-        group = addGroup(page, "Help and bug reports");
-        actionRow(group, "button_activity_log", "Activity log", "Every round, setting change and error, ready to send with a bug report", COLOR_ON);
-        toggleRow(group, "row_activity_log_enabled", "Activity log", "Records rounds, changes and crashes for bug reports. Turning it off is not recommended");
-
-        buildAboutPage();
-        content.removeView(noResults);
-        pageStack.addView(noResults, linear(MATCH, WRAP));
-    }
-
-    private static final String[] LIGHT_SECTIONS = {"Looks", "Light", "Color", "World", "Weather"};
     private static final String[] LOOK_NAMES = {"Natural", "Bright sun", "Dreamy", "Movie", "Vivid", "Golden hour", "Big storms", "Gentle", "Old film"};
     private static final Object[][] LOOK_VALUES = {
             {},
@@ -5206,228 +5516,4026 @@ public class SettingsActivity extends AppCompatActivity {
             {PREF_LIGHT_COLOR, 5, PREF_LIGHT_VIGNETTE, 1.5f, PREF_LIGHT_CONTRAST, 1.25f, PREF_LIGHT_GLOW, 0.8f}};
     private static final int STORM_LOOK = 6;
     private static final String KEY_MY_LOOK = "graphicsMyLook";
-    private final LinearLayout[] lightSections = new LinearLayout[LIGHT_SECTIONS.length];
-    private final ChipStyle[] sectionChips = new ChipStyle[LIGHT_SECTIONS.length], sceneChips = new ChipStyle[SettingsPreviewView.SCENES.length];
-    private final ChipStyle[] lookChips = new ChipStyle[LOOK_NAMES.length];
-    private final TextView[] lookLabels = new TextView[LOOK_NAMES.length];
     private final List<Setting> lookSettings = new ArrayList<>();
-    private final List<View> lightRowViews = new ArrayList<>();
-    private View sectionBar, sceneRow;
-    private TextView lookNote;
-    private Button useMyLook;
-    private int lightSection, shownLook = -2;
+    private int shownLook = -2;
     private LightView lightView;
 
-    private void buildGraphicsPage() {
-        LinearLayout page = addPage(GRAPHICS_PAGE);
-        pageIntro(page, "Real lighting, shadows, weather and color. The preview shows every change right away");
-        LinearLayout group = addGroup(page, "Enhanced graphics");
-        toggleRow(group, "row_enhanced_graphics", "Enhanced graphics", lightsFit(this)
-                ? "3D backgrounds, real light, shadows and weather. Uses more battery"
-                : "Needs Android 6 or newer and a graphics chip with OpenGL ES 2");
-        LinearLayout scenes = addRow(group, "row_light_scene", false, 12, 12);
-        addTexts(scenes, "row_light_scene", "Preview", "Only changes the picture above, not your game", false, COLOR_ON);
-        sceneRow = scenes;
-        scenes.setClipToPadding(false);
-        HorizontalScrollView strip = new HorizontalScrollView(this);
-        strip.setHorizontalScrollBarEnabled(false);
-        strip.setClipToPadding(false);
-        strip.setPadding(dp(20), 0, dp(12), 0);
-        LinearLayout line = newLinear(true);
-        for (int i = 0; i < sceneChips.length; i++) {
-            TextView chip = newText(SettingsPreviewView.SCENES[i], 13, COLOR_ON_VARIANT, mediumFont);
-            chip.setGravity(Gravity.CENTER);
-            chip.setMaxLines(1);
-            chip.setPadding(dp(15), 0, dp(15), 0);
-            LinearLayout.LayoutParams chipParams = linear(WRAP, dp(38));
-            chipParams.setMarginEnd(dp(6));
-            line.addView(chip, chipParams);
-            sceneChips[i] = new ChipStyle(chip, COLOR_HIGH, COLOR_SKY, COLOR_ON_VARIANT, COLOR_ON_ACCENT, dp(12), dp(19), 0, 0);
-            final int scene = i;
-            chip.setOnClickListener(v -> pickScene(scene));
-        }
-        strip.addView(line);
-        LinearLayout.LayoutParams stripParams = linear(MATCH, WRAP);
-        stripParams.topMargin = dp(10);
-        stripParams.setMarginStart(dp(-20));
-        stripParams.setMarginEnd(dp(-16));
-        scenes.addView(strip, stripParams);
-        lightRowViews.add(sceneRow);
+    private static final int P_BIRD = 0, P_SKY = 1, P_PIPES = 2, P_GRAPHICS = 3, P_SCREEN = 4, P_FEEL = 5, P_POINTS = 6, P_FUN = 7, P_SOUND = 8, P_CONTROLS = 9,
+            P_PROFILE = 10, P_ONLINE = 11, P_SERVER = 12, P_REPLAYS = 13, P_SAVE = 14, P_ABOUT = 15, P_CLASSIC = 16, P_CHANGED = 17, PAGE_COUNT = 18, HOME = -1;
+    private static final int TOGGLE = 0, SLIDER = 1, CHOICE = 2, SWATCH = 3, LOOKS = 4, VALUE = 5, ACTION = 6, INFO = 7, KEYS = 8;
+    private static final String[] HOME_TITLES = {"HOW IT LOOKS", "HOW IT PLAYS", "ONLINE", "THE APP"};
+    private static final int[][] HOME_PAGES = {{P_BIRD, P_SKY, P_PIPES, P_GRAPHICS, P_SCREEN}, {P_FEEL, P_POINTS, P_FUN, P_SOUND, P_CONTROLS}, {P_PROFILE, P_ONLINE, P_SERVER}, {P_REPLAYS, P_SAVE, P_ABOUT}};
+    private static final String[] IDEAS = {"volume", "graphics", "my name", "classic", "rain", "vibration", "pipe color", "reset", "FPS", "pause", "friends server", "gravity"};
+    private static final String KEY_RECENT = "settingsRecent", KEY_SMALL_VIEW = "settingsSmallView";
 
-        LinearLayout bar = newLinear(false);
-        bar.setPadding(dp(4), dp(4), dp(4), dp(4));
-        bar.setBackground(rounded(COLOR_ROW, dp(18)));
-        chipLines(bar, LIGHT_SECTIONS, LIGHT_SECTIONS.length, 40, 13, sectionChips, COLOR_ROW, COLOR_PRIMARY, COLOR_ON_PRIMARY, which -> pickSection(which, true));
-        ((LinearLayout.LayoutParams) bar.getChildAt(0).getLayoutParams()).topMargin = 0;
-        LinearLayout.LayoutParams barParams = linear(MATCH, WRAP);
-        barParams.topMargin = dp(18);
-        page.addView(bar, barParams);
-        sectionBar = bar;
-        for (int i = 0; i < lightSections.length; i++) {
-            lightSections[i] = newLinear(false);
-            LinearLayout.LayoutParams params = linear(MATCH, WRAP);
-            params.topMargin = dp(12);
-            page.addView(lightSections[i], params);
-        }
-
-        group = addGroup(lightSections[0], "Looks");
-        lookRow(group);
-        LinearLayout mine = addRow(group, "row_light_mine", true, 12, 12);
-        addTexts(mine, "row_light_mine", "My look", "Nothing saved yet", true, COLOR_ON);
-        useMyLook = slotButton(mine, "Use", COLOR_HIGH, COLOR_ON, 8);
-        useMyLook.setOnClickListener(v -> useMyLook());
-        slotButton(mine, "Save", COLOR_PRIMARY, COLOR_ON_PRIMARY, 6).setOnClickListener(v -> saveMyLook());
-        lightRowViews.add(mine);
-        group = addGroup(lightSections[0], "Quality and menus");
-        choiceRowWithNote(group, "row_light_quality", "Quality", "Auto lowers it by itself if the game can't keep up", "Auto", "High", "Medium", "Low");
-        toggleRow(group, "row_light_menus", "Polished menus", "Shading and shine on buttons, panels, coins, the shop and the leaderboard");
-        actionRow(group, "button_reset_graphics", "Reset graphics", "Puts the light, color, world and weather sliders back to normal", COLOR_PRIMARY);
-        lightRowViews.add(rowView("button_reset_graphics"));
-
-        group = addGroup(lightSections[1], "Light");
-        sliderRow(group, "row_light_power", "Light intensity", "How strongly the sun and moon light up everything", "1x");
-        sliderRow(group, "row_light_sun", "Sun brightness", "2x is the super bright sun", "1x");
-        sliderRow(group, "row_light_sun_size", "Sun and moon size", null, "1x");
-        sliderRow(group, "row_light_rays", "Light rays", "Beams that shine past the pipes", "1x");
-        sliderRow(group, "row_light_glow", "Glow", "Bloom around bright things", "1x");
-        sliderRow(group, "row_light_shadows", "Shadows", null, "1x");
-
-        group = addGroup(lightSections[2], "Color");
-        LinearLayout styles = addRow(group, "row_light_color", false, 14, 14);
-        addTexts(styles, "row_light_color", "Color style", null, false, COLOR_ON);
-        optionLines(styles, 3, "Natural", "Vivid", "Movie", "Golden", "Cool", "Old film");
-        sliderRow(group, "row_light_saturation", "Color strength", "0x is black and white", "1x");
-        sliderRow(group, "row_light_contrast", "Contrast", null, "1x");
-        sliderRow(group, "row_light_warmth", "Warmth", "Left is cooler and bluer, right is warmer", "Neutral");
-        sliderRow(group, "row_light_vignette", "Dark corners", null, "1x");
-
-        group = addGroup(lightSections[3], "World");
-        sliderRow(group, "row_light_depth", "3D depth", "How far apart the background layers feel", "1x");
-        sliderRow(group, "row_light_haze", "Distance haze", "Soft air in front of faraway things", "1x");
-        sliderRow(group, "row_light_reflect", "Reflections", "On the ground and the sides of pipes", "1x");
-        sliderRow(group, "row_light_dust", "Floating dust", "Sparkles by day, fireflies at night", "1x");
-
-        group = addGroup(lightSections[4], "Weather");
-        sliderRow(group, "row_light_clouds", "Clouds", "Soft moving clouds that catch the light", "1x");
-        sliderRow(group, "row_light_flash", "Lightning brightness", "Turn this down if bright flashes bother you", "1x");
-        sliderRow(group, "row_light_rain", "Rain amount", null, "1x");
-        toggleRow(group, "row_light_drops", "Raindrops on the screen", "Water that runs down the glass and pipes when it rains");
-        for (int i = 0; i < sectionChips.length; i++) sectionChips[i].set(i == lightSection, false);
-        for (int i = 0; i < sceneChips.length; i++) sceneChips[i].set(i == 0, false);
+    private interface Check {
+        boolean ok();
     }
 
-    private interface Pick {
-        void at(int index);
-    }
+    private final class Block {
+        final Page page;
+        final String title;
+        final List<Spec> specs = new ArrayList<>();
+        BlockView view;
 
-    private void chipLines(LinearLayout parent, String[] names, int perLine, int tall, float size, ChipStyle[] into, int rest, int active, int activeText, final Pick pick) {
-        LinearLayout line = null;
-        for (int i = 0; i < names.length; i++) {
-            if (i % perLine == 0) {
-                line = newLinear(true);
-                line.setBaselineAligned(false);
-                LinearLayout.LayoutParams lineParams = linear(MATCH, WRAP);
-                lineParams.topMargin = dp(i == 0 ? 12 : 6);
-                parent.addView(line, lineParams);
-            }
-            TextView chip = newText(names[i], size, COLOR_ON_VARIANT, mediumFont);
-            chip.setGravity(Gravity.CENTER);
-            chip.setMaxLines(1);
-            LinearLayout.LayoutParams params = weighted(dp(tall));
-            if (i % perLine < perLine - 1) params.setMarginEnd(dp(5));
-            line.addView(chip, params);
-            into[i] = new ChipStyle(chip, rest, active, COLOR_ON_VARIANT, activeText, dp(12), dp(20), 0, 0);
-            final int index = i;
-            chip.setOnClickListener(v -> pick.at(index));
+        Block(Page page, String title) {
+            this.page = page;
+            this.title = title;
         }
     }
 
-    private void optionLines(LinearLayout row, int perLine, String... options) {
-        LinearLayout line = null;
-        for (int i = 0; i < options.length; i++) {
-            if (i % perLine == 0) {
-                line = newLinear(true);
-                line.setBaselineAligned(false);
-                LinearLayout.LayoutParams lineParams = linear(MATCH, WRAP);
-                lineParams.topMargin = dp(i == 0 ? 12 : 6);
-                row.addView(line, lineParams);
-            }
-            TextView chip = newText(options[i], 14, COLOR_ON_VARIANT, mediumFont);
-            chip.setTag(TAG_OPTION);
-            chip.setGravity(Gravity.CENTER);
-            chip.setMaxLines(1);
-            LinearLayout.LayoutParams params = weighted(dp(44));
-            if (i % perLine < perLine - 1) params.setMarginEnd(dp(6));
-            line.addView(chip, params);
+    private final class Page {
+        final int id;
+        final String title, icon, note;
+        final boolean seen;
+        final List<Block> blocks = new ArrayList<>();
+        PageView view;
+
+        Page(int id, String title, String icon, boolean seen, String note) {
+            this.id = id;
+            this.title = title;
+            this.icon = icon;
+            this.seen = seen;
+            this.note = note;
         }
     }
 
-    private void lookRow(LinearLayout group) {
-        LinearLayout row = addRow(group, "row_light_looks", false, 14, 16);
-        row.setPadding(dp(14), dp(14), dp(14), dp(14));
-        lookNote = newText("", 13, COLOR_ON_VARIANT, null);
-        LinearLayout.LayoutParams noteParams = linear(MATCH, WRAP);
-        noteParams.setMarginStart(dp(6));
-        row.addView(lookNote, noteParams);
-        LinearLayout line = null;
-        for (int i = 0; i < LOOK_NAMES.length; i++) {
-            if (i % 3 == 0) {
-                line = newLinear(true);
-                LinearLayout.LayoutParams lineParams = linear(MATCH, WRAP);
-                lineParams.topMargin = dp(i == 0 ? 12 : 8);
-                row.addView(line, lineParams);
-            }
-            LinearLayout card = newLinear(false);
-            card.setPadding(dp(5), dp(5), dp(5), dp(8));
-            LookPicture picture = new LookPicture(this, i);
-            card.addView(picture, linear(MATCH, WRAP));
-            TextView label = newText(LOOK_NAMES[i], 13, COLOR_ON_VARIANT, mediumFont);
-            label.setGravity(Gravity.CENTER);
-            label.setMaxLines(1);
-            LinearLayout.LayoutParams labelParams = linear(MATCH, WRAP);
-            labelParams.topMargin = dp(7);
-            card.addView(label, labelParams);
-            card.setContentDescription(LOOK_NAMES[i] + " look");
-            LinearLayout.LayoutParams params = weighted(WRAP);
-            if (i % 3 < 2) params.setMarginEnd(dp(8));
-            line.addView(card, params);
-            lookLabels[i] = label;
-            lookChips[i] = new ChipStyle(card, COLOR_HIGH, COLOR_PRIMARY_CONTAINER, 0, 0, dp(16), dp(16), dp(2), COLOR_PRIMARY);
-            final int index = i;
-            card.setOnClickListener(v -> useLook(index));
+    private final class Spec {
+        final String name, title;
+        final int kind;
+        final Block block;
+        String note, value = "", words = "", icon;
+        String[] options, keyNames;
+        Runnable[] keyRuns;
+        boolean[] keyOn;
+        int[] colors;
+        Setting setting;
+        Runnable go;
+        int tone;
+        Bitmap picture;
+        boolean pictured, big;
+        Check need;
+        Spec owner;
+        boolean shown = true, usable = true;
+        String usual;
+        final List<Row> rows = new ArrayList<>(2);
+        String[] findTitle, findWords, findMore;
+
+        Spec(Block block, int kind, String name, String title, String note) {
+            this.block = block;
+            this.kind = kind;
+            this.name = name;
+            this.title = title;
+            this.note = note;
+            this.usual = note;
+            block.specs.add(this);
+            specs.put(name, this);
+            allSpecs.add(this);
         }
-        lightRowViews.add(row);
+
+        Spec words(String words) {
+            this.words = words;
+            return this;
+        }
+
+        Spec tone(int tone) {
+            this.tone = tone;
+            return this;
+        }
+
+        Spec go(Runnable go) {
+            this.go = go;
+            return this;
+        }
+
+        Spec icon(String icon) {
+            this.icon = icon;
+            return this;
+        }
+
+        Spec need(Spec owner, Check need) {
+            this.owner = owner;
+            this.need = need;
+            return this;
+        }
+
+        void say(String text) {
+            if (text == null ? note == null : text.equals(note)) return;
+            note = text;
+            for (Row row : rows) row.stale();
+        }
+
+        void show(String text) {
+            if (text.equals(value)) return;
+            value = text;
+            for (Row row : rows) row.stale();
+        }
+
+        void usable(boolean on, String why) {
+            if (usable == on) return;
+            usable = on;
+            say(on ? usual : why);
+            for (Row row : rows) row.invalidate();
+        }
+
+        void sync(boolean animate) {
+            for (Row row : rows) row.sync(animate);
+        }
+
+        Row make() {
+            Row row = kind == TOGGLE ? new ToggleRow(this) : kind == SLIDER ? new SliderRow(this) : kind == CHOICE || kind == SWATCH ? new ChoiceRow(this)
+                    : kind == LOOKS ? new LooksRow(this) : kind == KEYS ? new KeysRow(this) : new TextRow(this);
+            rows.add(row);
+            row.sync(false);
+            return row;
+        }
     }
 
-    private final class LookPicture extends View {
-        private final int look;
-        private Bitmap picture;
+    private final Map<String, Spec> specs = new HashMap<>();
+    private final List<Spec> allSpecs = new ArrayList<>();
+    private final Page[] pageList = new Page[PAGE_COUNT];
+    private Page building;
+    private Block blocking;
 
-        LookPicture(Context context, int look) {
-            super(context);
-            this.look = look;
-            setBackground(rounded(COLOR_HIGH, dp(12)));
-            setClipToOutline(true);
+    private Spec row(String name) {
+        Spec spec = specs.get(name);
+        if (spec == null) throw new IllegalStateException("Missing settings row " + name);
+        return spec;
+    }
+
+    private void page(int id, String title, String icon, boolean seen, String note) {
+        building = pageList[id] = new Page(id, title, icon, seen, note);
+    }
+
+    private void block(String title) {
+        blocking = new Block(building, title);
+        building.blocks.add(blocking);
+    }
+
+    private Spec toggle(String name, String title, String note, String words) {
+        return new Spec(blocking, TOGGLE, name, title, note).words(words);
+    }
+
+    private Spec slider(String name, String title, String note, String words) {
+        return new Spec(blocking, SLIDER, name, title, note).words(words);
+    }
+
+    private Spec choice(String name, String title, String note, String words, String... options) {
+        Spec spec = new Spec(blocking, CHOICE, name, title, note).words(words);
+        spec.options = options;
+        return spec;
+    }
+
+    private Spec value(String name, String title, String note, String words) {
+        return new Spec(blocking, VALUE, name, title, note).words(words);
+    }
+
+    private Spec action(String name, String title, String note, String words) {
+        return new Spec(blocking, ACTION, name, title, note).words(words);
+    }
+
+    private Spec info(String name, String title, String note) {
+        return new Spec(blocking, INFO, name, title, note);
+    }
+
+    private float sp(float size) {
+        return size * getResources().getDisplayMetrics().scaledDensity * textScale;
+    }
+
+    private float textScale = 1f;
+    private int px;
+    private Typeface plainFace, boldFace;
+
+    private abstract class Row extends View {
+        final Spec spec;
+        final Paint paint = new Paint(), title = new Paint(Paint.ANTI_ALIAS_FLAG), small = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Flap.Spring press = new Flap.Spring(700f, 40f, 0.004f), ring = new Flap.Spring(620f, 26f, 0.004f);
+        final int slop = ViewConfiguration.get(SettingsActivity.this).getScaledTouchSlop();
+        String[] titleLines = {}, noteLines = {}, extraLines = {};
+        String crumb, extra, mark;
+        Runnable crumbGo;
+        boolean extraGood, first = true, held, stale = true, changed, unfair;
+        float textTall, fullTall, open = 1f, downX, downY, crumbTall, tagTall;
+        long before, flashAt;
+        private int madeFor = -1;
+        private ValueAnimator opening;
+
+        Row(Spec spec) {
+            super(SettingsActivity.this);
+            this.spec = spec;
+            title.setTypeface(plainFace);
+            small.setTypeface(plainFace);
+            setFocusable(true);
+            setClickable(true);
+        }
+
+        void stale() {
+            stale = true;
+            describe();
+            requestLayout();
+            invalidate();
+        }
+
+        void describe() {
+            String now = status();
+            setContentDescription(spec.title + (now.isEmpty() ? "" : ", " + now) + (spec.note == null ? "" : ". " + spec.note));
+        }
+
+        String status() {
+            return spec.setting == null ? spec.value : spec.setting.describe();
+        }
+
+        void sync(boolean animate) {
+            boolean was = changed, wasUnfair = unfair;
+            changed = spec.setting != null && !spec.setting.capture().equals(spec.setting.defaultObject());
+            unfair = spec.setting != null && spoils(spec.setting);
+            if (was != changed || wasUnfair != unfair) stale = true;
+            describe();
+            if (stale) requestLayout();
+            invalidate();
+        }
+
+        float side() {
+            return 0f;
+        }
+
+        float below(float wide) {
+            return 0f;
+        }
+
+        void act() {
+        }
+
+        void tap(float x, float y) {
+            act();
+        }
+
+        boolean nudge(int way) {
+            return false;
+        }
+
+        boolean undoable() {
+            return changed && spec.kind != TOGGLE && spec.usable;
+        }
+
+        float pad() {
+            return dp(15);
         }
 
         @Override
-        protected void onMeasure(int widthSpec, int heightSpec) {
-            int wide = MeasureSpec.getSize(widthSpec);
-            setMeasuredDimension(wide, Math.min(dp(120), Math.round(wide * 0.74f)));
+        protected void onMeasure(int wideSpec, int tallSpec) {
+            int wide = MeasureSpec.getSize(wideSpec);
+            if (stale || wide != madeFor) {
+                stale = false;
+                madeFor = wide;
+                arrange(wide);
+            }
+            setMeasuredDimension(wide, Math.max(1, Math.round(fullTall * open)));
+        }
+
+        void arrange(int wide) {
+            title.setTextSize(sp(16.5f));
+            small.setTextSize(sp(13.5f));
+            float room = wide - 2f * pad() - side() - (side() > 0f ? dp(12) : 0f), head = room - (undoable() ? dp(34) : 0f);
+            titleLines = Flap.wrap(spec.title, title, Math.max(dp(60), head));
+            noteLines = spec.note == null || spec.note.isEmpty() ? new String[0] : Flap.wrap(spec.note, small, Math.max(dp(60), room));
+            extraLines = extra == null ? new String[0] : Flap.wrap(extra, small, Math.max(dp(60), room));
+            crumbTall = crumb == null ? 0f : small.getTextSize() * 1.5f;
+            tagTall = unfair ? small.getTextSize() * 1.75f : 0f;
+            textTall = crumbTall + titleLines.length * lineTall(title) + (noteLines.length + extraLines.length) * lineTall(small) + tagTall
+                    + (noteLines.length + extraLines.length > 0 ? dp(3) : 0f);
+            float under = below(wide);
+            fullTall = Math.max(dp(under > 0f ? 0 : 60), textTall + dp(24)) + under;
+        }
+
+        float lineTall(Paint paint) {
+            return paint.getTextSize() * 1.28f;
+        }
+
+        float head() {
+            return below(getWidth()) > 0f ? dp(12) : (fullTall - textTall) / 2f;
+        }
+
+        float tick() {
+            long now = SystemClock.uptimeMillis();
+            float time = Math.max(0f, Math.min(0.04f, (now - before) / 1000f));
+            before = now;
+            return time;
+        }
+
+        void reveal(final boolean show, boolean animate) {
+            if (opening != null) opening.cancel();
+            opening = null;
+            if (!animate || Flap.calm || !isShown() && getVisibility() == VISIBLE) {
+                open = 1f;
+                setAlpha(1f);
+                setVisibility(show ? VISIBLE : GONE);
+                requestLayout();
+                return;
+            }
+            if (show && getVisibility() != VISIBLE) {
+                open = 0f;
+                setVisibility(VISIBLE);
+            }
+            opening = ValueAnimator.ofFloat(open, show ? 1f : 0f);
+            opening.setDuration(210L);
+            opening.setInterpolator(new DecelerateInterpolator(1.8f));
+            opening.addUpdateListener(animation -> {
+                open = (Float) animation.getAnimatedValue();
+                setAlpha(open * open);
+                requestLayout();
+                if (!show && open <= 0.001f) setVisibility(GONE);
+            });
+            opening.start();
+        }
+
+        void flash() {
+            flashAt = SystemClock.uptimeMillis();
+            invalidate();
         }
 
         @Override
         protected void onDraw(Canvas canvas) {
-            if (getWidth() <= 0 || getHeight() <= 0) return;
-            if (picture == null || picture.getWidth() != getWidth() || picture.getHeight() != getHeight()) {
-                try {
-                    picture = previewView.lookPicture(look, lookValues(look), getWidth(), getHeight());
-                } catch (RuntimeException | OutOfMemoryError e) {
-                    picture = null;
+            float time = tick(), wide = getWidth(), tall = fullTall;
+            press.to = held ? 1f : 0f;
+            ring.to = isFocused() && !isInTouchMode() ? 1f : 0f;
+            boolean moving = press.step(time) | ring.step(time);
+            if (!first) Flap.bar(canvas, pad(), 0f, wide - pad(), px, Flap.LINE, paint);
+            if (press.at > 0.01f || isHovered()) Flap.plate(canvas, 3f * px, 3f * px, wide - 3f * px, tall - 3f * px, 2, px, Flap.fade(0xFFFFC632, 0.10f + 0.16f * press.at), paint);
+            if (flashAt > 0L) {
+                float age = (SystemClock.uptimeMillis() - flashAt) / 1500f;
+                if (age < 1f) {
+                    float beat = (0.5f + 0.5f * (float) Math.cos(age * Math.PI * 5f)) * (1f - age);
+                    Flap.plate(canvas, 3f * px, 3f * px, wide - 3f * px, tall - 3f * px, 2, px, Flap.fade(Flap.GOLD, 0.2f + 0.6f * beat), paint);
+                    moving = true;
+                } else {
+                    flashAt = 0L;
                 }
             }
-            if (picture != null) canvas.drawBitmap(picture, 0f, 0f, null);
+            drawText(canvas);
+            moving |= drawControl(canvas, time);
+            if (ring.at > 0.02f) {
+                float out = (1f - ring.at) * dp(6);
+                Flap.brackets(canvas, 2f * px + out, 2f * px + out, wide - 2f * px - out, tall - 2f * px - out, px, paint);
+            }
+            if (moving) postInvalidateOnAnimation();
         }
+
+        abstract boolean drawControl(Canvas canvas, float time);
+
+        float textLeft() {
+            return pad();
+        }
+
+        int titleInk() {
+            return !spec.usable ? Flap.FAINT : spec.tone == Flap.BAD ? 0xFFC8402A : Flap.INK;
+        }
+
+        void drawText(Canvas canvas) {
+            float x = textLeft(), y = head();
+            if (crumb != null) {
+                small.setColor(Flap.RUST);
+                canvas.drawText(crumb, x, y + small.getTextSize() * 0.95f, small);
+                float after = x + small.measureText(crumb) + dp(9);
+                Flap.stamp(canvas, "next", Flap.RUST, after, y + small.getTextSize() * 0.62f, Math.max(1, Math.round(dp(1))), paint);
+                y += crumbTall;
+            }
+            for (int i = 0; i < titleLines.length; i++) {
+                float base = y + title.getTextSize();
+                if (mark != null) mark(canvas, titleLines[i], x, base);
+                title.setColor(titleInk());
+                canvas.drawText(titleLines[i], x, base, title);
+                y += lineTall(title);
+            }
+            if (undoable()) {
+                float at = x + title.measureText(titleLines[titleLines.length - 1]) + dp(17);
+                Flap.stamp(canvas, "undo", Flap.RUST, at, y - lineTall(title) * 0.52f, Math.round(dp(1.6f)), paint);
+            }
+            if (noteLines.length + extraLines.length > 0) y += dp(3);
+            small.setColor(spec.usable ? Flap.SOFT : Flap.FAINT);
+            for (String line : noteLines) {
+                canvas.drawText(line, x, y + small.getTextSize() * 0.95f, small);
+                y += lineTall(small);
+            }
+            small.setColor(extraGood ? 0xFF3F7F30 : Flap.RUST);
+            for (String line : extraLines) {
+                canvas.drawText(line, x, y + small.getTextSize() * 0.95f, small);
+                y += lineTall(small);
+            }
+            if (unfair) {
+                float size = small.getTextSize();
+                small.setTextSize(size * 0.88f);
+                float wide = small.measureText("SCORES WON'T POST") + dp(14), top = y + dp(3);
+                Flap.plate(canvas, x, top, x + wide, top + size * 1.4f, 2, px, 0xFFF9D3BF, paint);
+                small.setColor(0xFFB23A1C);
+                canvas.drawText("SCORES WON'T POST", x + dp(7), top + size * 1.02f, small);
+                small.setTextSize(size);
+            }
+        }
+
+        private void mark(Canvas canvas, String line, float x, float base) {
+            String low = searchable(line);
+            for (String word : mark.split(" ")) {
+                int at = word.isEmpty() ? -1 : low.indexOf(word);
+                if (at < 0) continue;
+                float left = x + title.measureText(line, 0, at), right = left + title.measureText(line, at, Math.min(line.length(), at + word.length()));
+                Flap.plate(canvas, left - px, base - title.getTextSize() * 0.86f, right + px, base + title.getTextSize() * 0.22f, 1, px, 0xFFFFDF7A, paint);
+            }
+        }
+
+        private boolean overUndo(float x, float y) {
+            if (!undoable()) return false;
+            float at = textLeft() + title.measureText(titleLines[titleLines.length - 1]) + dp(17), middle = head() + crumbTall + lineTall(title) * (titleLines.length - 0.5f);
+            return Math.abs(x - at) < dp(22) && Math.abs(y - middle) < dp(22);
+        }
+
+        boolean drag(MotionEvent event) {
+            return false;
+        }
+
+        boolean dragging() {
+            return false;
+        }
+
+        void grab(float x, float y) {
+        }
+
+        void letGo() {
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            float x = event.getX(), y = event.getY();
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = x;
+                    downY = y;
+                    held = true;
+                    grab(x, y);
+                    invalidate();
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (drag(event)) {
+                        held = false;
+                    } else if (held && (Math.abs(x - downX) > slop || Math.abs(y - downY) > slop)) {
+                        held = false;
+                        letGo();
+                    }
+                    invalidate();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    boolean tapped = held && !dragging();
+                    held = false;
+                    letGo();
+                    invalidate();
+                    if (!tapped) return true;
+                    if (crumbGo != null && y < head() + crumbTall + dp(2)) {
+                        feel().play(Feel.TICK);
+                        crumbGo.run();
+                    } else if (overUndo(x, y)) {
+                        undo();
+                    } else {
+                        tap(x, y);
+                    }
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    held = false;
+                    letGo();
+                    invalidate();
+                    return true;
+                default:
+                    return true;
+            }
+        }
+
+        void undo() {
+            Setting setting = spec.setting;
+            setting.reset();
+            spec.sync(true);
+            feel().play(Feel.CONFIRM);
+            onUserChange(setting);
+        }
+
+        @Override
+        public boolean performClick() {
+            super.performClick();
+            act();
+            return true;
+        }
+
+        @Override
+        public boolean onKeyDown(int code, KeyEvent event) {
+            if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER || code == KeyEvent.KEYCODE_SPACE || code == KeyEvent.KEYCODE_BUTTON_A) {
+                if (event.getRepeatCount() == 0) act();
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_LEFT && nudge(-1) || code == KeyEvent.KEYCODE_DPAD_RIGHT && nudge(1)) return true;
+            if ((code == KeyEvent.KEYCODE_DEL || code == KeyEvent.KEYCODE_BUTTON_X) && undoable()) {
+                undo();
+                return true;
+            }
+            return super.onKeyDown(code, event);
+        }
+
+        @Override
+        protected void onFocusChanged(boolean gain, int direction, Rect from) {
+            super.onFocusChanged(gain, direction, from);
+            invalidate();
+        }
+
+        @Override
+        public void onHoverChanged(boolean hovered) {
+            super.onHoverChanged(hovered);
+            invalidate();
+        }
+    }
+
+    private final class ToggleRow extends Row {
+        private final Flap.Spring knob = new Flap.Spring(420f, 27f, 0.003f);
+        private long lit;
+
+        ToggleRow(Spec spec) {
+            super(spec);
+        }
+
+        @Override
+        float side() {
+            return dp(58);
+        }
+
+        private boolean on() {
+            return spec.setting != null && ((ToggleSetting) spec.setting).value;
+        }
+
+        @Override
+        void sync(boolean animate) {
+            super.sync(animate);
+            float to = on() ? 1f : 0f;
+            if (!animate || !isShown()) {
+                knob.jump(to);
+            } else if (knob.to != to) {
+                knob.to = to;
+                if (to > 0f) lit = SystemClock.uptimeMillis();
+            }
+        }
+
+        @Override
+        void act() {
+            if (!spec.usable) return;
+            ToggleSetting setting = (ToggleSetting) spec.setting;
+            setting.value = !setting.value;
+            spec.sync(true);
+            onUserChange(setting);
+        }
+
+        @Override
+        public CharSequence getAccessibilityClassName() {
+            return "android.widget.Switch";
+        }
+
+        @Override
+        boolean drawControl(Canvas canvas, float time) {
+            boolean moving = knob.step(time);
+            float wide = dp(56), tall = dp(30), left = getWidth() - pad() - wide, top = head() + textTall / 2f - tall / 2f;
+            if (below(getWidth()) <= 0f) top = fullTall / 2f - tall / 2f;
+            moving |= drawSwitch(canvas, paint, left, top, wide, tall, knob, press.at, spec.usable, lit);
+            return moving;
+        }
+    }
+
+    private boolean drawSwitch(Canvas canvas, Paint paint, float left, float top, float wide, float tall, Flap.Spring knob, float press, boolean usable, long lit) {
+        float on = Math.max(0f, Math.min(1f, knob.at));
+        int line = usable ? Flap.INK : Flap.FAINT;
+        int body = Flap.mix(Flap.GROOVE, 0xFF6CC24A, on), light = Flap.mix(0xFFBDB07A, 0xFFB4F07C, on), low = Flap.mix(0xFFDCD19C, 0xFF3F8F35, on);
+        Flap.plate(canvas, left, top + 2f * px, left + wide, top + tall - px, 4, px, line, paint);
+        Flap.plate(canvas, left + px, top + 3f * px, left + wide - px, top + tall - 2f * px, 3, px, body, paint);
+        Flap.bar(canvas, left + 3f * px, top + 3f * px, left + wide - 3f * px, top + 5f * px, light, paint);
+        Flap.bar(canvas, left + 3f * px, top + tall - 4f * px, left + wide - 3f * px, top + tall - 2f * px, low, paint);
+        int cell = Math.max(1, Math.round(dp(1.3f)));
+        float middle = top + tall / 2f + px / 2f;
+        if (on > 0.15f) Flap.stamp(canvas, "tick", Flap.fade(Flap.WHITE, Math.round(on * 8f) / 8f), left + wide * 0.28f, middle, cell, paint);
+        if (on < 0.85f) Flap.stamp(canvas, "minus", Flap.fade(0xFF8F8050, Math.round((1f - on) * 8f) / 8f), left + wide * 0.74f, middle, cell, paint);
+        paint.setColor(Flap.INK);
+        float size = tall - px, stretch = Math.min(dp(9), Math.abs(knob.speed) * dp(0.9f)) + press * dp(3), reach = wide - size;
+        float x = left + reach * Math.max(-0.04f, Math.min(1.04f, knob.at)), start = x - (knob.at > 0.5f ? stretch : 0f), end = start + size + stretch;
+        start = Math.max(left - px, start);
+        end = Math.min(left + wide + px, end);
+        Flap.plate(canvas, start, top, end, top + tall + px, 3, px, line, paint);
+        Flap.plate(canvas, start + px, top + px, end - px, top + tall, 2, px, usable ? 0xFFE3D9AE : 0xFFEAE2C0, paint);
+        Flap.plate(canvas, start + px, top + px, end - px, top + tall - 2f * px, 2, px, usable ? Flap.WHITE : 0xFFF4EDD0, paint);
+        float grip = (start + end) / 2f;
+        for (int i = -1; i <= 1; i++) Flap.bar(canvas, grip + i * 3f * px - px / 2f, top + tall * 0.34f, grip + i * 3f * px + px / 2f, top + tall * 0.64f, Flap.mix(0xFFD5C99A, 0xFF6CC24A, on), paint);
+        float age = lit == 0L ? 1f : (SystemClock.uptimeMillis() - lit) / 480f;
+        if (age >= 1f || Flap.calm) return false;
+        for (int i = 0; i < 8; i++) {
+            double way = i * Math.PI / 4.0 + 0.3;
+            float out = dp(13) + dp(15) * Flap.ease(age), sx = left + wide - size / 2f + (float) Math.cos(way) * out, sy = middle + (float) Math.sin(way) * out * 0.8f, bit = (i % 2 == 0 ? 2f : 1.3f) * px * (1f - age);
+            Flap.bar(canvas, sx - bit, sy - bit, sx + bit, sy + bit, i % 2 == 0 ? Flap.GOLD : 0xFF7CD25A, paint);
+        }
+        return true;
+    }
+
+    private static final int NOWHERE = 0, TRACK = 1, LESS = 2, MORE = 3, PLATE = 4;
+
+    private final class SliderRow extends Row {
+        private final Flap.Spring spot = new Flap.Spring(900f, 52f, 0.0008f), grip = new Flap.Spring(560f, 24f, 0.004f), pop = new Flap.Spring(560f, 16f, 0.004f);
+        private int zone;
+        private float offset;
+        private boolean sliding, repeated;
+        private final Runnable again = new Runnable() {
+            @Override
+            public void run() {
+                if (!held || zone != LESS && zone != MORE) return;
+                repeated = true;
+                step(zone == LESS ? -1 : 1);
+                postDelayed(this, 65L);
+            }
+        };
+
+        SliderRow(Spec spec) {
+            super(spec);
+            pop.jump(1f);
+        }
+
+        private NumberSetting setting() {
+            return (NumberSetting) spec.setting;
+        }
+
+        @Override
+        float side() {
+            if (spec.setting == null) return dp(64);
+            small.setTextSize(sp(15f));
+            float need = Math.max(small.measureText(status()), small.measureText("0.95x")) + dp(20);
+            small.setTextSize(sp(13.5f));
+            return Math.max(dp(62), need);
+        }
+
+        @Override
+        float below(float wide) {
+            return dp(50);
+        }
+
+        @Override
+        void sync(boolean animate) {
+            super.sync(animate);
+            if (spec.setting == null) return;
+            float to = setting().fraction();
+            if (!animate || !isShown()) spot.jump(to);
+            else spot.to = to;
+        }
+
+        private float trackLeft() {
+            return pad() + dp(48);
+        }
+
+        private float trackRight() {
+            return getWidth() - pad() - dp(48);
+        }
+
+        private float trackY() {
+            return fullTall - dp(29);
+        }
+
+        @Override
+        void grab(float x, float y) {
+            repeated = false;
+            sliding = false;
+            zone = NOWHERE;
+            if (!spec.usable) return;
+            if (Math.abs(y - trackY()) < dp(24)) {
+                zone = x < trackLeft() - dp(6) ? LESS : x > trackRight() + dp(6) ? MORE : TRACK;
+                if (zone == TRACK) {
+                    float thumb = trackLeft() + (trackRight() - trackLeft()) * spot.at;
+                    offset = Math.abs(x - thumb) < dp(26) ? thumb - x : 0f;
+                } else {
+                    postDelayed(again, 360L);
+                }
+            } else if (x > getWidth() - pad() - side() - dp(6) && y < head() + dp(40)) {
+                zone = PLATE;
+            }
+        }
+
+        @Override
+        boolean drag(MotionEvent event) {
+            if (zone != TRACK) return false;
+            float x = event.getX(), dx = Math.abs(x - downX), dy = Math.abs(event.getY() - downY);
+            if (!sliding) {
+                if (dx < slop * 0.7f || dx < dy) return false;
+                sliding = true;
+                downX = x;
+                if (offset == 0f) offset = 0.001f;
+                getParent().requestDisallowInterceptTouchEvent(true);
+                feel().play(Feel.PRESS);
+            }
+            place(x + offset);
+            return true;
+        }
+
+        @Override
+        boolean dragging() {
+            return sliding;
+        }
+
+        @Override
+        void letGo() {
+            removeCallbacks(again);
+            if (sliding) {
+                sliding = false;
+                spot.to = setting().fraction();
+                settle();
+            }
+        }
+
+        private void place(float x) {
+            float to = Math.max(0f, Math.min(1f, (x - trackLeft()) / Math.max(1f, trackRight() - trackLeft())));
+            NumberSetting setting = setting();
+            if (setting.slide(to)) {
+                pop.at = 1.1f;
+                spec.sync(true);
+                feelSlider(setting.isDefault());
+                onUserSlide(setting);
+            }
+            spot.to = sliding ? to : setting.fraction();
+            invalidate();
+        }
+
+        private void step(int way) {
+            NumberSetting setting = setting();
+            if (!setting.nudge(way)) {
+                feel().play(Feel.REJECT);
+                return;
+            }
+            pop.at = 1.14f;
+            spec.sync(true);
+            feelSlider(true);
+            onUserSlide(setting);
+            settle();
+        }
+
+        @Override
+        void act() {
+            if (spec.usable) showNumberDialog(setting());
+        }
+
+        @Override
+        void tap(float x, float y) {
+            if (!spec.usable) return;
+            if (zone == TRACK) {
+                offset = 0f;
+                place(x);
+                settle();
+            } else if (zone == LESS || zone == MORE) {
+                if (!repeated) step(zone == LESS ? -1 : 1);
+            } else if (zone == PLATE) {
+                act();
+            }
+        }
+
+        @Override
+        boolean nudge(int way) {
+            if (!spec.usable) return false;
+            step(way);
+            return true;
+        }
+
+        @Override
+        boolean drawControl(Canvas canvas, float time) {
+            grip.to = sliding ? 1f : held && zone == TRACK ? 0.5f : 0f;
+            boolean moving = spot.step(time) | grip.step(time) | pop.step(time), on = spec.usable;
+            float wide = getWidth(), y = trackY(), left = trackLeft(), right = trackRight();
+            float plateWide = side(), plateLeft = wide - pad() - plateWide, plateTop = head() + crumbTall - dp(3), plateTall = Math.max(dp(28), sp(15f) * 1.7f);
+            canvas.save();
+            canvas.scale(pop.at, pop.at, plateLeft + plateWide / 2f, plateTop + plateTall / 2f);
+            Flap.framed(canvas, plateLeft, plateTop, plateLeft + plateWide, plateTop + plateTall, 2, px, on ? Flap.INK : Flap.FAINT, held && zone == PLATE ? Flap.PALE_GOLD : changed ? 0xFFFFEFB8 : Flap.WHITE, paint);
+            small.setTextSize(sp(15f));
+            small.setColor(on ? Flap.INK : Flap.FAINT);
+            small.setTextAlign(Paint.Align.CENTER);
+            canvas.drawText(status(), plateLeft + plateWide / 2f, plateTop + plateTall / 2f + sp(15f) * 0.34f, small);
+            small.setTextAlign(Paint.Align.LEFT);
+            small.setTextSize(sp(13.5f));
+            canvas.restore();
+
+            float key = dp(36);
+            for (int way = 0; way < 2; way++) {
+                float x = way == 0 ? pad() : wide - pad() - key;
+                boolean down = held && zone == (way == 0 ? LESS : MORE), can = on && (way == 0 ? spot.to > 0.0001f : spot.to < 0.9999f);
+                Flap.slab(canvas, x, y - key / 2f, x + key, y + key / 2f, down ? 1f : 0f, Flap.PLAIN, can, px, paint);
+                Flap.stamp(canvas, way == 0 ? "minus" : "plus", can ? Flap.INK : 0xFFC9BC94, x + key / 2f, y - px + (down ? 2f * px : 0f), Math.round(dp(1.5f)), paint);
+            }
+
+            float half = dp(8), at = left + (right - left) * Math.max(0f, Math.min(1f, spot.at));
+            int line = on ? Flap.INK : Flap.FAINT;
+            Flap.framed(canvas, left - dp(6), y - half, right + dp(6), y + half, 2, px, line, on ? Flap.GROOVE : 0xFFE3DAB4, paint);
+            Flap.bar(canvas, left - dp(4), y - half + px, right + dp(4), y - half + 2f * px, on ? 0xFFB9AC74 : 0xFFD6CBA0, paint);
+            NumberSetting setting = setting();
+            float usual = setting.fractionOf(setting.defaultValue);
+            if (usual >= 0f && usual <= 1f) {
+                float mark = left + (right - left) * usual;
+                Flap.bar(canvas, mark - px, y + half + 2f * px, mark + px, y + half + 5f * px, setting.isDefault() ? Flap.LEAF : 0xFFB0A070, paint);
+            }
+            if (at > left - dp(4)) {
+                float from = left - dp(6) + px;
+                Flap.bar(canvas, from, y - half + px, at, y + half - px, on ? 0xFF73BF2E : 0xFFC9D6A0, paint);
+                Flap.bar(canvas, from, y - half + px, at, y - half + 2f * px, on ? 0xFF9CE659 : 0xFFDCE6BC, paint);
+                Flap.bar(canvas, from, y - half + 2f * px, at, y - half + 3f * px, on ? 0xFFE4FD8B : 0xFFE9F2CC, paint);
+                Flap.bar(canvas, from, y + half - 3f * px, at, y + half - px, on ? 0xFF558022 : 0xFFB2C084, paint);
+            }
+            float capWide = dp(8) + dp(1.5f) * grip.at, capTall = dp(14) + dp(3) * grip.at;
+            float l = at - capWide, r = at + capWide, t = y - capTall, b = y + capTall;
+            Flap.plate(canvas, l, t, r, b, 1, px, line, paint);
+            Flap.bar(canvas, l + px, t + px, r - px, b - px, on ? 0xFF73BF2E : 0xFFC9D6A0, paint);
+            Flap.bar(canvas, l + px, t + px, r - px, t + 2f * px, on ? 0xFF9CE659 : 0xFFDCE6BC, paint);
+            Flap.bar(canvas, l + px, t + 2f * px, r - px, t + 5f * px, on ? 0xFFE4FD8B : 0xFFE9F2CC, paint);
+            Flap.bar(canvas, l + px, b - 5f * px, r - px, b - px, on ? 0xFF558022 : 0xFFB2C084, paint);
+            return moving;
+        }
+    }
+
+    private final class ChoiceRow extends Row {
+        private final Flap.Spring x = new Flap.Spring(520f, 36f, 0.2f), y = new Flap.Spring(520f, 36f, 0.2f), w = new Flap.Spring(520f, 40f, 0.2f), pop = new Flap.Spring(560f, 17f, 0.004f);
+        private float[] left, top, wide;
+        private float tall, under;
+        private int pressed = -1;
+        private boolean placed;
+
+        ChoiceRow(Spec spec) {
+            super(spec);
+            pop.jump(1f);
+        }
+
+        private ChoiceSetting setting() {
+            return (ChoiceSetting) spec.setting;
+        }
+
+        private int chosen() {
+            return spec.setting == null ? 0 : Math.max(0, setting().indexOf(setting().value));
+        }
+
+        private boolean swatch() {
+            return spec.kind == SWATCH;
+        }
+
+        @Override
+        float side() {
+            return swatch() ? dp(84) : 0f;
+        }
+
+        @Override
+        float below(float across) {
+            lay(across);
+            return under;
+        }
+
+        private void lay(float across) {
+            int count = spec.options.length;
+            float room = across - 2f * pad(), gap = dp(6);
+            if (left == null) {
+                left = new float[count];
+                top = new float[count];
+                wide = new float[count];
+            }
+            tall = swatch() ? dp(38) : Math.max(dp(40), sp(15f) * 2.2f);
+            title.setTextSize(sp(15f));
+            float widest = 0f;
+            for (String option : spec.options) widest = Math.max(widest, title.measureText(option) + dp(13));
+            title.setTextSize(sp(16.5f));
+            int per = swatch() ? Math.min(count, room > dp(420) ? 8 : 5) : Math.max(1, Math.min(count, (int) ((room + gap) / (widest + gap))));
+            if (!swatch() && per < count && per > 1) {
+                int lines = (count + per - 1) / per;
+                per = Math.min(per, (count + lines - 1) / lines);
+            }
+            float each = (room - gap * (per - 1)) / per;
+            for (int i = 0; i < count; i++) {
+                left[i] = pad() + i % per * (each + gap);
+                top[i] = i / per * (tall + gap);
+                wide[i] = each;
+            }
+            under = (count + per - 1) / per * (tall + gap) + dp(8);
+        }
+
+        private float start() {
+            return fullTall - under - dp(1);
+        }
+
+        @Override
+        void sync(boolean animate) {
+            super.sync(animate);
+            if (left == null) return;
+            aim(animate && isShown() && placed);
+        }
+
+        private void aim(boolean glide) {
+            int at = chosen();
+            if (!glide) {
+                x.jump(left[at]);
+                y.jump(top[at]);
+                w.jump(wide[at]);
+            } else if (x.to != left[at] || y.to != top[at]) {
+                x.to = left[at];
+                y.to = top[at];
+                w.to = wide[at];
+                pop.at = 0.9f;
+            }
+            placed = true;
+        }
+
+        @Override
+        void arrange(int across) {
+            super.arrange(across);
+            aim(false);
+        }
+
+        private int over(float px, float py) {
+            for (int i = 0; i < left.length; i++) if (px >= left[i] - dp(3) && px <= left[i] + wide[i] + dp(3) && py >= start() + top[i] - dp(3) && py <= start() + top[i] + tall + dp(3)) return i;
+            return -1;
+        }
+
+        @Override
+        void grab(float px, float py) {
+            pressed = spec.usable ? over(px, py) : -1;
+        }
+
+        @Override
+        void letGo() {
+        }
+
+        @Override
+        void tap(float px, float py) {
+            int at = over(px, py);
+            if (at >= 0) choose(at);
+        }
+
+        private void choose(int at) {
+            if (!spec.usable || at == chosen()) return;
+            ChoiceSetting setting = setting();
+            setting.value = setting.values[at];
+            spec.sync(true);
+            onUserChange(setting);
+        }
+
+        @Override
+        void act() {
+            choose((chosen() + 1) % spec.options.length);
+        }
+
+        @Override
+        boolean nudge(int way) {
+            int next = chosen() + way;
+            if (!spec.usable || next < 0 || next >= spec.options.length) return spec.usable;
+            choose(next);
+            return true;
+        }
+
+        @Override
+        boolean drawControl(Canvas canvas, float time) {
+            boolean moving = x.step(time) | y.step(time) | w.step(time) | pop.step(time), on = spec.usable;
+            float from = start();
+            int at = chosen();
+            if (swatch()) {
+                float plate = side(), l = getWidth() - pad() - plate, t = head() + crumbTall - dp(3), high = Math.max(dp(28), sp(14f) * 1.8f);
+                Flap.framed(canvas, l, t, l + plate, t + high, 2, px, on ? Flap.INK : Flap.FAINT, Flap.WHITE, paint);
+                small.setColor(on ? Flap.INK : Flap.FAINT);
+                small.setTextAlign(Paint.Align.CENTER);
+                canvas.drawText(spec.options[at], l + plate / 2f, t + high / 2f + small.getTextSize() * 0.34f, small);
+                small.setTextAlign(Paint.Align.LEFT);
+                for (int i = 0; i < left.length; i++) {
+                    boolean picked = i == at;
+                    float grow = picked ? dp(2) * pop.at : held && pressed == i ? -dp(2) : 0f;
+                    float sl = left[i] - grow, st = from + top[i] - grow, sr = left[i] + wide[i] + grow, sb = from + top[i] + tall + grow;
+                    if (picked && on) Flap.plate(canvas, sl - 2f * px, st - 2f * px, sr + 2f * px, sb + 2f * px, 3, px, Flap.ORANGE, paint);
+                    int tone = on ? spec.colors[i] : Flap.mix(spec.colors[i], Flap.CARD, 0.65f);
+                    Flap.framed(canvas, sl, st, sr, sb, 2, px, on ? Flap.INK : Flap.FAINT, tone, paint);
+                    Flap.bar(canvas, sl + 3f * px, st + 2f * px, sl + 6f * px, sb - 2f * px, Flap.mix(tone, Flap.WHITE, 0.5f), paint);
+                    Flap.bar(canvas, sr - 5f * px, st + 2f * px, sr - 2f * px, sb - 2f * px, Flap.mix(tone, 0xFF000000, 0.22f), paint);
+                    if (picked) {
+                        paint.setColor(Flap.INK);
+                        Flap.stamp(canvas, "tick", Flap.INK, (sl + sr) / 2f, (st + sb) / 2f + px, Math.round(dp(1.4f)), paint);
+                        Flap.stamp(canvas, "tick", Flap.WHITE, (sl + sr) / 2f, (st + sb) / 2f, Math.round(dp(1.4f)), paint);
+                    }
+                }
+                return moving;
+            }
+            title.setTextSize(sp(15f));
+            title.setTextAlign(Paint.Align.CENTER);
+            for (int i = 0; i < left.length; i++) {
+                boolean down = held && pressed == i;
+                Flap.slab(canvas, left[i], from + top[i], left[i] + wide[i], from + top[i] + tall, down && i != at ? 1f : 0f, Flap.PLAIN, on, px, paint);
+            }
+            float half = w.at / 2f, middle = x.at + half, line = from + y.at + tall / 2f;
+            canvas.save();
+            canvas.scale(pop.at, pop.at, middle, line);
+            Flap.slab(canvas, x.at, from + y.at, x.at + w.at, from + y.at + tall, 0f, Flap.BAD, on, px, paint);
+            canvas.restore();
+            for (int i = 0; i < left.length; i++) {
+                float over = Math.max(0f, 1f - Math.abs(left[i] - x.at) / Math.max(1f, wide[i]) - Math.abs(top[i] - y.at) / tall), sink = held && pressed == i && i != at ? 2f * px : 0f;
+                title.setColor(!on ? 0xFFB9AC8A : Flap.mix(Flap.INK, Flap.WHITE, over));
+                float size = title.getTextSize(), need = title.measureText(spec.options[i]), room = wide[i] - dp(8);
+                if (need > room) title.setTextSize(size * room / need);
+                canvas.drawText(spec.options[i], left[i] + wide[i] / 2f, from + top[i] + (tall - 2f * px) / 2f + title.getTextSize() * 0.34f + sink, title);
+                title.setTextSize(size);
+            }
+            title.setTextAlign(Paint.Align.LEFT);
+            title.setTextSize(sp(16.5f));
+            return moving;
+        }
+    }
+
+    private final class LooksRow extends Row {
+        private final Bitmap[] pictures = new Bitmap[LOOK_NAMES.length];
+        private final Flap.Spring pop = new Flap.Spring(560f, 17f, 0.004f);
+        private int per, pressed = -1, cursor;
+        private float each, high, under;
+        private boolean broken;
+
+        LooksRow(Spec spec) {
+            super(spec);
+            pop.jump(1f);
+        }
+
+        @Override
+        float below(float across) {
+            per = across > dp(560) ? 5 : 3;
+            each = (across - 2f * pad() - dp(8) * (per - 1)) / per;
+            high = each * 0.66f + dp(8) + sp(13f) * 1.5f;
+            under = (LOOK_NAMES.length + per - 1) / per * (high + dp(8)) + dp(6);
+            return under;
+        }
+
+        @Override
+        void sync(boolean animate) {
+            super.sync(animate);
+            if (animate) pop.at = 0.92f;
+        }
+
+        private float left(int i) {
+            return pad() + i % per * (each + dp(8));
+        }
+
+        private float top(int i) {
+            return fullTall - under + i / per * (high + dp(8));
+        }
+
+        private int over(float x, float y) {
+            for (int i = 0; i < LOOK_NAMES.length; i++) if (x >= left(i) && x <= left(i) + each && y >= top(i) && y <= top(i) + high) return i;
+            return -1;
+        }
+
+        @Override
+        void grab(float x, float y) {
+            pressed = over(x, y);
+        }
+
+        @Override
+        void tap(float x, float y) {
+            int at = over(x, y);
+            if (at < 0) return;
+            cursor = at;
+            useLook(at);
+        }
+
+        @Override
+        void act() {
+            useLook(cursor);
+        }
+
+        @Override
+        boolean nudge(int way) {
+            int next = cursor + way;
+            if (next < 0 || next >= LOOK_NAMES.length) return false;
+            cursor = next;
+            feel().play(Feel.TICK);
+            invalidate();
+            return true;
+        }
+
+        @Override
+        boolean drawControl(Canvas canvas, float time) {
+            boolean moving = pop.step(time), made = false;
+            float size = small.getTextSize();
+            small.setTextSize(sp(13f));
+            small.setTextAlign(Paint.Align.CENTER);
+            for (int i = 0; i < LOOK_NAMES.length; i++) {
+                boolean on = i == shownLook, down = held && pressed == i;
+                float l = left(i), t = top(i), r = l + each, b = t + high, high = each * 0.66f;
+                canvas.save();
+                if (on) canvas.scale(pop.at, pop.at, (l + r) / 2f, (t + b) / 2f);
+                if (on) Flap.plate(canvas, l - 2f * px, t - 2f * px, r + 2f * px, b + 2f * px, 4, px, Flap.ORANGE, paint);
+                Flap.slab(canvas, l, t, r, b, down ? 1f : 0f, on ? Flap.MAIN : Flap.PLAIN, true, px, paint);
+                float sink = down ? 2f * px : 0f;
+                int wide = Math.max(1, Math.round(each - 6f * px)), tall = Math.max(1, Math.round(high - 2f * px));
+                if ((pictures[i] == null || pictures[i].getWidth() != wide) && !made && !broken) {
+                    made = true;
+                    try {
+                        pictures[i] = previewView.lookPicture(i, lookValues(i), wide, tall);
+                        broken = pictures[i] == null;
+                    } catch (RuntimeException | OutOfMemoryError e) {
+                        broken = true;
+                    }
+                }
+                paint.setColor(Flap.INK);
+                if (pictures[i] != null) canvas.drawBitmap(pictures[i], Math.round(l + 3f * px), Math.round(t + 3f * px + sink), paint);
+                else Flap.bar(canvas, l + 3f * px, t + 3f * px + sink, r - 3f * px, t + high + sink, 0xFF9CD8DE, paint);
+                small.setColor(on ? Flap.GOLD_INK : Flap.INK);
+                canvas.drawText(LOOK_NAMES[i], (l + r) / 2f, t + high + dp(3) + sp(13f) * 1.05f + sink, small);
+                if (ring.at > 0.02f && i == cursor) Flap.brackets(canvas, l - 2f * px, t - 2f * px, r + 2f * px, b + 2f * px, px, paint);
+                canvas.restore();
+            }
+            small.setTextAlign(Paint.Align.LEFT);
+            small.setTextSize(size);
+            return moving | made;
+        }
+    }
+
+    private final class TextRow extends Row {
+        private long shownAt;
+
+        TextRow(Spec spec) {
+            super(spec);
+            if (spec.kind == INFO) {
+                setClickable(false);
+                setFocusable(spec.go != null);
+            }
+        }
+
+        private String plate() {
+            return spec.kind != VALUE ? "" : spec.setting != null ? spec.setting.describe() : spec.value;
+        }
+
+        @Override
+        float side() {
+            if (spec.kind == VALUE) {
+                small.setTextSize(sp(15f));
+                float need = small.measureText(plate()) + dp(24);
+                small.setTextSize(sp(13.5f));
+                return Math.min(need, dp(150));
+            }
+            return spec.kind == ACTION ? dp(20) : 0f;
+        }
+
+        private float art() {
+            return spec.pictured ? dp(74) : spec.icon != null ? dp(44) : 0f;
+        }
+
+        @Override
+        float textLeft() {
+            return pad() + art();
+        }
+
+        @Override
+        void arrange(int wide) {
+            super.arrange(wide - Math.round(art()));
+            if (spec.pictured) fullTall = Math.max(fullTall, dp(104));
+        }
+
+        @Override
+        void act() {
+            if (!spec.usable) return;
+            if (spec.setting instanceof ListSetting) showListDialog((ListSetting) spec.setting);
+            else if (spec.setting instanceof KeySetting) showKeyDialog((KeySetting) spec.setting);
+            else if (spec.go != null) {
+                feel().play(Feel.BUTTON);
+                spec.go.run();
+            }
+        }
+
+        @Override
+        boolean drawControl(Canvas canvas, float time) {
+            float wide = getWidth(), middle = fullTall / 2f;
+            boolean moving = false;
+            if (spec.pictured) {
+                float l = pad(), t = middle - dp(40), r = l + dp(60), b = middle + dp(40);
+                Flap.framed(canvas, l, t, r, b, 2, px, Flap.INK, 0xFF8BD3DC, paint);
+                if (spec.picture != null) {
+                    if (shownAt == 0L) shownAt = SystemClock.uptimeMillis();
+                    float show = Math.min(1f, (SystemClock.uptimeMillis() - shownAt) / 260f);
+                    float scale = Math.max((r - l - 2f * px) / spec.picture.getWidth(), (b - t - 2f * px) / spec.picture.getHeight());
+                    float pw = spec.picture.getWidth() * scale, ph = spec.picture.getHeight() * scale;
+                    canvas.save();
+                    canvas.clipRect(l + px, t + px, r - px, b - px);
+                    paint.setColor(Flap.INK);
+                    paint.setAlpha(Math.round(255f * show));
+                    paint.setFilterBitmap(true);
+                    canvas.drawBitmap(spec.picture, null, new RectF((l + r - pw) / 2f, (t + b - ph) / 2f, (l + r + pw) / 2f, (t + b + ph) / 2f), paint);
+                    paint.setAlpha(255);
+                    canvas.restore();
+                    moving = show < 1f;
+                }
+                Flap.stamp(canvas, "play", Flap.INK, (l + r) / 2f + px, middle + px, Math.round(dp(2.4f)), paint);
+                Flap.stamp(canvas, "play", Flap.WHITE, (l + r) / 2f, middle, Math.round(dp(2.4f)), paint);
+            } else if (spec.icon != null) {
+                float bob = press.at * dp(2);
+                paint.setColor(Flap.INK);
+                Flap.stamp(canvas, spec.icon, 0, pad() + dp(15), middle + bob, Math.round(dp(2.4f)), paint);
+            }
+            if (spec.kind == ACTION) {
+                Flap.stamp(canvas, "next", spec.usable ? titleInk() == Flap.INK ? Flap.ORANGE : titleInk() : Flap.FAINT, wide - pad() - dp(5) + press.at * dp(3), middle, Math.round(dp(1.5f)), paint);
+            } else if (spec.kind == VALUE) {
+                float plate = side(), l = wide - pad() - plate, high = Math.max(dp(30), sp(15f) * 1.8f), t = middle - high / 2f;
+                boolean live = spec.setting != null || spec.go != null;
+                Flap.framed(canvas, l, t, l + plate, t + high, 2, px, spec.usable ? Flap.INK : Flap.FAINT, held ? Flap.PALE_GOLD : live ? Flap.WHITE : 0xFFF1E8C4, paint);
+                small.setTextSize(sp(15f));
+                small.setColor(spec.usable ? Flap.INK : Flap.FAINT);
+                small.setTextAlign(Paint.Align.CENTER);
+                canvas.drawText(Flap.clip(plate(), small, plate - dp(14)), l + plate / 2f, middle + sp(15f) * 0.34f, small);
+                small.setTextAlign(Paint.Align.LEFT);
+                small.setTextSize(sp(13.5f));
+            }
+            return moving;
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            return !(spec.kind == INFO && spec.go == null || spec.kind == VALUE && spec.go == null && spec.setting == null) && super.onTouchEvent(event);
+        }
+    }
+
+    private final class KeysRow extends Row {
+        private int pressed = -1, cursor;
+
+        KeysRow(Spec spec) {
+            super(spec);
+        }
+
+        @Override
+        float below(float wide) {
+            return dp(56);
+        }
+
+        private float each() {
+            return (getWidth() - 2f * pad() - dp(8) * (spec.keyNames.length - 1)) / spec.keyNames.length;
+        }
+
+        private float left(int i) {
+            return pad() + i * (each() + dp(8));
+        }
+
+        private float top() {
+            return fullTall - dp(56);
+        }
+
+        @Override
+        void grab(float x, float y) {
+            pressed = -1;
+            for (int i = 0; i < spec.keyNames.length; i++) if (spec.keyOn[i] && x >= left(i) && x <= left(i) + each() && y >= top()) pressed = i;
+        }
+
+        @Override
+        void tap(float x, float y) {
+            if (pressed < 0) return;
+            cursor = pressed;
+            act();
+        }
+
+        @Override
+        void act() {
+            if (!spec.keyOn[cursor]) {
+                feel().play(Feel.REJECT);
+                return;
+            }
+            feel().play(Feel.BUTTON);
+            spec.keyRuns[cursor].run();
+        }
+
+        @Override
+        boolean nudge(int way) {
+            int next = cursor + way;
+            if (next < 0 || next >= spec.keyNames.length) return false;
+            cursor = next;
+            feel().play(Feel.TICK);
+            invalidate();
+            return true;
+        }
+
+        @Override
+        boolean drawControl(Canvas canvas, float time) {
+            title.setTextSize(sp(15f));
+            title.setTextAlign(Paint.Align.CENTER);
+            float t = top(), b = t + dp(42);
+            for (int i = 0; i < spec.keyNames.length; i++) {
+                boolean down = held && pressed == i, on = spec.keyOn[i];
+                int tone = i == 0 ? Flap.MAIN : Flap.PLAIN;
+                Flap.slab(canvas, left(i), t, left(i) + each(), b, down ? 1f : 0f, tone, on, px, paint);
+                title.setColor(Flap.slabInk(tone, on));
+                canvas.drawText(spec.keyNames[i], left(i) + each() / 2f, (t + b) / 2f - px + title.getTextSize() * 0.34f + (down ? 2f * px : 0f), title);
+                if (ring.at > 0.02f && i == cursor) Flap.brackets(canvas, left(i) - 2f * px, t - 2f * px, left(i) + each() + 2f * px, b + 2f * px, px, paint);
+            }
+            title.setTextAlign(Paint.Align.LEFT);
+            title.setTextSize(sp(16.5f));
+            return false;
+        }
+    }
+
+    private final class BlockView extends LinearLayout {
+        private final Paint paint = new Paint(), ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final String title;
+        private final float head;
+
+        BlockView(String title) {
+            super(SettingsActivity.this);
+            this.title = title == null ? "" : title.toUpperCase(Locale.US);
+            setOrientation(VERTICAL);
+            setWillNotDraw(false);
+            ink.setTypeface(boldFace);
+            ink.setTextSize(sp(15f));
+            head = this.title.isEmpty() ? 0f : ink.getTextSize() * 1.9f;
+            setPadding(0, Math.round(head) + px, 0, 3 * px);
+        }
+
+        void line() {
+            boolean first = true;
+            for (int i = 0; i < getChildCount(); i++) {
+                View view = getChildAt(i);
+                if (!(view instanceof Row) || view.getVisibility() != VISIBLE) continue;
+                ((Row) view).first = first;
+                view.invalidate();
+                first = false;
+            }
+            setVisibility(first ? GONE : VISIBLE);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float wide = getWidth(), tall = getHeight();
+            if (head > 0f) {
+                float base = head * 0.68f;
+                ink.setColor(Flap.WHITE);
+                ink.setColor(Flap.INK);
+                canvas.drawText(title, dp(5), base, ink);
+                float from = dp(13) + ink.measureText(title), y = base - ink.getTextSize() * 0.32f;
+                for (float x = from; x < wide - dp(8); x += 6f * px) Flap.bar(canvas, x, y, x + 2f * px, y + px, 0xFFB8A870, paint);
+            }
+            Flap.plate(canvas, 0f, head, wide, tall, 5, px, Flap.INK, paint);
+            Flap.plate(canvas, px, head + px, wide - px, tall - px, 4, px, 0xFFD9CC98, paint);
+            Flap.plate(canvas, px, head + px, wide - px, tall - 3f * px, 4, px, Flap.CARD, paint);
+        }
+    }
+
+    private class PageView extends NestedScrollView {
+        final LinearLayout column;
+        final List<View> marks = new ArrayList<>();
+        boolean full;
+
+        PageView() {
+            super(SettingsActivity.this);
+            setVerticalScrollBarEnabled(false);
+            setClipToPadding(false);
+            setSmoothScrollingEnabled(true);
+            column = new LinearLayout(SettingsActivity.this);
+            column.setOrientation(LinearLayout.VERTICAL);
+            column.setPadding(dp(14), dp(12), dp(14), dp(36));
+            addView(column, new FrameLayout.LayoutParams(MATCH, WRAP));
+        }
+
+        @Override
+        protected void onMeasure(int wideSpec, int tallSpec) {
+            int wide = MeasureSpec.getSize(wideSpec), side = full ? 0 : Math.max(dp(14), (wide - dp(700)) / 2);
+            if (column.getPaddingLeft() != side) column.setPadding(side, column.getPaddingTop(), side, column.getPaddingBottom());
+            super.onMeasure(wideSpec, tallSpec);
+        }
+
+        @Override
+        protected void onScrollChanged(int x, int y, int oldX, int oldY) {
+            super.onScrollChanged(x, y, oldX, oldY);
+            if (this == showing) scrolled(y);
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent event) {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) stopGlide();
+            return super.onInterceptTouchEvent(event);
+        }
+
+        void add(View view, int gap) {
+            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(MATCH, WRAP);
+            place.topMargin = column.getChildCount() == 0 ? 0 : dp(gap);
+            column.addView(view, place);
+        }
+    }
+
+    private ValueAnimator glide;
+
+    private void stopGlide() {
+        if (glide != null) glide.cancel();
+        glide = null;
+        gliding = false;
+    }
+
+    private boolean gliding;
+
+    private void glideTo(final PageView page, int to, boolean aimed) {
+        stopGlide();
+        final int most = Math.max(0, page.column.getHeight() - page.getHeight()), target = Math.max(0, Math.min(most, to));
+        if (Flap.calm) {
+            page.scrollTo(0, target);
+            return;
+        }
+        int from = page.getScrollY();
+        if (from == target) return;
+        gliding = aimed;
+        glide = ValueAnimator.ofInt(from, target);
+        glide.setDuration(Math.min(520L, 220L + Math.abs(target - from) / 6));
+        glide.setInterpolator(new DecelerateInterpolator(2.2f));
+        glide.addUpdateListener(animation -> {
+            int at = (Integer) animation.getAnimatedValue();
+            page.scrollTo(0, at);
+            if (at == target) gliding = false;
+        });
+        glide.start();
+    }
+
+    private final class Note extends View {
+        private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int color;
+        private final float size;
+        private final boolean center;
+        private String text;
+        private String[] lines = {};
+
+        Note(String text, float size, int color, boolean center) {
+            super(SettingsActivity.this);
+            this.text = text;
+            this.color = color;
+            this.size = size;
+            this.center = center;
+            ink.setTypeface(plainFace);
+        }
+
+        void put(String text) {
+            if (text.equals(this.text)) return;
+            this.text = text;
+            requestLayout();
+            invalidate();
+        }
+
+        @Override
+        protected void onMeasure(int wideSpec, int tallSpec) {
+            int wide = MeasureSpec.getSize(wideSpec);
+            ink.setTextSize(sp(size));
+            lines = Flap.wrap(text, ink, wide - dp(10));
+            setMeasuredDimension(wide, Math.round(lines.length * ink.getTextSize() * 1.32f + dp(4)));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            ink.setColor(color);
+            ink.setTextAlign(center ? Paint.Align.CENTER : Paint.Align.LEFT);
+            for (int i = 0; i < lines.length; i++) canvas.drawText(lines[i], center ? getWidth() / 2f : dp(5), ink.getTextSize() * (1.32f * i + 1f), ink);
+        }
+    }
+
+    private final class Tile extends View {
+        private final Paint paint = new Paint(), title = new Paint(Paint.ANTI_ALIAS_FLAG), small = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Flap.Spring press = new Flap.Spring(800f, 34f, 0.004f), hop = new Flap.Spring(420f, 13f, 0.01f);
+        private final String name, icon;
+        private String note, badge;
+        private final Runnable go;
+        private String[] titleLines = {}, noteLines = {};
+        private boolean held;
+        private float downX, downY;
+        private long before;
+        int tone = Flap.CARD;
+
+        Tile(String name, String note, String icon, Runnable go) {
+            super(SettingsActivity.this);
+            this.name = name;
+            this.note = note;
+            this.icon = icon;
+            this.go = go;
+            title.setTypeface(boldFace);
+            small.setTypeface(plainFace);
+            setFocusable(true);
+            setClickable(true);
+            setContentDescription(name + ". " + note);
+        }
+
+        void put(String note, String badge) {
+            if (note.equals(this.note) && (badge == null ? this.badge == null : badge.equals(this.badge))) return;
+            this.note = note;
+            this.badge = badge;
+            setContentDescription(name + ". " + note + (badge == null ? "" : ". " + badge));
+            requestLayout();
+            invalidate();
+        }
+
+        @Override
+        protected void onMeasure(int wideSpec, int tallSpec) {
+            int wide = MeasureSpec.getSize(wideSpec);
+            title.setTextSize(sp(15.5f));
+            small.setTextSize(sp(12.5f));
+            float room = wide - dp(54) - dp(10);
+            titleLines = Flap.wrap(name, title, room);
+            noteLines = Flap.wrap(note, small, room);
+            int tall = Math.round(Math.max(dp(66), titleLines.length * title.getTextSize() * 1.2f + noteLines.length * small.getTextSize() * 1.24f + dp(26)));
+            setMeasuredDimension(wide, MeasureSpec.getMode(tallSpec) == MeasureSpec.EXACTLY ? MeasureSpec.getSize(tallSpec) : tall);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                held = true;
+                downX = event.getX();
+                downY = event.getY();
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                held &= Math.abs(event.getX() - downX) < dp(14) && Math.abs(event.getY() - downY) < dp(14);
+            } else if (action == MotionEvent.ACTION_UP) {
+                boolean tapped = held;
+                held = false;
+                if (tapped) performClick();
+            } else if (action == MotionEvent.ACTION_CANCEL) {
+                held = false;
+            }
+            invalidate();
+            return true;
+        }
+
+        @Override
+        public boolean performClick() {
+            super.performClick();
+            feel().play(Feel.BUTTON);
+            hop.speed = 9f;
+            invalidate();
+            lastTile = this;
+            go.run();
+            return true;
+        }
+
+        @Override
+        public boolean onKeyDown(int code, KeyEvent event) {
+            if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER || code == KeyEvent.KEYCODE_SPACE || code == KeyEvent.KEYCODE_BUTTON_A) {
+                if (event.getRepeatCount() == 0) performClick();
+                return true;
+            }
+            return super.onKeyDown(code, event);
+        }
+
+        @Override
+        protected void onFocusChanged(boolean gain, int direction, Rect from) {
+            super.onFocusChanged(gain, direction, from);
+            if (gain) hop.speed = 5f;
+            invalidate();
+        }
+
+        @Override
+        public void onHoverChanged(boolean hovered) {
+            super.onHoverChanged(hovered);
+            if (hovered) hop.speed = 5f;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            long now = SystemClock.uptimeMillis();
+            float time = Math.max(0f, Math.min(0.04f, (now - before) / 1000f)), wide = getWidth(), tall = getHeight(), depth = 3f * px;
+            before = now;
+            press.to = held ? 1f : 0f;
+            boolean moving = press.step(time) | hop.step(time);
+            float down = Math.max(0f, Math.min(1f, press.at)) * depth;
+            Flap.plate(canvas, 0f, down, wide, tall, 4, px, Flap.INK, paint);
+            Flap.plate(canvas, px, px + down, wide - px, tall - px, 3, px, Flap.mix(tone, 0xFF9A8648, 0.42f), paint);
+            Flap.plate(canvas, px, px + down, wide - px, tall - px - depth + down * 0.6f, 3, px, held || isHovered() ? Flap.mix(tone, Flap.GOLD, 0.22f) : tone, paint);
+            float middle = (tall - depth) / 2f + down;
+            paint.setColor(Flap.INK);
+            Flap.stamp(canvas, icon, 0, dp(28), middle - hop.at * dp(5), Math.round(dp(2.6f)), paint);
+            float high = titleLines.length * title.getTextSize() * 1.2f + noteLines.length * small.getTextSize() * 1.24f, y = middle - high / 2f;
+            title.setColor(Flap.INK);
+            for (String line : titleLines) {
+                canvas.drawText(line, dp(54), y + title.getTextSize() * 0.95f, title);
+                y += title.getTextSize() * 1.2f;
+            }
+            small.setColor(badge != null ? Flap.RUST : Flap.SOFT);
+            for (String line : noteLines) {
+                canvas.drawText(line, dp(54), y + small.getTextSize() * 0.95f, small);
+                y += small.getTextSize() * 1.24f;
+            }
+            if (isFocused() && !isInTouchMode()) Flap.brackets(canvas, -px, -px, wide + px, tall + px, px, paint);
+            if (moving) postInvalidateOnAnimation();
+        }
+    }
+
+    private Tile lastTile;
+
+    private final class Tiles extends ViewGroup {
+        Tiles() {
+            super(SettingsActivity.this);
+            setClipChildren(false);
+        }
+
+        private int across(int wide) {
+            return Math.max(1, Math.min(4, wide / dp(textScale > 1.1f ? 210 : 160)));
+        }
+
+        private int shown() {
+            int count = 0;
+            for (int i = 0; i < getChildCount(); i++) if (getChildAt(i).getVisibility() != GONE) count++;
+            return count;
+        }
+
+        @Override
+        protected void onMeasure(int wideSpec, int tallSpec) {
+            int wide = MeasureSpec.getSize(wideSpec), per = Math.max(1, Math.min(across(wide), shown())), gap = dp(9), each = (wide - gap * (per - 1)) / per, tall = 0;
+            List<View> line = new ArrayList<>();
+            for (int i = 0, seen = 0; i < getChildCount(); i++) {
+                View view = getChildAt(i);
+                if (view.getVisibility() == GONE) continue;
+                line.add(view);
+                seen++;
+                if (line.size() < per && seen < shown()) continue;
+                int mine = (wide - gap * (line.size() - 1)) / line.size(), high = 0;
+                for (View one : line) {
+                    one.measure(MeasureSpec.makeMeasureSpec(mine, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                    high = Math.max(high, one.getMeasuredHeight());
+                }
+                for (View one : line) one.measure(MeasureSpec.makeMeasureSpec(mine, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(high, MeasureSpec.EXACTLY));
+                tall += high + gap;
+                line.clear();
+            }
+            setMeasuredDimension(wide, Math.max(0, tall - gap));
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            int x = 0, y = 0, gap = dp(9), wide = right - left;
+            for (int i = 0; i < getChildCount(); i++) {
+                View view = getChildAt(i);
+                if (view.getVisibility() == GONE) continue;
+                if (x > 0 && x + view.getMeasuredWidth() > wide + 2) {
+                    x = 0;
+                    y += gap + rowTall;
+                }
+                rowTall = view.getMeasuredHeight();
+                view.layout(x, y, x + view.getMeasuredWidth(), y + view.getMeasuredHeight());
+                x += view.getMeasuredWidth() + gap;
+            }
+        }
+
+        private int rowTall;
+    }
+
+    private final class Chips extends View {
+        private final Paint paint = new Paint(), ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Flap.Spring x = new Flap.Spring(480f, 40f, 0.3f), w = new Flap.Spring(480f, 40f, 0.3f);
+        private String[] names = {};
+        private float[] left = {}, wide = {};
+        private int at, cursor, pressed = -1;
+        private float downX, downY;
+        private long before;
+
+        Chips() {
+            super(SettingsActivity.this);
+            ink.setTypeface(plainFace);
+            ink.setTextAlign(Paint.Align.CENTER);
+            setFocusable(true);
+            setClickable(true);
+        }
+
+        void fill(String[] names) {
+            this.names = names;
+            left = new float[names.length];
+            wide = new float[names.length];
+            at = cursor = 0;
+            ink.setTextSize(sp(14.5f));
+            float along = dp(14);
+            for (int i = 0; i < names.length; i++) {
+                left[i] = along;
+                wide[i] = ink.measureText(names[i]) + dp(24);
+                along += wide[i] + dp(6);
+            }
+            span = Math.round(along + dp(8));
+            x.jump(names.length > 0 ? left[0] : 0f);
+            w.jump(names.length > 0 ? wide[0] : 0f);
+            requestLayout();
+            invalidate();
+        }
+
+        private int span;
+
+        void pick(int index) {
+            if (index == at || index < 0 || index >= names.length) return;
+            at = cursor = index;
+            x.to = left[at];
+            w.to = wide[at];
+            int target = Math.max(0, Math.round(left[at] + wide[at] / 2f - chipScroll.getWidth() / 2f));
+            chipScroll.smoothScrollTo(target, 0);
+            invalidate();
+        }
+
+        @Override
+        protected void onMeasure(int wideSpec, int tallSpec) {
+            setMeasuredDimension(Math.max(span, chipScroll.getWidth()), Math.round(Math.max(dp(38), sp(14.5f) * 2.3f) + dp(12)));
+        }
+
+        private int over(float px) {
+            for (int i = 0; i < names.length; i++) if (px >= left[i] - dp(3) && px <= left[i] + wide[i] + dp(3)) return i;
+            return -1;
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                pressed = over(event.getX());
+                downX = event.getX();
+                downY = event.getY();
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                if (Math.abs(event.getX() - downX) > dp(12) || Math.abs(event.getY() - downY) > dp(18)) pressed = -1;
+            } else if (action == MotionEvent.ACTION_UP) {
+                int hit = pressed;
+                pressed = -1;
+                if (hit >= 0) {
+                    feel().play(Feel.TICK);
+                    jumpTo(hit);
+                }
+            } else if (action == MotionEvent.ACTION_CANCEL) {
+                pressed = -1;
+            }
+            invalidate();
+            return true;
+        }
+
+        @Override
+        public boolean onKeyDown(int code, KeyEvent event) {
+            int way = code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : code == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : 0;
+            if (way != 0 && cursor + way >= 0 && cursor + way < names.length) {
+                feel().play(Feel.TICK);
+                jumpTo(cursor + way);
+                return true;
+            }
+            return super.onKeyDown(code, event);
+        }
+
+        @Override
+        protected void onFocusChanged(boolean gain, int direction, Rect from) {
+            super.onFocusChanged(gain, direction, from);
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            long now = SystemClock.uptimeMillis();
+            float time = Math.max(0f, Math.min(0.04f, (now - before) / 1000f)), top = dp(6), bottom = getHeight() - dp(6);
+            before = now;
+            boolean moving = x.step(time) | w.step(time);
+            for (int i = 0; i < names.length; i++) Flap.framed(canvas, left[i], top, left[i] + wide[i], bottom, 3, px, 0xFFA8956A, pressed == i ? Flap.PALE_GOLD : 0xFFEDE4B8, paint);
+            if (names.length > 0) Flap.slab(canvas, x.at, top, x.at + w.at, bottom, 0f, Flap.BAD, true, px, paint);
+            ink.setTextSize(sp(14.5f));
+            for (int i = 0; i < names.length; i++) {
+                float over = Math.max(0f, 1f - Math.abs(left[i] - x.at) / Math.max(1f, left[i] < x.at ? wide[i] : w.at));
+                ink.setColor(Flap.mix(Flap.INK, Flap.WHITE, over));
+                canvas.drawText(names[i], left[i] + wide[i] / 2f, (top + bottom) / 2f - px + ink.getTextSize() * 0.34f, ink);
+            }
+            if (isFocused() && !isInTouchMode() && names.length > 0) Flap.brackets(canvas, left[at] - 2f * px, top - 2f * px, left[at] + wide[at] + 2f * px, bottom + 2f * px, px, paint);
+            if (moving) postInvalidateOnAnimation();
+        }
+    }
+
+    private final class Cloudy extends View {
+        private final Paint paint = new Paint(), ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final String[] names;
+        private final float[] left, top, wide;
+        private float tall;
+        private int pressed = -1, cursor;
+
+        Cloudy(String[] names) {
+            super(SettingsActivity.this);
+            this.names = names;
+            left = new float[names.length];
+            top = new float[names.length];
+            wide = new float[names.length];
+            ink.setTypeface(plainFace);
+            ink.setTextAlign(Paint.Align.CENTER);
+            setFocusable(true);
+            setClickable(true);
+            setContentDescription("Search ideas");
+        }
+
+        @Override
+        protected void onMeasure(int wideSpec, int tallSpec) {
+            int across = MeasureSpec.getSize(wideSpec);
+            ink.setTextSize(sp(15f));
+            tall = Math.max(dp(40), sp(15f) * 2.3f);
+            float x = 0f, y = 0f;
+            for (int i = 0; i < names.length; i++) {
+                wide[i] = ink.measureText(names[i]) + dp(26);
+                if (x > 0f && x + wide[i] > across) {
+                    x = 0f;
+                    y += tall + dp(8);
+                }
+                left[i] = x;
+                top[i] = y;
+                x += wide[i] + dp(8);
+            }
+            setMeasuredDimension(across, Math.round(y + tall + px));
+        }
+
+        private int over(float x, float y) {
+            for (int i = 0; i < names.length; i++) if (x >= left[i] && x <= left[i] + wide[i] && y >= top[i] - dp(3) && y <= top[i] + tall + dp(3)) return i;
+            return -1;
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                pressed = over(event.getX(), event.getY());
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                if (over(event.getX(), event.getY()) != pressed) pressed = -1;
+            } else if (action == MotionEvent.ACTION_UP && pressed >= 0) {
+                int hit = pressed;
+                pressed = -1;
+                feel().play(Feel.TICK);
+                searchField.setText(names[hit]);
+                searchField.setSelection(names[hit].length());
+            } else {
+                pressed = -1;
+            }
+            invalidate();
+            return true;
+        }
+
+        @Override
+        public boolean onKeyDown(int code, KeyEvent event) {
+            int way = code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : code == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : 0;
+            if (way != 0 && cursor + way >= 0 && cursor + way < names.length) {
+                cursor += way;
+                invalidate();
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) {
+                searchField.setText(names[cursor]);
+                return true;
+            }
+            return super.onKeyDown(code, event);
+        }
+
+        @Override
+        protected void onFocusChanged(boolean gain, int direction, Rect from) {
+            super.onFocusChanged(gain, direction, from);
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            ink.setTextSize(sp(15f));
+            ink.setColor(Flap.INK);
+            for (int i = 0; i < names.length; i++) {
+                boolean down = pressed == i;
+                Flap.slab(canvas, left[i], top[i], left[i] + wide[i], top[i] + tall, down ? 1f : 0f, Flap.PLAIN, true, px, paint);
+                canvas.drawText(names[i], left[i] + wide[i] / 2f, top[i] + tall / 2f - px + ink.getTextSize() * 0.34f + (down ? 2f * px : 0f), ink);
+                if (isFocused() && !isInTouchMode() && i == cursor) Flap.brackets(canvas, left[i], top[i], left[i] + wide[i], top[i] + tall, px, paint);
+            }
+        }
+    }
+
+    private final class Sky extends View {
+        private final Paint paint = new Paint(), ink = new Paint(Paint.ANTI_ALIAS_FLAG), edge = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Flap.Spring fold = new Flap.Spring(520f, 24f, 0.004f), ground = new Flap.Spring(300f, 34f, 0.004f);
+        private final float dense = Flap.dense(SettingsActivity.this);
+        private String text = "", next;
+        private long before;
+        private boolean ribbon = true;
+        int inset;
+
+        Sky() {
+            super(SettingsActivity.this);
+            ink.setTypeface(boldFace);
+            ink.setTextAlign(Paint.Align.CENTER);
+            edge.setTypeface(boldFace);
+            edge.setTextAlign(Paint.Align.CENTER);
+            edge.setStyle(Paint.Style.STROKE);
+            edge.setStrokeJoin(Paint.Join.MITER);
+            fold.jump(1f);
+        }
+
+        void title(String title) {
+            title = title.toUpperCase(Locale.US);
+            if (title.equals(next == null ? text : next)) return;
+            if (text.isEmpty() || Flap.calm) {
+                text = title;
+            } else {
+                next = title;
+                fold.to = 0f;
+            }
+            invalidate();
+        }
+
+        void ribbon(boolean on) {
+            ribbon = on;
+            invalidate();
+        }
+
+        void grounded(boolean on) {
+            ground.to = on ? 1f : 0f;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            long now = SystemClock.uptimeMillis();
+            float time = Math.max(0f, Math.min(0.04f, (now - before) / 1000f)), wide = getWidth(), tall = getHeight();
+            before = now;
+            boolean moving = fold.step(time) | ground.step(time);
+            if (next != null && fold.at < 0.12f) {
+                text = next;
+                next = null;
+                fold.to = 1f;
+                fold.speed = 0f;
+                moving = true;
+            }
+            boolean dark = darkOutside;
+            Flap.bar(canvas, 0f, 0f, wide, tall, dark ? 0xFF008793 : 0xFF4EC0CA, paint);
+            if (dark) for (int i = 0; i < 14; i++) {
+                float glow = 0.4f + 0.6f * Math.abs((float) Math.sin(now / 900.0 + i * 1.7));
+                float x = wide * ((i * 0.618f + 0.07f) % 1f), y = inset + (tall - inset) * ((i * 0.37f + 0.12f) % 0.8f);
+                Flap.bar(canvas, x, y, x + px, y + px, Flap.fade(Flap.WHITE, glow), paint);
+            }
+            for (int i = 0; i < 3; i++) {
+                float span = wide + dp(90), x = (now % 1000000L / 1000f * dp(2.5f + i) + span * i * 0.37f) % span - dp(60);
+                cloud(canvas, paint, x, inset + dp(7 + i * 15), Math.max(1f, Math.round(dp(1.2f))), dark);
+            }
+            Flap.bunting(canvas, inset, wide, now, dense, px, paint);
+            if (ribbon && !text.isEmpty()) Flap.ribbon(canvas, text, wide, inset, Math.min(sp(20f), dp(25)), dp(132), fold.at, dense, px, paint, ink, edge);
+            if (ground.at > 0.01f) {
+                float high = 6f * px * ground.at, top = tall - high;
+                Flap.bar(canvas, 0f, top, wide, tall, Flap.INK, paint);
+                Flap.bar(canvas, 0f, top + px, wide, tall - px, 0xFF9CE659, paint);
+                for (float x = 0f; x < wide; x += 8f * px) Flap.bar(canvas, x, top + 2f * px, x + 4f * px, tall - px, 0xFF73BF2E, paint);
+            }
+            if (moving) postInvalidateOnAnimation();
+            else if (isShown() && !Flap.calm && awake) postInvalidateDelayed(33L);
+        }
+    }
+
+    private boolean darkOutside, awake = true;
+
+    private void cloud(Canvas canvas, Paint paint, float x, float y, float bit, boolean dark) {
+        int light = dark ? 0xFF2C9CA8 : 0xFFF2FCFC, low = dark ? 0xFF1C8492 : 0xFFC8EEF0;
+        Flap.bar(canvas, x + 8f * bit, y, x + 18f * bit, y + 3f * bit, light, paint);
+        Flap.bar(canvas, x + 4f * bit, y + 3f * bit, x + 25f * bit, y + 6f * bit, light, paint);
+        Flap.bar(canvas, x, y + 6f * bit, x + 30f * bit, y + 9f * bit, light, paint);
+        Flap.bar(canvas, x + 2f * bit, y + 9f * bit, x + 28f * bit, y + 10f * bit, low, paint);
+    }
+
+    private final class Scene extends View {
+        private final Paint paint = new Paint(), mirror = new Paint();
+        private final Bitmap[] birds = new Bitmap[3];
+        private Bitmap band, pipe, pipeDown;
+        private float y = 0.45f, speed, along, tilt;
+        private long before;
+        private int look = -9;
+        private boolean shut;
+
+        Scene() {
+            super(SettingsActivity.this);
+            setClickable(true);
+            setContentDescription("Your bird");
+        }
+
+        @Override
+        protected void onMeasure(int wideSpec, int tallSpec) {
+            setMeasuredDimension(MeasureSpec.getSize(wideSpec), Math.max(dp(46), Math.min(dp(104), Math.round((lastHeight > 0 ? lastHeight : dp(600)) * 0.17f))));
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN && y > 0.02f) {
+                speed = -1.55f;
+                feel().play(Feel.FLAP);
+            }
+            return true;
+        }
+
+        private Bitmap load(int id, int tall) {
+            try {
+                BitmapFactory.Options options = new BitmapFactory.Options();
+                options.inScaled = false;
+                Bitmap raw = BitmapFactory.decodeResource(getResources(), id, options);
+                return raw == null ? null : Bitmap.createScaledBitmap(raw, Math.max(1, raw.getWidth() * tall / raw.getHeight()), Math.max(1, tall), false);
+            } catch (RuntimeException | OutOfMemoryError e) {
+                return null;
+            }
+        }
+
+        private void prepare(int tall) {
+            int wanted = option(PREF_BIRD_COLOR);
+            if (wanted < 0 || wanted > 2) wanted = 0;
+            if (look != wanted) {
+                look = wanted;
+                int[][] ids = {{R.drawable.yellowbird_upflap, R.drawable.yellowbird_midflap, R.drawable.yellowbird_downflap}, {R.drawable.bluebird_upflap, R.drawable.bluebird_midflap, R.drawable.bluebird_downflap},
+                        {R.drawable.redbird_upflap, R.drawable.redbird_midflap, R.drawable.redbird_downflap}};
+                for (int i = 0; i < 3; i++) birds[i] = load(ids[look][i], dp(24));
+            }
+            if (band != null || shut) return;
+            shut = true;
+            try {
+                BitmapFactory.Options options = new BitmapFactory.Options();
+                options.inScaled = false;
+                Bitmap atlas = BitmapFactory.decodeResource(getResources(), R.drawable.atlas, options);
+                if (atlas != null) {
+                    Bitmap cut = Bitmap.createBitmap(atlas, darkOutside ? 292 : 0, 300, 288, 100);
+                    band = Bitmap.createScaledBitmap(cut, 288 * tall / 118, 100 * tall / 118, false);
+                    atlas.recycle();
+                }
+                Bitmap raw = BitmapFactory.decodeResource(getResources(), R.drawable.pipe_green, options);
+                if (raw != null) {
+                    pipe = Bitmap.createScaledBitmap(raw, dp(34), Math.max(1, dp(34) * raw.getHeight() / raw.getWidth()), false);
+                    Matrix flip = new Matrix();
+                    flip.setScale(1f, -1f);
+                    pipeDown = Bitmap.createBitmap(pipe, 0, 0, pipe.getWidth(), pipe.getHeight(), flip, false);
+                }
+            } catch (RuntimeException | OutOfMemoryError ignored) {
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            long now = SystemClock.uptimeMillis();
+            float time = Math.max(0f, Math.min(0.04f, (now - before) / 1000f)), wide = getWidth(), tall = getHeight(), floor = tall - 6f * px;
+            before = now;
+            prepare(Math.round(tall));
+            Flap.bar(canvas, 0f, 0f, wide, floor, darkOutside ? 0xFF008793 : 0xFF4EC0CA, paint);
+            along += time * dp(34);
+            float gap = dp(150), first = -(along % gap), hole = floor * 0.62f;
+            for (int i = 0; i < 2; i++) cloud(canvas, paint, (wide + dp(80)) * (((now % 1000000L) / 1000f * 0.006f * (i + 1) + i * 0.5f) % 1f) - dp(60), dp(6 + 20 * i), Math.max(1f, Math.round(dp(1.1f))), darkOutside);
+            paint.setColor(Flap.INK);
+            if (band != null) {
+                float shift = -(along * 0.25f % band.getWidth());
+                for (float x = shift; x < wide; x += band.getWidth()) canvas.drawBitmap(band, Math.round(x), Math.round(floor - band.getHeight()), paint);
+            }
+            float birdX = wide * 0.3f, aim = 0.45f;
+            for (int i = 0; first + i * gap < wide + dp(40); i++) {
+                long number = (long) (along / gap) + i;
+                float middle = floor * (0.44f + 0.13f * (float) Math.sin(number * 2.3)), x = first + i * gap;
+                if (x + dp(34) > birdX - dp(16) && x < birdX + dp(110)) aim = middle / floor;
+                if (pipe == null || pipeDown == null) continue;
+                canvas.save();
+                canvas.clipRect(0f, 0f, wide, floor);
+                canvas.drawBitmap(pipeDown, Math.round(x), Math.round(middle - hole / 2f - pipeDown.getHeight()), paint);
+                canvas.drawBitmap(pipe, Math.round(x), Math.round(middle + hole / 2f), paint);
+                canvas.restore();
+            }
+            if (!Flap.calm) {
+                speed += 3.4f * time;
+                y += speed * time;
+                if (y > aim + 0.05f && speed > 0f) speed = -0.72f;
+                y = Math.max(0f, Math.min(0.9f, y));
+                tilt += (Math.max(-20f, Math.min(35f, speed * 34f)) - tilt) * Math.min(1f, time * 12f);
+            }
+            Bitmap bird = birds[(int) (now / 90L % 4L) == 3 ? 1 : (int) (now / 90L % 4L)];
+            if (bird != null) {
+                canvas.save();
+                canvas.rotate(tilt, birdX, y * floor);
+                canvas.drawBitmap(bird, birdX - bird.getWidth() / 2f, y * floor - bird.getHeight() / 2f, paint);
+                canvas.restore();
+            }
+            Flap.bar(canvas, 0f, floor, wide, tall, Flap.INK, paint);
+            Flap.bar(canvas, 0f, floor + px, wide, tall - px, 0xFF9CE659, paint);
+            float step = 8f * px, from = -(along % step);
+            for (float x = from; x < wide; x += step) Flap.bar(canvas, x, floor + 2f * px, x + 4f * px, tall - px, 0xFF73BF2E, paint);
+            if (isShown() && awake && !Flap.calm && home.getScrollY() < getBottom()) postInvalidateOnAnimation();
+        }
+    }
+
+    private final class Sand extends View {
+        private final Paint paint = new Paint();
+
+        Sand() {
+            super(SettingsActivity.this);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            canvas.drawColor(Flap.SAND);
+            paint.setColor(0xFFEBE3A4);
+            float tile = dp(38);
+            int row = 0;
+            for (float y = dp(12); y < getHeight(); y += tile / 2f, row++) for (float x = row % 2 * tile / 2f + dp(8); x < getWidth(); x += tile) canvas.drawRect(Math.round(x), Math.round(y), Math.round(x) + 2 * px, Math.round(y) + px, paint);
+        }
+    }
+
+    private final class Finder extends View {
+        private final Paint paint = new Paint(), ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private boolean held;
+
+        Finder() {
+            super(SettingsActivity.this);
+            ink.setTypeface(plainFace);
+            setClickable(true);
+            setFocusable(true);
+            setContentDescription("Search settings");
+        }
+
+        @Override
+        protected void onMeasure(int wideSpec, int tallSpec) {
+            setMeasuredDimension(MeasureSpec.getSize(wideSpec), dp(52));
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) held = true;
+            else if (action == MotionEvent.ACTION_CANCEL) held = false;
+            else if (action == MotionEvent.ACTION_UP && held) {
+                held = false;
+                performClick();
+            }
+            invalidate();
+            return true;
+        }
+
+        @Override
+        public boolean performClick() {
+            super.performClick();
+            feel().play(Feel.TICK);
+            openSearch();
+            return true;
+        }
+
+        @Override
+        protected void onFocusChanged(boolean gain, int direction, Rect from) {
+            super.onFocusChanged(gain, direction, from);
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float wide = getWidth(), tall = getHeight();
+            Flap.framed(canvas, 0f, 0f, wide, tall, 4, px, Flap.INK, held ? Flap.PALE_GOLD : Flap.WHITE, paint);
+            Flap.bar(canvas, 3f * px, px, wide - 3f * px, 3f * px, 0xFFE9E2C6, paint);
+            Flap.stamp(canvas, "search", Flap.ORANGE, dp(28), tall / 2f, Math.round(dp(1.8f)), paint);
+            ink.setTextSize(sp(16.5f));
+            ink.setColor(0xFF9A8670);
+            canvas.drawText(Flap.clip("What do you want to change?", ink, wide - dp(62)), dp(50), tall / 2f + ink.getTextSize() * 0.34f, ink);
+            if (isFocused() && !isInTouchMode()) Flap.brackets(canvas, -px, -px, wide + px, tall + px, px, paint);
+        }
+    }
+
+    private final class Frame extends FrameLayout {
+        private final Paint paint = new Paint();
+
+        Frame() {
+            super(SettingsActivity.this);
+            setWillNotDraw(false);
+            setPadding(2 * px, 2 * px, 2 * px, 2 * px);
+        }
+
+        @Override
+        protected void dispatchDraw(Canvas canvas) {
+            super.dispatchDraw(canvas);
+            float wide = getWidth(), tall = getHeight();
+            Flap.bar(canvas, 2f * px, 0f, wide - 2f * px, 2f * px, Flap.INK, paint);
+            Flap.bar(canvas, 2f * px, tall - 2f * px, wide - 2f * px, tall, Flap.INK, paint);
+            Flap.bar(canvas, 0f, 2f * px, 2f * px, tall - 2f * px, Flap.INK, paint);
+            Flap.bar(canvas, wide - 2f * px, 2f * px, wide, tall - 2f * px, Flap.INK, paint);
+            for (int i = 0; i < 4; i++) {
+                float x = i % 2 == 0 ? 2f * px : wide - 4f * px, y = i < 2 ? 2f * px : tall - 4f * px;
+                Flap.bar(canvas, x, y, x + 2f * px, y + 2f * px, Flap.INK, paint);
+            }
+        }
+    }
+
+    private FrameLayout root, stack, stage;
+    private LinearLayout column, panes, rightSide;
+    private FrameLayout topBar;
+    private Sky sky;
+    private Frame frame;
+    private Flap.Key backKey, findKey, sizeKey;
+    private HorizontalScrollView chipScroll;
+    private Chips chips;
+    private PageView home, showing, searchPage;
+    private Scene scene;
+    private Tile changedTile, replayTile, updateTile;
+    private Tiles changedTiles;
+    private TextView caption;
+    private ToastCard.Plate captionPlate;
+    private int currentPage = HOME, lastWidth = -1, lastHeight = -1, tallest;
+    private boolean fromSearch, smallView, previewSeen, wideScreen;
+    private OnBackPressedCallback backCall;
+
+    private void bindLayout() {
+        px = Flap.px(this);
+        plainFace = Flap.font(this);
+        boldFace = Flap.bold(this);
+        int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+        darkOutside = hour < 6 || hour >= 20;
+        smallView = Boolean.TRUE.equals(prefs.getAll().get(KEY_SMALL_VIEW));
+        root = new FrameLayout(this);
+        root.setBackgroundColor(Flap.SAND);
+        root.addView(new Sand(), new FrameLayout.LayoutParams(MATCH, MATCH));
+        column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        root.addView(column, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+        topBar = new FrameLayout(this);
+        sky = new Sky();
+        topBar.addView(sky, new FrameLayout.LayoutParams(MATCH, MATCH));
+        backKey = new Flap.Key(this, null, "back", Flap.PLAIN);
+        backKey.setContentDescription("Back");
+        backKey.setOnClickListener(v -> {
+            feel().play(Feel.BUTTON);
+            goBack();
+        });
+        topBar.addView(backKey, new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.LEFT | Gravity.BOTTOM));
+        findKey = new Flap.Key(this, null, "search", Flap.PLAIN);
+        findKey.setContentDescription("Search settings");
+        findKey.setOnClickListener(v -> {
+            feel().play(Feel.BUTTON);
+            if (!searching) openSearch();
+            else if (searchField.getText().length() > 0) searchField.setText("");
+            else closeSearch();
+        });
+        topBar.addView(findKey, new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.RIGHT | Gravity.BOTTOM));
+        createSearch();
+        column.addView(topBar, new LinearLayout.LayoutParams(MATCH, dp(62)));
+
+        panes = new LinearLayout(this);
+        panes.setBaselineAligned(false);
+        column.addView(panes, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+        frame = new Frame();
+        stage = new FrameLayout(this);
+        frame.addView(stage, new FrameLayout.LayoutParams(MATCH, MATCH));
+        captionPlate = new ToastCard.Plate(this, ToastCard.DONE);
+        caption = Flap.words(this, "", 14, Flap.INK, false);
+        caption.setBackground(captionPlate);
+        caption.setPadding(dp(48), dp(8), dp(16), dp(11));
+        caption.setMinHeight(dp(44));
+        caption.setGravity(Gravity.CENTER_VERTICAL);
+        caption.setMaxLines(2);
+        caption.setAlpha(0f);
+        FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        at.setMargins(dp(8), dp(8), dp(8), dp(8));
+        frame.addView(caption, at);
+        sizeKey = new Flap.Key(this, null, smallView ? "unfold" : "fold", Flap.PLAIN);
+        sizeKey.setContentDescription("Change the preview size");
+        sizeKey.setOnClickListener(v -> {
+            smallView = !smallView;
+            prefs.edit().putBoolean(KEY_SMALL_VIEW, smallView).apply();
+            sizeKey.put(null, smallView ? "unfold" : "fold", Flap.PLAIN);
+            feel().play(Feel.TICK);
+            applyPaneLayout(lastWidth, lastHeight, true);
+        });
+        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.TOP | Gravity.RIGHT);
+        corner.setMargins(0, dp(6), dp(6), 0);
+        frame.addView(sizeKey, corner);
+        panes.addView(frame, new LinearLayout.LayoutParams(MATCH, dp(200)));
+        frame.setVisibility(View.GONE);
+
+        rightSide = new LinearLayout(this);
+        rightSide.setOrientation(LinearLayout.VERTICAL);
+        panes.addView(rightSide, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+        chipScroll = new HorizontalScrollView(this);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        chips = new Chips();
+        chipScroll.addView(chips, new FrameLayout.LayoutParams(WRAP, WRAP));
+        chipScroll.setFillViewport(true);
+        chipScroll.setVisibility(View.GONE);
+        chipScroll.setOnGenericMotionListener((view, event) -> {
+            if (event.getActionMasked() != MotionEvent.ACTION_SCROLL) return false;
+            float amount = event.getAxisValue(MotionEvent.AXIS_HSCROLL) - event.getAxisValue(MotionEvent.AXIS_VSCROLL);
+            if (amount == 0f) return false;
+            chipScroll.smoothScrollBy(Math.round(amount * dp(56)), 0);
+            return true;
+        });
+        rightSide.addView(chipScroll, new LinearLayout.LayoutParams(MATCH, WRAP));
+        stack = new FrameLayout(this);
+        rightSide.addView(stack, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+        setContentView(root);
+
+        backCall = new OnBackPressedCallback(false) {
+            @Override
+            public void handleOnBackPressed() {
+                goBack();
+            }
+        };
+        getOnBackPressedDispatcher().addCallback(this, backCall);
+
+        ViewCompat.setOnApplyWindowInsetsListener(root, (view, windowInsets) -> {
+            Insets safe = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
+            view.setPadding(0, 0, 0, safe.bottom);
+            panes.setPadding(safe.left, 0, safe.right, 0);
+            barInset(safe.top, safe.left, safe.right);
+            return WindowInsetsCompat.CONSUMED;
+        });
+        barInset(0, 0, 0);
+        root.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            final int width = right - left - panes.getPaddingLeft() - panes.getPaddingRight(), height = bottom - top - view.getPaddingBottom() - topBar.getHeight();
+            if (width == lastWidth && height == lastHeight) return;
+            view.post(() -> applyPaneLayout(width, height, false));
+        });
+    }
+
+    private void barInset(int top, int left, int right) {
+        sky.inset = top;
+        LinearLayout.LayoutParams at = (LinearLayout.LayoutParams) topBar.getLayoutParams();
+        at.height = dp(62) + top;
+        topBar.setLayoutParams(at);
+        FrameLayout.LayoutParams one = (FrameLayout.LayoutParams) backKey.getLayoutParams(), two = (FrameLayout.LayoutParams) findKey.getLayoutParams(), field = (FrameLayout.LayoutParams) searchField.getLayoutParams();
+        one.leftMargin = dp(12) + left;
+        two.rightMargin = dp(12) + right;
+        one.bottomMargin = two.bottomMargin = field.bottomMargin = dp(10);
+        field.leftMargin = dp(62) + left;
+        field.rightMargin = dp(62) + right;
+        backKey.setLayoutParams(one);
+        findKey.setLayoutParams(two);
+        searchField.setLayoutParams(field);
+    }
+
+    private void applyPaneLayout(int width, int height, boolean again) {
+        if (width <= 0 || height <= 0) return;
+        if (width != lastWidth) tallest = 0;
+        lastWidth = width;
+        lastHeight = height;
+        tallest = Math.max(tallest, height);
+        wideScreen = width > tallest && width >= dp(520);
+        panes.setOrientation(wideScreen ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams one = (LinearLayout.LayoutParams) frame.getLayoutParams(), two = (LinearLayout.LayoutParams) rightSide.getLayoutParams();
+        if (wideScreen) {
+            one.width = Math.max(dp(200), Math.min(Math.round(width * (smallView ? 0.28f : 0.4f)), dp(460)));
+            one.height = MATCH;
+            one.setMargins(dp(14), dp(12), 0, dp(14));
+            two.width = 0;
+            two.height = MATCH;
+        } else {
+            float share = smallView ? 0.17f : 0.31f;
+            one.width = MATCH;
+            one.height = Math.max(dp(96), Math.min(Math.min(Math.round(tallest * share), Math.round(height * 0.5f)), dp(320)));
+            one.setMargins(dp(14), dp(10), dp(14), 0);
+            two.width = MATCH;
+            two.height = 0;
+        }
+        one.weight = 0f;
+        two.weight = 1f;
+        frame.setLayoutParams(one);
+        rightSide.setLayoutParams(two);
+    }
+
+    private void showPreview(boolean on) {
+        if (on && !previewSeen) {
+            previewSeen = true;
+            syncLight();
+        }
+        if ((frame.getVisibility() == View.VISIBLE) != on) frame.setVisibility(on ? View.VISIBLE : View.GONE);
+        previewView.setHostResumed(on && awake);
+        if (!on && previewView.scene != 0) {
+            previewView.showScene(0);
+            sceneNow = 0;
+        }
+    }
+
+    private int sceneNow;
+
+    private void swap(PageView to, int way) {
+        final PageView from = showing;
+        stopGlide();
+        if (from == to) return;
+        showing = to;
+        if (to.getParent() == null) stack.addView(to, new FrameLayout.LayoutParams(MATCH, MATCH));
+        to.animate().cancel();
+        to.setVisibility(View.VISIBLE);
+        if (from != null) {
+            from.animate().cancel();
+            if (Flap.calm || way == 0) from.setVisibility(View.GONE);
+            else from.animate().alpha(0f).translationX(-way * dp(24)).setInterpolator(null).setDuration(100L).withEndAction(() -> {
+                if (from != showing) from.setVisibility(View.GONE);
+            }).start();
+        }
+        if (Flap.calm || way == 0) {
+            to.setAlpha(1f);
+            to.setTranslationX(0f);
+        } else {
+            to.setAlpha(0f);
+            to.setTranslationX(way * dp(40));
+            to.animate().alpha(1f).translationX(0f).setInterpolator(new DecelerateInterpolator(2.2f)).setDuration(240L).withEndAction(null).start();
+            for (int i = 0; i < Math.min(7, to.column.getChildCount()); i++) {
+                View view = to.column.getChildAt(i);
+                view.setTranslationY(dp(8 + 7 * i));
+                view.animate().translationY(0f).setInterpolator(new DecelerateInterpolator(2f)).setDuration(230L + 35L * i).start();
+            }
+        }
+    }
+
+    private void aimFocus(final View view) {
+        if (root.isInTouchMode()) return;
+        root.post(() -> {
+            if (view != null && view.isShown()) view.requestFocus();
+            else if (showing != null) {
+                List<View> able = new ArrayList<>();
+                ableIn(showing.column, able);
+                if (!able.isEmpty()) able.get(0).requestFocus();
+            }
+        });
+    }
+
+    private static void ableIn(View view, List<View> out) {
+        if (view.getVisibility() != View.VISIBLE) return;
+        if (view.isFocusable() && !(view instanceof ViewGroup)) out.add(view);
+        if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) ableIn(((ViewGroup) view).getChildAt(i), out);
+    }
+
+    private void goHome(int way) {
+        currentPage = HOME;
+        fromSearch = false;
+        endSearch();
+        chipScroll.setVisibility(View.GONE);
+        showPreview(false);
+        sky.title("Settings");
+        refreshHome();
+        swap(home, way);
+        sky.grounded(home.getScrollY() > dp(96));
+        findKey.setVisibility(View.VISIBLE);
+        backCall.setEnabled(false);
+        aimFocus(lastTile);
+    }
+
+    private void openPage(int id, int way, Spec target) {
+        Page page = id >= 0 && id < pageList.length ? pageList[id] : null;
+        if (page == null) {
+            goHome(way);
+            return;
+        }
+        fromSearch = searching && way > 0;
+        endSearch();
+        currentPage = id;
+        if (id == P_CHANGED) buildChanged();
+        PageView view = pageView(page);
+        sky.title(page.title);
+        sky.grounded(true);
+        showPreview(page.seen);
+        fillChips(page);
+        if (id == P_ABOUT) refreshAbout();
+        if (id == P_SERVER) refreshServer();
+        if (id == P_REPLAYS) refreshReplayHero();
+        swap(view, way);
+        backCall.setEnabled(true);
+        if (target == null) {
+            view.scrollTo(0, 0);
+            aimFocus(null);
+            return;
+        }
+        view.post(() -> {
+            Row found = null;
+            for (Row row : target.rows) if (inside(row, view)) found = row;
+            if (found == null || found.getVisibility() != View.VISIBLE) return;
+            int top = 0;
+            for (View at = found; at != null && at != view; at = (View) at.getParent()) top += at.getTop();
+            view.scrollTo(0, Math.max(0, top - Math.max(dp(20), (view.getHeight() - found.getHeight()) / 3)));
+            found.flash();
+            aimFocus(found);
+        });
+    }
+
+    private static boolean inside(View view, View parent) {
+        for (Object at = view; at instanceof View; at = ((View) at).getParent()) if (at == parent) return true;
+        return false;
+    }
+
+    private void fillChips(Page page) {
+        List<String> names = new ArrayList<>();
+        page.view.marks.clear();
+        for (Block block : page.blocks) {
+            if (block.title == null || block.view == null || block.view.getVisibility() != View.VISIBLE) continue;
+            names.add(block.title);
+            page.view.marks.add(block.view);
+        }
+        boolean show = names.size() > 1;
+        chipScroll.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) {
+            chips.fill(names.toArray(new String[0]));
+            chipScroll.scrollTo(0, 0);
+        }
+    }
+
+    private void jumpTo(int index) {
+        if (showing == null || index >= showing.marks.size()) return;
+        chips.pick(index);
+        glideTo(showing, showing.marks.get(index).getTop() - dp(4), true);
+    }
+
+    private void scrolled(int y) {
+        if (showing == home) {
+            sky.grounded(y > dp(96));
+            return;
+        }
+        if (gliding || showing.marks.size() < 2 || chipScroll.getVisibility() != View.VISIBLE) return;
+        int at = 0, most = showing.column.getHeight() - showing.getHeight();
+        for (int i = 0; i < showing.marks.size(); i++) if (showing.marks.get(i).getTop() - showing.getHeight() * 0.32f <= y) at = i;
+        if (y >= most - dp(2) && most > 0) at = showing.marks.size() - 1;
+        chips.pick(at);
+    }
+
+    private PageView pageView(Page page) {
+        if (page.view != null) return page.view;
+        PageView view = page.view = new PageView();
+        if (page.note != null) view.add(new Note(page.note, 14.5f, Flap.INK, false), 0);
+        for (Block block : page.blocks) {
+            block.view = new BlockView(block.title);
+            for (Spec spec : block.specs) {
+                Row row = spec.make();
+                if (!spec.shown) row.setVisibility(View.GONE);
+                block.view.addView(row, new LinearLayout.LayoutParams(MATCH, WRAP));
+            }
+            block.view.line();
+            view.add(block.view, 14);
+        }
+        if (page.id == P_CLASSIC) refreshClassicTab();
+        return view;
+    }
+
+    private void goBack() {
+        Popup popup = Popup.top(root);
+        if (popup != null) {
+            popup.back();
+            return;
+        }
+        if (searching) {
+            closeSearch();
+        } else if (currentPage == HOME) {
+            finish();
+        } else if (fromSearch) {
+            reopenSearch();
+        } else if (currentPage == P_CLASSIC) {
+            openPage(P_FEEL, -1, null);
+        } else {
+            goHome(-1);
+        }
+    }
+
+    private void buildHome() {
+        home = new PageView();
+        home.full = true;
+        home.column.setPadding(0, 0, 0, dp(36));
+        scene = new Scene();
+        home.column.addView(scene, new LinearLayout.LayoutParams(MATCH, WRAP));
+        LinearLayout body = new LinearLayout(this) {
+            @Override
+            protected void onMeasure(int wideSpec, int tallSpec) {
+                int side = Math.max(dp(14), (MeasureSpec.getSize(wideSpec) - dp(860)) / 2);
+                if (getPaddingLeft() != side) setPadding(side, dp(14), side, 0);
+                super.onMeasure(wideSpec, tallSpec);
+            }
+        };
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setClipChildren(false);
+        body.setClipToPadding(false);
+        body.setPadding(dp(14), dp(14), dp(14), 0);
+        home.column.setClipChildren(false);
+        home.column.addView(body, new LinearLayout.LayoutParams(MATCH, WRAP));
+        body.addView(new Finder(), new LinearLayout.LayoutParams(MATCH, WRAP));
+        changedTiles = new Tiles();
+        updateTile = new Tile("New version", "", "parcel", () -> openLink(Leaderboard.RELEASES_URL));
+        updateTile.tone = Flap.PALE_GOLD;
+        updateTile.setVisibility(View.GONE);
+        changedTiles.addView(updateTile);
+        changedTile = new Tile("What you changed", "", "tools", () -> openPage(P_CHANGED, 1, null));
+        changedTiles.addView(changedTile);
+        homeBlock(body, null, changedTiles);
+        for (int i = 0; i < HOME_PAGES.length; i++) {
+            Tiles tiles = new Tiles();
+            for (final int id : HOME_PAGES[i]) {
+                Page page = pageList[id];
+                Tile tile = new Tile(page.title, HOME_NOTES[id], page.icon, () -> openPage(id, 1, null));
+                if (id == P_SERVER) serverTile = tile;
+                tiles.addView(tile);
+            }
+            homeBlock(body, HOME_TITLES[i], tiles);
+        }
+    }
+
+    private Tile serverTile;
+
+    private void homeBlock(LinearLayout body, String title, View tiles) {
+        if (title != null) {
+            TextView label = Flap.words(this, title, 15 * textScale, Flap.INK, true);
+            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(MATCH, WRAP);
+            place.setMargins(dp(4), dp(20), 0, dp(9));
+            body.addView(label, place);
+        }
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(MATCH, WRAP);
+        place.topMargin = title == null ? dp(12) : 0;
+        body.addView(tiles, place);
+    }
+
+    private void refreshHome() {
+        if (home == null) return;
+        int changed = changedSettings();
+        changedTile.put(changed == 0 ? "Nothing yet. Everything is as it came" : changed + (changed == 1 ? " setting" : " settings") + ". See them or put them back", null);
+        String newer = Leaderboard.newerVersion(this);
+        boolean show = newer != null && !newer.isEmpty();
+        updateTile.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) updateTile.put("Version " + newer + " is out. Tap to get it", null);
+        if (serverTile != null) serverTile.put(serverNote(), null);
+    }
+
+    private void buildChanged() {
+        Page page = pageList[P_CHANGED];
+        if (page.view != null) {
+            for (Row row : changedRows) row.spec.rows.remove(row);
+            if (page.view.getParent() != null) stack.removeView(page.view);
+            if (showing == page.view) showing = null;
+        }
+        changedRows.clear();
+        PageView view = page.view = new PageView();
+        view.add(new Note(page.note, 14.5f, Flap.INK, false), 0);
+        BlockView top = new BlockView(null);
+        top.addView(row("button_reset_all_quick").make(), new LinearLayout.LayoutParams(MATCH, WRAP));
+        changedRows.add((Row) top.getChildAt(0));
+        top.line();
+        view.add(top, 14);
+        int found = 0;
+        for (Page from : pageList) {
+            if (from == null || from.id == P_CLASSIC || from.id == P_CHANGED) continue;
+            BlockView block = null;
+            for (Block one : from.blocks) for (Spec spec : one.specs) {
+                if (spec.setting == null || spec.kind == LOOKS || spec.setting.capture().equals(spec.setting.defaultObject())) continue;
+                if (block == null) block = new BlockView(from.title);
+                Row row = spec.make();
+                link(row, spec);
+                block.addView(row, new LinearLayout.LayoutParams(MATCH, WRAP));
+                changedRows.add(row);
+                found++;
+            }
+            if (block == null) continue;
+            block.line();
+            view.add(block, 14);
+        }
+        if (found == 0) view.add(new Note("Nothing is changed right now. Every setting is the way it came.", 16f, Flap.SOFT, true), 30);
+    }
+
+    private final List<Row> changedRows = new ArrayList<>();
+
+    private void link(Row row, final Spec spec) {
+        row.crumb = spec.block.page.title + (spec.block.title == null ? "" : " / " + spec.block.title);
+        row.crumbGo = () -> openPage(spec.block.page.id, 1, spec);
+        row.stale();
+    }
+
+    private void announce(String message, String actionLabel, View.OnClickListener action) {
+        ToastCard.show(root, message, actionLabel, action, 0);
+    }
+
+    private void showCaption(String text) {
+        if (frame.getVisibility() != View.VISIBLE) return;
+        int cut = text.indexOf(": ");
+        String value = cut < 0 ? text : text.substring(cut + 2);
+        captionPlate.dress(value.startsWith("Off") ? ToastCard.OFF : ToastCard.DONE);
+        caption.setText(text);
+        if (!captionUp) {
+            captionUp = true;
+            caption.animate().cancel();
+            caption.setTranslationY(dp(14));
+            caption.animate().alpha(1f).translationY(0f).setInterpolator(new OvershootInterpolator(1.6f)).setDuration(240L).start();
+        }
+        root.removeCallbacks(hideCaptionRunnable);
+        root.postDelayed(hideCaptionRunnable, CAPTION_VISIBLE_MS);
+    }
+
+    private boolean captionUp;
+    private final Runnable saveRunnable = this::flushSave;
+    private final Runnable hideCaptionRunnable = () -> {
+        captionUp = false;
+        caption.animate().alpha(0f).translationY(dp(8)).setInterpolator(null).setDuration(200L).start();
+    };
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        Popup popup = root == null ? null : Popup.top(root);
+        if (popup != null && popup.key(event)) return true;
+        if (popup == null && event.getAction() == KeyEvent.ACTION_DOWN && shortcut(event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
+    private boolean shortcut(KeyEvent event) {
+        if (showing == null) return false;
+        int code = event.getKeyCode();
+        boolean ctrl = event.isCtrlPressed();
+        View focus = getCurrentFocus();
+        boolean typing = focus instanceof EditText && focus.getVisibility() == View.VISIBLE;
+        if (ctrl && code == KeyEvent.KEYCODE_F || !typing && !ctrl && (code == KeyEvent.KEYCODE_SLASH || code == KeyEvent.KEYCODE_SEARCH || code == KeyEvent.KEYCODE_BUTTON_Y)) {
+            if (searching) {
+                searchField.requestFocus();
+                searchField.selectAll();
+            } else {
+                openSearch();
+            }
+            return true;
+        }
+        if (ctrl && (code == KeyEvent.KEYCODE_TAB || code == KeyEvent.KEYCODE_PAGE_DOWN || code == KeyEvent.KEYCODE_PAGE_UP)
+                || code == KeyEvent.KEYCODE_BUTTON_R1 || code == KeyEvent.KEYCODE_BUTTON_L1) {
+            boolean back = code == KeyEvent.KEYCODE_PAGE_UP || code == KeyEvent.KEYCODE_BUTTON_L1 || code == KeyEvent.KEYCODE_TAB && event.isShiftPressed();
+            stepPage(back ? -1 : 1);
+            return true;
+        }
+        if (typing) return false;
+        int height = Math.max(1, showing.getHeight() - dp(64));
+        switch (code) {
+            case KeyEvent.KEYCODE_PAGE_DOWN: glideTo(showing, showing.getScrollY() + height, false); return true;
+            case KeyEvent.KEYCODE_PAGE_UP: glideTo(showing, showing.getScrollY() - height, false); return true;
+            case KeyEvent.KEYCODE_MOVE_HOME: glideTo(showing, 0, false); return true;
+            case KeyEvent.KEYCODE_MOVE_END: glideTo(showing, Integer.MAX_VALUE / 2, false); return true;
+            default: return false;
+        }
+    }
+
+    private void stepPage(int way) {
+        List<Integer> order = new ArrayList<>();
+        order.add(HOME);
+        for (int[] some : HOME_PAGES) for (int id : some) order.add(id);
+        int at = Math.max(0, order.indexOf(currentPage)), next = order.get((at + way + order.size()) % order.size());
+        feel().play(Feel.TICK);
+        if (next == HOME) goHome(way);
+        else {
+            endSearch();
+            openPage(next, way, null);
+        }
+    }
+
+    private EditText searchField;
+    private boolean searching;
+    private int beforeSearch = HOME, findToken;
+    private Tiles foundTiles;
+    private Note foundNote, recentNote, ideasNote;
+    private BlockView foundBlock, recentBlock;
+    private Cloudy ideas;
+    private final Map<Spec, Row> foundRows = new HashMap<>();
+    private static final HashSet<String> FILLER = new HashSet<>(Arrays.asList("how", "to", "the", "change", "turn", "on", "off", "so", "that", "is", "have", "get", "make", "my", "a", "an", "i", "want", "do", "where", "set", "setting", "settings", "please", "can", "of", "in", "for", "and", "me", "it", "with"));
+
+    private void createSearch() {
+        searchField = Flap.field(this, "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, "Search settings");
+        searchField.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        searchField.setPadding(dp(14), 0, dp(14), 0);
+        searchField.setGravity(Gravity.CENTER_VERTICAL);
+        searchField.setSelectAllOnFocus(false);
+        searchField.setFilters(new InputFilter[] {new InputFilter.LengthFilter(50)});
+        searchField.setVisibility(View.GONE);
+        topBar.addView(searchField, new FrameLayout.LayoutParams(MATCH, dp(42), Gravity.BOTTOM));
+        searchField.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence text, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence text, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable text) {
+                if (searching) find(text.toString());
+            }
+        });
+        searchField.setOnEditorActionListener((view, action, event) -> {
+            hideKeyboard();
+            if (!root.isInTouchMode()) aimFocus(null);
+            return true;
+        });
+    }
+
+    private void buildSearch() {
+        if (searchPage != null) return;
+        searchPage = new PageView();
+        foundNote = new Note("", 14.5f, Flap.INK, false);
+        foundTiles = new Tiles();
+        foundBlock = new BlockView(null);
+        ideasNote = new Note("Type anything, like \"make it louder\" or \"night\". Small typos are fine.", 14.5f, Flap.INK, false);
+        ideas = new Cloudy(IDEAS);
+        recentNote = new Note("You changed these lately", 14.5f, Flap.INK, false);
+        recentBlock = new BlockView(null);
+        searchPage.add(foundNote, 0);
+        searchPage.add(foundTiles, 8);
+        searchPage.add(foundBlock, 8);
+        searchPage.add(ideasNote, 0);
+        searchPage.add(ideas, 8);
+        searchPage.add(recentNote, 22);
+        searchPage.add(recentBlock, 4);
+        for (Spec spec : allSpecs) {
+            StringBuilder more = new StringBuilder(spec.block.page.title);
+            if (spec.block.title != null) more.append(' ').append(spec.block.title);
+            if (spec.usual != null) more.append(' ').append(spec.usual);
+            StringBuilder words = new StringBuilder(spec.words);
+            if (spec.options != null) for (String option : spec.options) words.append(' ').append(option);
+            if (spec.setting != null) words.append(' ').append(textName(spec.setting).replace('_', ' '));
+            spec.findTitle = pieces(spec.title);
+            spec.findWords = pieces(words.toString());
+            spec.findMore = pieces(more.toString());
+        }
+    }
+
+    private void openSearch() {
+        if (searching) return;
+        beforeSearch = currentPage;
+        buildSearch();
+        startSearch();
+        searchField.setText("");
+        find("");
+        swap(searchPage, 1);
+        searchField.requestFocus();
+        searchField.post(() -> {
+            InputMethodManager keyboardService = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (keyboardService != null && searching) keyboardService.showSoftInput(searchField, InputMethodManager.SHOW_IMPLICIT);
+        });
+    }
+
+    private void startSearch() {
+        searching = true;
+        fromSearch = false;
+        backCall.setEnabled(true);
+        sky.ribbon(false);
+        sky.grounded(true);
+        searchField.setVisibility(View.VISIBLE);
+        findKey.put(null, "close", Flap.PLAIN);
+        findKey.setContentDescription("Clear search");
+        chipScroll.setVisibility(View.GONE);
+        showPreview(false);
+    }
+
+    private void reopenSearch() {
+        String query = searchField.getText().toString();
+        startSearch();
+        find(query);
+        swap(searchPage, -1);
+        aimFocus(null);
+    }
+
+    private void endSearch() {
+        if (!searching) return;
+        searching = false;
+        findToken++;
+        hideKeyboard();
+        searchField.clearFocus();
+        searchField.setVisibility(View.GONE);
+        sky.ribbon(true);
+        findKey.put(null, "search", Flap.PLAIN);
+        findKey.setContentDescription("Search settings");
+    }
+
+    private void closeSearch() {
+        if (!searching) return;
+        if (beforeSearch == HOME) goHome(-1);
+        else {
+            int back = beforeSearch;
+            endSearch();
+            openPage(back, -1, null);
+        }
+    }
+
+    private void hideKeyboard() {
+        InputMethodManager keyboardService = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (keyboardService != null) keyboardService.hideSoftInputFromWindow(searchField.getWindowToken(), 0);
+    }
+
+    private static String searchable(String text) {
+        return text == null ? "" : text.toLowerCase(Locale.US).replace('_', ' ').replace('-', ' ');
+    }
+
+    private static String[] pieces(String text) {
+        List<String> out = new ArrayList<>();
+        for (String word : searchable(text).split("[^a-z0-9]+")) if (!word.isEmpty()) out.add(word);
+        return out.toArray(new String[0]);
+    }
+
+    private static boolean near(String a, String b, int most) {
+        int n = a.length(), m = b.length();
+        if (Math.abs(n - m) > most) return false;
+        int[] older = new int[m + 1], old = new int[m + 1], now = new int[m + 1];
+        for (int j = 0; j <= m; j++) old[j] = j;
+        for (int i = 1; i <= n; i++) {
+            now[0] = i;
+            int least = i;
+            for (int j = 1; j <= m; j++) {
+                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                now[j] = Math.min(Math.min(now[j - 1] + 1, old[j] + 1), old[j - 1] + cost);
+                if (i > 1 && j > 1 && a.charAt(i - 1) == b.charAt(j - 2) && a.charAt(i - 2) == b.charAt(j - 1)) now[j] = Math.min(now[j], older[j - 2] + 1);
+                least = Math.min(least, now[j]);
+            }
+            if (least > most) return false;
+            int[] spare = older;
+            older = old;
+            old = now;
+            now = spare;
+        }
+        return old[m] <= most;
+    }
+
+    private static int best(String word, String[] list, int same, int start, int within, int close) {
+        int best = 0, slips = word.length() >= 8 ? 2 : word.length() >= 4 ? 1 : 0;
+        for (String one : list) {
+            if (one.equals(word)) return same;
+            if (one.startsWith(word)) best = Math.max(best, start);
+            else if (one.length() >= 4 && word.startsWith(one)) best = Math.max(best, start - 12);
+            else if (word.length() >= 3 && one.contains(word)) best = Math.max(best, within);
+            else if (slips > 0 && one.length() >= 3 && (near(word, one, slips) || one.length() > word.length() && near(word, one.substring(0, word.length()), 1))) best = Math.max(best, close);
+        }
+        return best;
+    }
+
+    private static int rate(String[] words, String[] title, String[] keys, String[] more, boolean all) {
+        int total = 0, missed = 0;
+        for (String word : words) {
+            int score = Math.max(best(word, title, 100, 84, 50, 46), Math.max(best(word, keys, 76, 62, 26, 34), best(word, more, 34, 26, 8, 0)));
+            if (score == 0) missed++;
+            total += score;
+        }
+        if (all && missed > 0 || missed == words.length) return 0;
+        return total / words.length - missed * 20 + (words.length >= title.length && missed == 0 && Arrays.asList(words).containsAll(Arrays.asList(title)) ? 40 : 0);
+    }
+
+    private void find(String text) {
+        final int token = ++findToken;
+        List<String> words = new ArrayList<>(), plain = new ArrayList<>(Arrays.asList(pieces(text)));
+        for (String word : plain) if (!FILLER.contains(word)) words.add(word);
+        if (words.isEmpty()) words = plain;
+        boolean empty = words.isEmpty();
+        ideasNote.setVisibility(empty ? View.VISIBLE : View.GONE);
+        ideas.setVisibility(empty ? View.VISIBLE : View.GONE);
+        foundNote.setVisibility(empty ? View.GONE : View.VISIBLE);
+        foundTiles.setVisibility(View.GONE);
+        foundBlock.setVisibility(View.GONE);
+        foundBlock.removeAllViews();
+        recentBlock.removeAllViews();
+        searchPage.scrollTo(0, 0);
+        if (empty) {
+            for (String name : recentNames()) {
+                Spec spec = specs.get(name);
+                if (spec != null && spec.shown) recentBlock.addView(foundRow(spec, null), new LinearLayout.LayoutParams(MATCH, WRAP));
+            }
+            recentBlock.line();
+            recentNote.setVisibility(recentBlock.getVisibility());
+            return;
+        }
+        recentNote.setVisibility(View.GONE);
+        recentBlock.setVisibility(View.GONE);
+        final String[] asked = words.toArray(new String[0]);
+        final String mark = TextUtils.join(" ", asked);
+        final Map<Spec, Integer> marks = new HashMap<>();
+        boolean loose = false;
+        for (int round = 0; round < 2 && marks.isEmpty(); round++) {
+            loose = round == 1;
+            for (int i = 0; i < allSpecs.size(); i++) {
+                Spec spec = allSpecs.get(i);
+                int score = rate(asked, spec.findTitle, spec.findWords, spec.findMore, round == 0);
+                if (score <= 0) continue;
+                if (spec.kind == INFO) score = score * 2 / 3;
+                Spec owner = spec.shown ? spec : spec.owner;
+                if (owner == null || !owner.shown) continue;
+                if (owner != spec) score -= 6;
+                Integer had = marks.get(owner);
+                if (had == null || had < score) marks.put(owner, score);
+            }
+        }
+        final List<Spec> found = new ArrayList<>(marks.keySet());
+        Collections.sort(found, (a, b) -> {
+            int by = marks.get(b) - marks.get(a);
+            return by != 0 ? by : allSpecs.indexOf(a) - allSpecs.indexOf(b);
+        });
+        int top = found.isEmpty() ? 0 : marks.get(found.get(0)), keep = 0;
+        while (keep < found.size() && keep < 30 && marks.get(found.get(keep)) >= Math.min(30, top * 0.42f)) keep++;
+        final List<Spec> show = found.subList(0, keep);
+        foundTiles.removeAllViews();
+        for (Page page : pageList) {
+            if (page == null || page.id == P_CLASSIC || foundTiles.getChildCount() >= 2) continue;
+            if (rate(asked, pieces(page.title), pieces(PAGE_WORDS[page.id]), new String[0], true) < 60) continue;
+            final int id = page.id;
+            foundTiles.addView(new Tile(page.title, id < HOME_NOTES.length ? HOME_NOTES[id] : "See them all in one place", page.icon, () -> openPage(id, 1, null)));
+        }
+        foundTiles.setVisibility(foundTiles.getChildCount() > 0 ? View.VISIBLE : View.GONE);
+        if (show.isEmpty() && foundTiles.getChildCount() == 0) {
+            foundNote.put("Nothing found for \"" + text.trim() + "\". Try a simpler word, like sound, color or name.");
+            return;
+        }
+        foundNote.put(loose ? "No exact match. These are the closest" : show.size() == 1 ? "1 setting found" : show.size() + " settings found");
+        pour(show, 0, token, mark);
+    }
+
+    private void pour(final List<Spec> show, final int from, final int token, final String mark) {
+        if (token != findToken) return;
+        int to = Math.min(show.size(), from + (from == 0 ? 7 : 5));
+        for (int i = from; i < to; i++) foundBlock.addView(foundRow(show.get(i), mark), new LinearLayout.LayoutParams(MATCH, WRAP));
+        foundBlock.line();
+        if (to < show.size()) root.postOnAnimation(() -> pour(show, to, token, mark));
+    }
+
+    private Row foundRow(Spec spec, String mark) {
+        Row row = foundRows.get(spec);
+        if (row == null) {
+            row = spec.make();
+            link(row, spec);
+            foundRows.put(spec, row);
+        }
+        if (row.getParent() instanceof ViewGroup) ((ViewGroup) row.getParent()).removeView(row);
+        row.mark = mark;
+        row.setAlpha(1f);
+        row.open = 1f;
+        row.setVisibility(View.VISIBLE);
+        row.sync(false);
+        return row;
+    }
+
+    private List<String> recentNames() {
+        Object raw = prefs.getAll().get(KEY_RECENT);
+        List<String> names = new ArrayList<>();
+        if (raw instanceof String) for (String name : ((String) raw).split(",")) if (!name.isEmpty() && names.size() < 6) names.add(name);
+        return names;
+    }
+
+    private void remember(Setting setting) {
+        List<String> names = recentNames();
+        if (!names.isEmpty() && names.get(0).equals(setting.row.name)) return;
+        names.remove(setting.row.name);
+        names.add(0, setting.row.name);
+        while (names.size() > 6) names.remove(names.size() - 1);
+        prefs.edit().putString(KEY_RECENT, TextUtils.join(",", names)).apply();
+    }
+
+    private Map<String, Object[]> fairKeys;
+
+    private boolean spoils(Setting setting) {
+        if (setting.key.equals(PREF_WEATHER_EFFECT)) return ((ChoiceSetting) setting).value == WEATHER_STORM;
+        if (fairKeys == null) {
+            fairKeys = new HashMap<>();
+            for (Object[] rule : fairRules()) fairKeys.put((String) rule[0], rule);
+        }
+        Object[] rule = fairKeys.get(setting.key);
+        if (rule == null) return false;
+        Object now = setting.capture();
+        return !sameValue(now, rule[1]) && (rule[2] == null || !sameValue(now, rule[2]));
+    }
+
+    private static final String[] HOME_NOTES = {"Color, size, wings, tilt", "Day, night, rain, snow", "Color, gaps, movement", "Lights, shadows, quality", "Score, buttons, shake, flash, frame rate",
+            "Classic or normal, gravity, speed", "Speeds up, points, medals", "Lives, jetpack, autopilot", "Volume and vibration", "Pausing, keyboard, controller, mouse",
+            "Name, @handle, privacy", "Scores, matches, coins, shop", "Play on the official server or your own", "Watch rounds, save videos", "Setups, sharing, starting over", "Updates, bug reports, credits"};
+    private static final String[] PAGE_WORDS = {"character flappy", "world background weather time", "obstacles tubes", "enhanced lights opengl quality lighting", "display hud interface ui", "physics original 2013 standard",
+            "hard harder challenge score medal", "modes hacks twist", "audio music noise haptic volume loud", "keys remote controller gamepad keyboard", "account username", "scores friends shop multiplayer coins",
+            "firebase database host", "recording video", "backup export import setups presets", "info credits version update", "", "modified different edited"};
+
+    private void buildPages() {
+        page(P_BIRD, "Bird", "bird", true, "How your bird looks, how big it is and how it leans while it flies.");
+        block("Look");
+        choice("row_bird_color", "Bird color", "Skins from the shop are worn over this", "yellow blue red random", "Yellow", "Blue", "Red", "Random");
+        slider("row_bird_hue", "Tint", "Shifts the color. 0 is the normal color", "hue shade recolor");
+        toggle("row_rainbow_bird", "Rainbow bird", "Goes through every color while you fly", "colorful");
+        toggle("row_bird_trail", "Trail", "Fading copies follow the bird", "tail shadow");
+        toggle("row_ghost_mode", "See-through bird", "Makes the bird partly see-through", "transparent invisible opacity");
+        block("Wings");
+        toggle("row_wing_animation", "Wings move", "The wings beat after each tap", "flap animation");
+        slider("row_wing_speed", "Wing speed", "How quickly the wings beat", "faster flapping").need(row("row_wing_animation"), () -> flag(PREF_WING_ANIMATION_ENABLED));
+        toggle("row_flap_timeout", "Keep flapping", "The wings never rest between taps", "always").need(row("row_wing_animation"), () -> flag(PREF_WING_ANIMATION_ENABLED));
+        block("Size");
+        slider("row_bird_size", "Bird size", "Bigger or smaller. The hitbox grows with it", "giant tiny huge small big scale");
+        slider("row_bird_hitbox", "Hitbox", "How much of the bird can be hit. Lower is easier", "collision hit box forgiving");
+        choice("row_hitbox_shape", "Hitbox shape", "Square is how the 2013 game did it", "collision", "Bird", "Square");
+        block("Position");
+        slider("row_bird_position", "Distance across", "How far from the left edge the bird flies", "left right side place x");
+        slider("row_start_height", "Starting height", "Where the bird waits for your first tap", "begin y");
+        block("Tilt");
+        toggle("row_bird_tilt", "Bird tilts", "Nose up on a flap, nose down in a fall", "rotate rotation lean angle");
+        Spec tilts = row("row_bird_tilt");
+        choice("row_tilt_style", "Tilt style", "Classic snaps up fast, then dives like 2013", "rotation", "Smooth", "Classic").need(tilts, () -> flag(PREF_BIRD_TILT_ENABLED));
+        slider("row_max_tilt_up", "Nose-up angle", "How far it points up after a flap", "rotation degrees").need(tilts, () -> flag(PREF_BIRD_TILT_ENABLED));
+        slider("row_max_tilt_down", "Dive angle", "How far it points down when falling", "rotation degrees").need(tilts, () -> flag(PREF_BIRD_TILT_ENABLED));
+        slider("row_tilt_speed", "Tilt speed", "How quickly it turns", "rotation").need(tilts, () -> flag(PREF_BIRD_TILT_ENABLED));
+
+        page(P_SKY, "Sky", "sun", true, "What's behind the game. Only the storm changes how it plays.");
+        block("Changing sky");
+        toggle("row_scenery", "Changing sky", "Day, night, rain, snow and storms come and go by themselves. Your scores still count", "dynamic scenery weather map automatic");
+        toggle("row_scenery_maps", "Switch between my maps", "A different background you own every round", "random backgrounds scenery");
+        block("Day and night");
+        choice("row_background", "Background", "Used when the changing sky is off", "sky dark light time", "Day", "Night", "Random");
+        toggle("row_day_night_cycle", "Day and night cycle", "Slowly fades from day to night and back", "time dark sunset");
+        slider("row_day_night_length", "Cycle length", "Time for one full day and night", "duration").need(row("row_day_night_cycle"), () -> flag(PREF_DYNAMIC_DAY_NIGHT_ENABLED));
+        slider("row_bg_scroll", "Sky speed", "How fast the background drifts. 0x is still, like 2013", "scroll parallax move clouds");
+        slider("row_ground_scroll", "Ground speed", "How fast the ground slides by. Looks only", "scroll floor");
+        block("Weather");
+        choice("row_weather", "Weather", "Storm bolts slow time, so storm scores have their own leaderboard", "rain snow storm thunder lightning clear", "Clear", "Rain", "Storm", "Snow");
+        value("row_lightning_scores", "Lightning strikes", "Scores where a bolt hits the bird", "thunder bolt").need(row("row_weather"), () -> weather.value == WEATHER_STORM);
+        slider("row_mega_strike_score", "Mega strike", "The score that calls down the big one", "thunder bolt lightning").need(row("row_weather"), () -> weather.value == WEATHER_STORM);
+
+        page(P_PIPES, "Pipes", "pipe", true, "How the pipes look, how far apart they are and whether they move.");
+        block("Look");
+        Spec colors = new Spec(blocking, SWATCH, "row_pipe_color", "Pipe color", null).words("tube paint skin");
+        colors.options = PIPE_COLOR_NAMES;
+        colors.colors = PIPE_COLORS;
+        toggle("row_random_pipe_colors", "Random colors", "Every pipe picks its own color", "rainbow mixed");
+        slider("row_pipe_width", "Pipe width", "Wider pipes take longer to pass", "thick thin size");
+        block("Gaps");
+        slider("row_pipe_gap", "Gap size", "The opening you fly through. Higher is easier", "hole space opening easy hard");
+        slider("row_pipe_spacing", "Space between pipes", "Distance from one pipe to the next", "distance apart close");
+        slider("row_pipe_variation", "Height changes", "How far the gaps wander up and down", "variation random");
+        choice("row_gap_placement", "Gap heights", "Classic picks heights the way 2013 did", "placement random", "Even", "Classic");
+        block("Moving pipes");
+        toggle("row_moving_pipes", "Moving pipes", "Pipes drift up and down at high scores", "motion slide");
+        slider("row_pipe_move_tier1", "Start moving at", "Score where pipes begin to drift", "").need(row("row_moving_pipes"), () -> flag(PREF_MOVING_PIPES_ENABLED));
+        slider("row_pipe_move_tier2", "Move faster at", "Score where they speed up", "").need(row("row_moving_pipes"), () -> flag(PREF_MOVING_PIPES_ENABLED));
+        block("Golden pipes");
+        toggle("row_golden_pipe", "Golden pipes", "Rare shiny pipes worth bonus points", "gold bonus");
+        slider("row_golden_pipe_chance", "Chance", "How often a pipe turns golden", "gold rare").need(row("row_golden_pipe"), () -> flag(PREF_GOLDEN_PIPE_ENABLED));
+        slider("row_golden_pipe_bonus", "Bonus", "Extra points for passing one", "gold").need(row("row_golden_pipe"), () -> flag(PREF_GOLDEN_PIPE_ENABLED));
+
+        Check lit = () -> flag(PREF_LIGHTS);
+        page(P_GRAPHICS, "Graphics", "gem", true, "Lighting, shadows, weather and color. Watch the preview while you change things.");
+        block("Start");
+        toggle("row_enhanced_graphics", "Enhanced graphics", lightsFit(this) ? "Lighting, shadows and better weather. Uses more battery" : "Needs Android 6 or newer and a graphics chip with OpenGL ES 2", "lights shaders ray hd realistic opengl better");
+        Spec lights = row("row_enhanced_graphics");
+        choice("row_light_quality", "Quality", "Auto picks what your device can handle. XHigh is for fast phones", "performance lag fps smooth ultra", "Auto", "XHigh", "High", "Mid", "Low").need(lights, lit);
+        toggle("row_light_menus", "Polished menus", "Shine and shading on buttons, coins, the shop and the leaderboard", "ui").need(lights, lit);
+        Spec scenes = choice("row_light_scene", "Show me", "Only changes the preview, not your game", "preview scene", SettingsPreviewView.SCENES);
+        scenes.need(lights, lit);
+        block("Looks");
+        new Spec(blocking, LOOKS, "row_light_looks", "Pick a look", "").words("preset filter style theme " + TextUtils.join(" ", LOOK_NAMES)).need(lights, lit);
+        Spec mine = new Spec(blocking, KEYS, "row_light_mine", "My look", "Nothing saved yet");
+        mine.words("save custom preset").need(lights, lit);
+        mine.keyNames = new String[] {"Use", "Save this look"};
+        mine.keyRuns = new Runnable[] {this::useMyLook, this::saveMyLook};
+        mine.keyOn = new boolean[] {false, true};
+        action("button_reset_graphics", "Reset graphics", "Puts every slider below back to normal", "default").need(lights, lit);
+        block("Light");
+        slider("row_light_power", "Light strength", "How bright the sun and moon shine", "brightness intensity").need(lights, lit);
+        slider("row_light_sun", "Sun brightness", "2x is the super bright sun", "").need(lights, lit);
+        slider("row_light_sun_size", "Sun and moon size", null, "big").need(lights, lit);
+        slider("row_light_rays", "Light rays", "Beams that shine past the pipes", "god rays volumetric").need(lights, lit);
+        slider("row_light_glow", "Glow", "A soft shine around bright things", "bloom").need(lights, lit);
+        slider("row_light_shadows", "Shadows", "How dark the shadows are", "shade").need(lights, lit);
+        block("Color");
+        choice("row_light_color", "Color style", null, "filter grade tone", "Natural", "Vivid", "Movie", "Golden", "Cool", "Old film").need(lights, lit);
+        slider("row_light_saturation", "Color strength", "0x is black and white", "saturation gray vivid").need(lights, lit);
+        slider("row_light_contrast", "Contrast", "Difference between light and dark", "").need(lights, lit);
+        slider("row_light_warmth", "Warmth", "Left is cooler and bluer, right is warmer", "temperature").need(lights, lit);
+        slider("row_light_vignette", "Dark corners", "Darkens the edges of the screen", "vignette").need(lights, lit);
+        block("World");
+        slider("row_light_depth", "3D depth", "How far apart the background layers feel", "parallax").need(lights, lit);
+        slider("row_light_haze", "Distance haze", "Fog over things that are far away", "mist").need(lights, lit);
+        slider("row_light_reflect", "Reflections", "On the ground and the sides of pipes", "mirror wet shiny").need(lights, lit);
+        slider("row_light_dust", "Floating dust", "Sparkles by day, fireflies at night", "particles").need(lights, lit);
+        block("Weather");
+        slider("row_light_clouds", "Clouds", "Clouds that move across the sky", "cloudy").need(lights, lit);
+        slider("row_light_flash", "Lightning brightness", "Turn this down if bright flashes bother you", "photosensitive epilepsy flashing").need(lights, lit);
+        slider("row_light_rain", "Rain amount", null, "drops heavy").need(lights, lit);
+        toggle("row_light_drops", "Raindrops on the screen", "Drops on the glass and the pipes when it rains", "wet water").need(lights, lit);
+
+        page(P_SCREEN, "Screen", "screen", true, "What you see while playing, and the effects when things happen.");
+        block("Score");
+        toggle("row_show_score", "Score while playing", "Turn off to play without watching the count", "hide number hud points counter");
+        Spec count = row("row_show_score");
+        slider("row_score_size", "Score size", "How big the number is", "large small number font").need(count, () -> flag(PREF_SHOW_SCORE));
+        slider("row_score_height", "Score height", "How far down from the top it sits", "position place move").need(count, () -> flag(PREF_SHOW_SCORE));
+        slider("row_score_opacity", "Score strength", "Lower is more see-through", "opacity transparent fade").need(count, () -> flag(PREF_SHOW_SCORE));
+        toggle("row_show_best", "Show my best too", "Your high score in small under the number", "high score record").need(count, () -> flag(PREF_SHOW_SCORE));
+        block("Before a round");
+        toggle("row_show_get_ready", "Get Ready sign", "Shown before each round starts", "text");
+        toggle("row_show_tap_guide", "Tap guide", "The tap hint under the bird", "tutorial help hand");
+        block("Buttons");
+        toggle("row_hide_settings_icon", "Hide settings button", "Tapping the top right corner still opens settings", "gear icon remove");
+        toggle("row_home_button", "Home button after a crash", "Goes to the home screen from the score screen", "menu");
+        toggle("row_classic_menu", "Original menu buttons", "The Rate button, and a leaderboard button after a crash", "classic rate");
+        toggle("row_show_clock", "Clock while playing", "The time in small in the top corner", "hour time watch");
+        block("Effects");
+        toggle("row_screen_shake", "Screen shake", "Shakes on crashes and thunder", "shaking vibrate");
+        slider("row_screen_shake_strength", "Shake strength", null, "").need(row("row_screen_shake"), () -> flag(PREF_SCREEN_SHAKE_ENABLED));
+        toggle("row_motion_blur", "Motion blur", "Blurs fast movement", "smear");
+        slider("row_motion_blur_strength", "Blur strength", null, "").need(row("row_motion_blur"), () -> flag(PREF_MOTION_BLUR_ENABLED));
+        block("Crash flash");
+        toggle("row_crash_flash", "Crash flash", "Lights up the screen when you hit something", "white flashing photosensitive epilepsy");
+        Spec flash = row("row_crash_flash");
+        choice("row_crash_flash_color", "Flash color", null, "", "White", "Red", "Yellow", "Black").need(flash, () -> flag(PREF_CRASH_FLASH_ENABLED));
+        slider("row_crash_flash_strength", "Flash brightness", null, "opacity").need(flash, () -> flag(PREF_CRASH_FLASH_ENABLED));
+        slider("row_crash_flash_length", "Flash length", "How long it takes to fade", "duration").need(flash, () -> flag(PREF_CRASH_FLASH_ENABLED));
+        choice("row_crash_flash_fade", "Flash fade", "Sharp stays bright, then drops off", "", "Even", "Sharp").need(flash, () -> flag(PREF_CRASH_FLASH_ENABLED));
+        block("Menus");
+        toggle("row_menu_blur", "Blur behind menus", "A live blur instead of a dark shade behind menus and pop-ups", "background glass");
+        slider("row_opacity", "Screen dimming", "How dark it gets behind the score panel", "game over darkness shade");
+        block("Smoothness");
+        choice("row_frame_rate_limit", "Frame rate limit", "Lower saves battery. Unlimited follows your screen", "fps hz performance lag 120hz battery", "Unlimited", "30", "60", "90", "120");
+        toggle("row_show_fps", "FPS counter", "Frames per second in the top left corner", "performance framerate debug");
+        toggle("row_show_hitboxes", "Show hitboxes", "Outlines everything that can collide", "collision debug box");
+        block("These settings");
+        choice("row_text_size", "Text size in settings", null, "font bigger letters read accessibility", "Small", "Normal", "Big");
+        toggle("row_calm", "Less motion in settings", "Pages and switches change without sliding around", "animation reduce accessibility");
+
+        page(P_FEEL, "Game feel", "rocket", true, "How the bird flies and how fast the game runs.");
+        block("Quick pick");
+        action("button_classic_feel", "Classic feel", CLASSIC_SUMMARY, "2013 original old real physics authentic").icon("moon");
+        action("button_standard_feel", "Standard feel", "This game's own smoother physics", "normal default modern physics").icon("sun");
+        action("button_classic_list", "See what Classic changes", "Every Classic value next to yours", "compare list 2013");
+        block("Flight");
+        slider("row_gravity", "Gravity", "How hard the bird is pulled down", "fall heavy light moon");
+        slider("row_jump", "Flap strength", "How far one tap lifts the bird", "jump power boost");
+        slider("row_hang_delay", "Hang time", "Pause before the bird tips into a dive", "delay float");
+        block("Falling");
+        slider("row_max_fall_speed", "Fastest fall", "Limits how fast the bird can drop", "max speed terminal cap");
+        slider("row_crash_gravity", "Crash fall", "How hard the bird drops after a crash", "death");
+        toggle("row_ceiling", "Ceiling", "Keeps the bird from flying far above the screen", "top roof limit");
+        toggle("row_flap_limit", "No flapping off screen", "Taps do nothing while the bird is above the top", "ceiling top");
+        block("Speed");
+        slider("row_game_speed", "Game speed", "How fast everything moves", "fast slow motion pipes quick");
+        slider("row_pipe_speed_variation", "Speed surprise", "A random speed change every round", "variation");
+        block("Timing");
+        toggle("row_original_motion", "Original motion", "Moves 60 times a second like 2013, but looks smooth on any screen", "classic steps");
+        toggle("row_fixed_step", "Fixed steps", "For experts. Moves the game in equal steps. Smoothest left off", "physics timing advanced");
+        choice("row_fixed_step_rate", "Steps per second", "Classic feel uses 60", "hz", "30 Hz", "60 Hz", "120 Hz").need(row("row_fixed_step"), () -> flag(PREF_FIXED_STEP_ENABLED));
+        choice("row_fixed_step_timing", "Step timing", "Smooth fills in the motion between steps. Original is the v1.5.1 timing", "", "Smooth", "Original").need(row("row_fixed_step"), () -> flag(PREF_FIXED_STEP_ENABLED));
+        toggle("row_pixel_steps", "Whole-pixel movement", "The bird moves a whole number of game pixels per step", "").need(row("row_fixed_step"), () -> flag(PREF_FIXED_STEP_ENABLED));
+
+        page(P_POINTS, "Difficulty", "trophy", true, "Make it harder as you go, and choose what points and medals take.");
+        block("Gets harder");
+        slider("row_speed_ramp", "Speeds up", "Faster for every 10 points you score", "ramp difficulty hard");
+        slider("row_ramp_top_speed", "Top speed", "Where the speeding up stops", "limit").need(row("row_speed_ramp"), () -> number(PREF_SPEED_RAMP) > 0f);
+        slider("row_gap_shrink", "Gaps shrink", "Tighter for every 10 points you score", "ramp difficulty hard");
+        slider("row_ramp_min_gap", "Smallest gap", "Where the shrinking stops", "limit").need(row("row_gap_shrink"), () -> number(PREF_GAP_SHRINK) > 0f);
+        block("Points");
+        slider("row_score_multiplier", "Points per pipe", "How much each pipe is worth", "multiplier double");
+        choice("row_score_point", "When you score", "Which part of the pipe gives you the point", "", "Start", "Middle", "End", "Classic");
+        block("Medals");
+        slider("row_medal_bronze", "Bronze", "Score needed for a bronze medal", "").icon("medal3");
+        slider("row_medal_silver", "Silver", "Score needed for a silver medal", "").icon("medal2");
+        slider("row_medal_gold", "Gold", "Score needed for a gold medal", "").icon("medal1");
+        slider("row_medal_platinum", "Platinum", "Score needed for a platinum medal", "");
+
+        page(P_FUN, "Cheats", "heart", true, "Twists for fun rounds. Turning one on keeps scores off the main leaderboard.");
+        block("Cheats");
+        toggle("row_no_clip", "Invincible mode", "Nothing can stop the bird", "god noclip immortal cannot die hack");
+        toggle("row_god_fall", "Fall out to end the run", "Leaving the screen for too long ends the round", "").need(row("row_no_clip"), () -> flag(PREF_NO_CLIP_ENABLED));
+        slider("row_god_fall_seconds", "Time off screen", "How long the bird can stay off screen", "").need(row("row_god_fall"), () -> flag(PREF_NO_CLIP_ENABLED) && flag(PREF_GOD_FALL_ENABLED));
+        slider("row_extra_lives", "Extra lives", "Hits you can survive in each round", "hearts health");
+        toggle("row_autopilot", "Autopilot", "The bird flies itself after you tap to start", "bot auto play cheat");
+        block("Twists");
+        toggle("row_jetpack_mode", "Jetpack", "Hold the screen to rise instead of tapping", "fly hold");
+        toggle("row_drunk_mode", "Wobble mode", "The bird sways from side to side", "dizzy drunk");
+        slider("row_drunk_mode_strength", "Sway strength", null, "dizzy wobble").need(row("row_drunk_mode"), () -> flag(PREF_DRUNK_MODE_ENABLED));
+        toggle("row_upside_down", "Upside down", "Flips the whole world over", "flip inverted");
+        toggle("row_reverse_pipes", "Reverse pipes", "Pipes come from the left instead", "backwards mirror");
+        block("Mix it up");
+        action("button_randomize_all", "Surprise me", "Shuffles looks, physics and twists. You can undo it", "random randomize shuffle");
+
+        page(P_SOUND, "Sound", "note", false, "How loud things are, and when your phone buzzes.");
+        block("Volume");
+        toggle("row_sound", "Sound", "Everything you hear in the game", "mute audio silent noise quiet effects");
+        Spec sounds = row("row_sound");
+        Check loud = () -> flag(PREF_SOUND_ENABLED);
+        slider("row_sound_volume", "Main volume", "How loud the game is", "loud quiet louder audio").need(sounds, loud);
+        slider("row_flap_volume", "Flaps", "The swoosh when you tap", "wing volume loud quiet").need(sounds, loud);
+        slider("row_point_volume", "Points", "The ding for each pipe", "score volume loud quiet").need(sounds, loud);
+        slider("row_crash_volume", "Crashes", "The hit and the fall", "die hit volume loud quiet").need(sounds, loud);
+        slider("row_weather_volume", "Weather", "Rain and storms", "thunder volume loud quiet").need(sounds, loud);
+        toggle("row_extra_sounds", "Menu and extra sounds", "Buttons, coins, matches, medals and what your bird wears", "shop click").need(sounds, loud);
+        slider("row_extra_volume", "Extra sounds volume", "How loud those are", "menu shop loud quiet").need(row("row_extra_sounds"), () -> flag(PREF_SOUND_ENABLED) && flag(PREF_EXTRA_SOUNDS));
+        block("Vibration");
+        toggle("row_haptic_feedback", "Vibration", "Feel flaps, points, crashes and buttons", "haptic buzz rumble");
+        Spec buzz = row("row_haptic_feedback");
+        Check felt = () -> flag(PREF_HAPTIC_FEEDBACK_ENABLED);
+        choice("row_haptic_strength", "Strength", null, "vibration haptic power", "Light", "Normal", "Strong").need(buzz, felt);
+        toggle("row_haptic_flap", "On flaps", "A short click every flap", "vibration haptic").need(buzz, felt);
+        toggle("row_haptic_score", "On points", "A soft tick for each pipe", "vibration haptic").need(buzz, felt);
+        toggle("row_haptic_crash", "On crashes", "A thud when you hit something", "vibration haptic").need(buzz, felt);
+        toggle("row_haptic_best", "On new bests and medals", "A happy buzz", "vibration haptic").need(buzz, felt);
+        toggle("row_haptic_menus", "On buttons and menus", "Clicks for buttons, switches and sliders", "vibration haptic").need(buzz, felt);
+
+        page(P_CONTROLS, "Controls", "gamepad", false, "Pausing, keyboards, controllers, TV remotes and the mouse.");
+        block("Pausing");
+        toggle("row_pause_button", "Pause button", "Shows a pause button while you play", "stop");
+        Spec stop = row("row_pause_button");
+        choice("row_pause_side", "Pause button side", "Which corner it sits in", "left right handed", "Left", "Right").need(stop, () -> flag(PREF_PAUSE_BUTTON_ENABLED));
+        slider("row_pause_size", "Pause button size", null, "big small").need(stop, () -> flag(PREF_PAUSE_BUTTON_ENABLED));
+        toggle("row_auto_pause", "Pause when you leave", "Freezes the round if you switch apps or get a call", "background");
+        choice("row_resume_count", "Countdown after pausing", "Gives you time to get ready before the bird moves", "resume wait 3 2 1 seconds unpause", "Off", "1 s", "2 s", "3 s");
+        block("Keyboard and remote");
+        toggle("row_keyboard", "Keyboard controls", "Play with a keyboard, controller or TV remote", "keys gamepad");
+        Check typed = () -> flag(PREF_KEYBOARD_ENABLED);
+        Spec board = row("row_keyboard");
+        value("row_key_flap", "Flap", "Also presses Play on the menus", "key jump button bind").need(board, typed);
+        value("row_key_flap_alt", "Flap, second key", null, "key jump button bind").need(board, typed);
+        value("row_key_pause", "Pause and resume", "Esc also pauses during a round", "key button bind").need(board, typed);
+        value("row_key_play", "Play and restart", null, "key button bind").need(board, typed);
+        value("row_key_settings", "Open settings", "From the home and score screens", "key button bind").need(board, typed);
+        block("Mouse");
+        toggle("row_right_click_pause", "Right click pauses", "The right mouse button pauses and resumes", "");
+        toggle("row_hide_cursor", "Hide the pointer", "Hidden during a round until you move the mouse", "cursor");
+
+        page(P_PROFILE, "Profile", "person", false, "Who you are online, and what other players can see.");
+        block("You");
+        action("button_board_name", "Name", "Not set", "username nickname rename change my").icon("person");
+        action("button_board_handle", "Handle", "Not set", "username @ friends id at").icon("link");
+        action("button_board_bio", "About you", "Not set", "bio message status description").icon("book");
+        block("Privacy");
+        toggle("row_profile_device", "Show my device", "Players see which phone, tablet or TV you play on", "model hide private");
+        toggle("row_profile_android", "Show my Android version", "Players see which Android version you use", "hide private");
+        toggle("row_profile_seen", "Show when I play", "Players see when you last played and when you started", "last seen online hide private");
+        block("Leave");
+        action("about_board_leave", "Delete my online profile", "Your name, score, coins and items are deleted. Your local high score stays", "remove account erase entry").tone(Flap.BAD);
+
+        page(P_ONLINE, "Online", "crown", false, "The leaderboard, online matches, Flight Coins and the shop.");
+        block("Posting scores");
+        toggle("row_board_auto_post", "Post scores automatically", "Fair rounds go to the leaderboard when you're connected", "upload submit automatic leaderboard");
+        action("button_board_rules", "Do my scores count?", "Checking your settings...", "fair rules why not posted verified");
+        toggle("row_board_show_status", "Say if a round was posted", "A short note on the score screen", "status");
+        block("Matches");
+        toggle("row_show_versus", "Online matches", "The ONLINE button on the home screen, for matches and friends", "multiplayer versus friends");
+        Spec online = row("row_show_versus");
+        Check meets = () -> flag(PREF_SHOW_VERSUS);
+        toggle("row_rival_names", "Names over other birds", "Off is less busy", "opponent tags").need(online, meets);
+        slider("row_rival_fade", "Other birds", "Lower makes them more see-through", "opponent opacity ghost transparent visible").need(online, meets);
+        toggle("row_rival_chat", "Quick messages", "GG, NICE! and the others over birds", "chat emote mute").need(online, meets);
+        block("Coins and shop");
+        toggle("row_show_coins", "Flight Coins and shop", "Off hides coins, the shop and what you're wearing. You keep it all", "money items cosmetics store");
+        toggle("row_daily_challenges", "Daily challenges", "Four new ones every 8 hours that pay Flight Coins", "tasks goals");
+        toggle("row_custom_skins", "Custom skins", "Shows the skins other players made", "painted");
+        block("Leaderboard screen");
+        toggle("row_board_styles", "Show player styles", "Colors, badges and effects on other players' rows", "cosmetics");
+        toggle("row_board_open_on_best", "Open it after a new best", "Shows where you placed", "automatic high score");
+        choice("row_board_tab", "Opens on", null, "leaderboard weekly", "Weekly", "All time");
+        choice("row_board_size", "Players shown", null, "leaderboard top list amount", "10", "25", "50", "100");
+
+        page(P_SERVER, "Server", "server", false, "Online play needs a server. The official one just works. You can also run your own, only for you and your friends.");
+        buildServerPage();
+
+        page(P_REPLAYS, "Replays", "film", false, "Watch your rounds again and save them as videos.");
+        block("Watch");
+        Spec hero = action("button_replays", "Watch replays", "Every round is recorded. Watch it again or save it as a video", "recording film last round");
+        hero.pictured = true;
+        block("Recording");
+        toggle("row_replay_enabled", "Record rounds", "Saves your rounds so you can watch them later", "replay");
+        choice("row_replay_mode", "Which rounds to keep", "Best keeps your top round until you beat it", "replays", "Latest", "Best only").need(row("row_replay_enabled"), () -> flag(PREF_REPLAY_ENABLED));
+        choice("row_replay_keep", "How many", null, "replays rounds kept amount storage", "1", "3", "5", "10").need(row("row_replay_mode"), () -> flag(PREF_REPLAY_ENABLED) && option(PREF_REPLAY_MODE) == REPLAY_MODE_RECENT);
+        block("Videos");
+        choice("row_replay_resolution", "Video size", "Full is the size of your screen", "resolution", "Full", "1080p", "720p");
+        choice("row_replay_fps", "Video frame rate", null, "fps", "30 fps", "60 fps");
+        choice("row_replay_quality", "Video quality", "Higher makes bigger files", "bitrate", "High", "Very high", "Best");
+        toggle("row_replay_sound", "Sound in videos", "Mixes the game's sounds into saved videos", "audio");
+        toggle("row_replay_credit", "Credit on videos", "A small tag with the game's name and version in the corner", "watermark logo");
+
+        page(P_SAVE, "Save and reset", "disk", false, "Keep setups you like, send them to friends, or start over.");
+        block("Saved setups");
+        for (int slot = 1; slot <= PROFILE_COUNT; slot++) {
+            final int which = slot;
+            Spec spec = new Spec(blocking, KEYS, "slot_" + slot, "Setup " + slot, "Empty").words("slot preset profile save load backup");
+            spec.keyNames = new String[] {"Load", "Save", "Clear"};
+            spec.keyRuns = new Runnable[] {() -> onLoadSlot(which), () -> onSaveSlot(which), () -> onClearSlot(which)};
+            spec.keyOn = new boolean[] {false, true, false};
+        }
+        block("Reset");
+        action("button_reset_all", "Reset all settings", "Your scores, items and saved setups are kept", "default restore factory start over undo").icon("hotflame");
+        choice("row_reset_to", "Reset goes back to", "First picks", "default", "First picks", "Standard", "My setup");
+        action("button_keep_reset", "Use my settings now as My setup", "Reset will bring back exactly how the game is right now", "default");
+        toggle("row_reset_keep_graphics", "Keep graphics when resetting", "Leaves enhanced graphics, looks and menu blur alone", "");
+        toggle("row_reset_keep_controls", "Keep sound and controls when resetting", "Leaves volume, vibration and keys alone", "");
+        block("Share and back up");
+        action("button_share_settings", "Send my setup", "Sends your settings to a friend as text", "share export copy");
+        action("button_paste_settings", "Paste a setup", "Uses a setup someone sent you", "import");
+        action("button_export_settings", "Save to a file", "Every setting as a .json file", "export backup");
+        action("button_import_settings", "Load from a file", "Can be undone", "import restore backup");
+        action("button_edit_text", "Edit as text", "For experts. Every setting at once, past the slider limits", "advanced code");
+        block("Delete");
+        action("button_reset_high_score", "Reset high score", "Current high score: 0", "erase best record").tone(Flap.BAD);
+        action("button_reset_profiles", "Delete saved setups", "Clears all three", "erase slots").tone(Flap.BAD);
+
+        buildAboutPage();
+
+        page(P_CLASSIC, "Classic values", "moon", true, "What Classic feel sets, next to your own values. Change any of them here too.");
+        page(P_CHANGED, "What you changed", "tools", false, "Only the settings that are different from how the game came. Tap a curved arrow to put one back.");
+        block(null);
+        action("button_reset_all_quick", "Put everything back", "Goes back to your first picks", "reset all default");
+    }
+
+    private void buildAboutPage() {
+        page(P_ABOUT, "Help", "help", false, null);
+        block(null);
+        info("about_header", APP_NAME, "Made by " + MADE_BY).icon("bird");
+        action("about_update", "Check for updates", "You have version " + appVersion(this), "new version download latest");
+        block("Something wrong?");
+        action("about_report", "Report a bug", "Opens the issues page. Attach your activity log if you can", "help problem crash broken contact support");
+        action("button_activity_log", "Activity log", "Every round, change and error, ready to send with a bug report", "history debug");
+        toggle("row_activity_log_enabled", "Keep an activity log", "Best left on. Without it bugs are hard to find", "history record");
+        action("about_copy", "Copy app info", "Version, device and setup, to paste in a bug report", "clipboard");
+        block("This app");
+        info("about_build", "Build", "");
+        info("about_installed", "Installed and updated", "");
+        info("about_device", "Your device", "");
+        info("about_install_id", "Install ID", "");
+        info("about_high_score", "High score", "");
+        info("about_setup", "Your setup", "");
+        info("about_board_status", "Leaderboard", "");
+        info("about_board_entry", "Your entry", "");
+        action("about_github", "GitHub page", "Source code, updates and the license", "website project");
+        block("Thank you");
+        info("about_respect", "Flappy Bird", "Flappy Bird was created by Dong Nguyen and released by .GEARS Studios in 2013. All credit for the original idea, "
+                + "design, characters, artwork and sounds belongs to its creator. Flappy Bird is a trademark of its owner, used here only to "
+                + "describe the game this app recreates.\n\n"
+                + "This recreation was made out of deep respect and admiration for the original game. It is a free, non-commercial fan project "
+                + "and is not affiliated with, endorsed by or connected to the original creator or the owner of the Flappy Bird name.\n\n"
+                + "If the creator or the owner of the name or assets has any concern, the project will be taken down, "
+                + "or handed over in full if they ask.").words("credits original legal");
+        info("about_sounds", "Weather sounds", "Rain by alex36917 (freesound.org/s/524605) and thunderstorm by digifishmusic (freesound.org/s/41739). "
+                + "Both are shared under a Creative Commons Attribution license and were edited for this game.").words("credits rain thunder");
+    }
+
+    private void bindRows() {
+        row("button_reset_all").go(this::confirmReset);
+        row("button_reset_all_quick").go(this::confirmReset);
+        row("button_keep_reset").go(this::keepReset);
+        row("button_randomize_all").go(() -> applyBulkChange(() -> {
+            for (Setting setting : settings) if (setting.randomizable) setting.randomize();
+        }, "Everything shuffled"));
+        row("button_reset_high_score").go(() -> confirm("Reset high score?", "Your best score of " + storedHighScore() + " will be erased.", "Reset", () -> {
+            ActivityLog.add(this, "SCORE", "High score reset from " + storedHighScore() + " (best earned by playing was " + earnedHighScore(prefs) + ")");
+            prefs.edit().remove(KEY_HIGH_SCORE).apply();
+            recordEarnedScore(prefs, 0, "");
+            refreshHighScore();
+            announce("High score reset", null, null);
+        }));
+        row("button_classic_feel").go(() -> applyBulkChange(this::applyClassicFeel, "Classic feel is on"));
+        row("button_standard_feel").go(() -> applyBulkChange(this::applyStandardFeel, "Standard feel is on"));
+        row("button_classic_list").go(() -> openPage(P_CLASSIC, 1, null));
+        row("button_reset_graphics").go(() -> applyBulkChange(() -> applyLook(lookValues(0)), "Graphics reset"));
+        row("button_export_settings").go(this::startExport);
+        row("button_import_settings").go(this::startImport);
+        row("button_share_settings").go(this::shareSettings);
+        row("button_paste_settings").go(this::pasteSettings);
+        row("button_edit_text").go(this::openTextEditor);
+        row("button_activity_log").go(this::showActivityLog);
+        row("button_reset_profiles").go(() -> confirm("Delete saved setups?", "This clears all three and can't be undone.", "Delete", () -> {
+            for (int slot = 1; slot <= PROFILE_COUNT; slot++) profile(slot).edit().clear().apply();
+            refreshSlots();
+            ActivityLog.add(this, "FILE", "All saved setups deleted");
+            announce("All saved setups deleted", null, null);
+        }));
+        row("button_replays").go(this::openReplays);
+        row("button_board_rules").go(this::showScoreRules);
+        row("button_board_bio").go(this::showBioDialog);
+        row("button_board_handle").go(this::showHandleDialog);
+        row("button_board_name").go(this::showNameDialog);
+        row("about_board_leave").go(() -> confirm("Delete your online profile?", "Your name, handle, score, Flight Coins and items are deleted from the server. This can't be undone. Your local high score is kept.", "Delete", this::leaveLeaderboard));
+        row("about_update").go(this::checkUpdates);
+        row("about_copy").go(this::copyAppInfo);
+        row("about_github").go(() -> openLink(PROJECT_URL));
+        row("about_report").go(() -> {
+            openLink(PROJECT_URL + "/issues");
+            announce("Tip: attach your activity log to the report", "Open log", view -> showActivityLog());
+        });
+        bindServer();
+        refreshHighScore();
+        for (Object[] entry : CLASSIC_VALUES) {
+            Setting source = settingsByKey.get(entry[1]);
+            if (source == null) continue;
+            Page page = pageList[P_CLASSIC];
+            Block into = null;
+            for (Block block : page.blocks) if (entry[0].equals(block.title)) into = block;
+            if (into == null) {
+                into = new Block(page, (String) entry[0]);
+                page.blocks.add(into);
+            }
+            into.specs.add(source.row);
+            classicValues.put(source.key, entry[2]);
+        }
+    }
+
+    private final Map<String, Object> classicValues = new HashMap<>();
+
+    private void refreshClassicTab() {
+        PageView view = pageList[P_CLASSIC].view;
+        if (view == null) return;
+        for (Block block : pageList[P_CLASSIC].blocks) for (Spec spec : block.specs) {
+            Setting setting = spec.setting;
+            Object value = classicValues.get(setting.key), now = setting.capture();
+            setting.restore(value);
+            String classic = setting.describe();
+            boolean same = setting.capture().equals(now);
+            setting.restore(now);
+            for (Row row : spec.rows) {
+                if (!inside(row, view) && row.getParent() != block.view) continue;
+                String text = same ? "Classic: " + classic + ". Yours matches" : "Classic: " + classic;
+                if (text.equals(row.extra)) continue;
+                row.extra = text;
+                row.extraGood = same;
+                row.stale();
+            }
+        }
+    }
+
+    private void refreshClassicSummary() {
+        Map<String, Object> current = snapshot();
+        applyClassicFeel();
+        boolean active = current.equals(snapshot());
+        restore(current);
+        boolean standard = !active;
+        if (standard) for (Object[] entry : CLASSIC_VALUES) {
+            Setting setting = settingsByKey.get(entry[1]);
+            if (setting != null && !setting.capture().equals(setting.defaultObject())) standard = false;
+        }
+        row("button_classic_feel").say(active ? "In use. " + CLASSIC_SUMMARY : CLASSIC_SUMMARY);
+        row("button_standard_feel").say(standard ? "In use. This game's own smoother physics" : "This game's own smoother physics");
+    }
+
+    private void refreshDependencies(boolean animate, boolean force) {
+        Set<BlockView> touched = new HashSet<>();
+        boolean chipsChanged = false;
+        for (Spec spec : allSpecs) {
+            if (spec.need == null) continue;
+            boolean show = spec.need.ok() && (spec.owner == null || spec.owner.need == null || spec.owner.need.ok());
+            if (show == spec.shown && !force) continue;
+            spec.shown = show;
+            for (Row row : spec.rows) {
+                if (!(row.getParent() instanceof BlockView) || row.getParent() == foundBlock || row.getParent() == recentBlock) continue;
+                row.reveal(show, animate);
+                touched.add((BlockView) row.getParent());
+            }
+        }
+        for (final BlockView block : touched) {
+            boolean before = block.getVisibility() == View.VISIBLE;
+            block.line();
+            if (animate) block.postDelayed(block::line, 240L);
+            chipsChanged |= before != (block.getVisibility() == View.VISIBLE);
+        }
+        if (chipsChanged && !searching && currentPage >= 0 && pageList[currentPage].view == showing) {
+            fillChips(pageList[currentPage]);
+            if (animate) root.postDelayed(() -> {
+                if (!searching && currentPage >= 0 && pageList[currentPage].view == showing) fillChips(pageList[currentPage]);
+            }, 260L);
+        }
+        refreshLooks(animate);
+        row("row_background").usable(!dayNight.value, "Off while the day and night cycle is on");
+        row("row_pipe_color").usable(!randomPipeColors.value, "Off while Random colors is on");
+        refreshClassicSummary();
+        refreshClassicTab();
+        refreshReset();
+    }
+
+    private void refreshReset() {
+        String text = resetSummary();
+        row("row_reset_to").say(resetTo.value == RESET_MINE && resetTarget() != RESET_MINE ? "Nothing kept yet, so your first picks are used" : text);
+        row("button_reset_all_quick").say("Goes back to: " + text.substring(0, 1).toLowerCase(Locale.US) + text.substring(1));
+    }
+
+    private void refreshLooks(boolean animate) {
+        if (lookSettings.isEmpty()) return;
+        Map<String, Object> now = currentLook();
+        int match = -1;
+        for (int i = 0; i < LOOK_NAMES.length && match < 0; i++) if (now.equals(lookValues(i))) match = i;
+        Map<String, Object> mine = savedLook();
+        boolean own = mine != null && now.equals(mine);
+        Spec looks = row("row_light_looks"), kept = row("row_light_mine");
+        if (match != shownLook) {
+            shownLook = match;
+            looks.sync(animate);
+        }
+        looks.say(match >= 0 ? "Each one sets all the sliders below" : own ? "You're using your own look" : "This is your own mix. Save it below to keep it");
+        kept.say(mine == null ? "Save your own mix to use it again" : own ? "In use" : "Saved. Tap Use to bring it back");
+        kept.keyOn[0] = mine != null && !own;
+        kept.sync(false);
+    }
+
+    private void pickScene(int scene) {
+        sceneNow = scene;
+        previewView.showScene(scene);
+        if (sceneSetting != null) {
+            sceneSetting.value = scene;
+            sceneSetting.row.sync(true);
+        }
+    }
+
+    private ChoiceSetting sceneSetting;
+
+    private void refreshSlots() {
+        for (int i = 1; i <= PROFILE_COUNT; i++) {
+            Map<String, ?> stored = profile(i).getAll();
+            boolean filled = !stored.isEmpty();
+            String status = "Empty";
+            if (filled) {
+                Object savedAt = stored.get(PROFILE_SAVED_AT);
+                status = savedAt instanceof Long ? "Saved " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(new Date((Long) savedAt)) : "Saved";
+            }
+            Spec spec = row("slot_" + i);
+            spec.keyOn[0] = spec.keyOn[2] = filled;
+            spec.say(status);
+            spec.sync(true);
+        }
+    }
+
+    private void refreshHighScore() {
+        row("button_reset_high_score").say(highScoreStatus());
+    }
+
+    private void refreshBoardName() {
+        if (specs.isEmpty()) return;
+        String name = Leaderboard.name(prefs), handle = Leaderboard.handle(prefs), bio = Leaderboard.bio(prefs);
+        row("button_board_name").say(name.isEmpty() ? "Not set. Tap to pick one" : Leaderboard.nameRefused(prefs) ? name + ". Not allowed, choose another" : Leaderboard.nameTaken(prefs) ? name + ". Taken, choose another" : name);
+        row("button_board_handle").say(name.isEmpty() ? "Choose a name first" : handle.isEmpty() ? "Not set. Tap to pick one" : "@" + handle + ". Friends can add you with it");
+        row("button_board_bio").say(name.isEmpty() ? "Choose a name first" : bio.isEmpty() ? "Other players see this on your profile" : bio);
+        row("button_board_rules").say(leaderboardStatus());
+    }
+
+    private void refreshAbout() {
+        String version = appVersion(this);
+        row("about_header").say("Made by " + MADE_BY + "\nVersion " + version);
+        String build;
+        try {
+            build = buildType();
+        } catch (RuntimeException e) {
+            build = "Unknown";
+        }
+        row("about_build").say(build);
+        row("about_installed").say(installDates());
+        row("about_device").say(Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
+        row("about_install_id").say(installId() + ". Also shown in exported activity logs");
+        row("about_high_score").say(highScoreStatus().replace("Current high score: ", "").replace("\n", ". "));
+        int changed = changedSettings();
+        row("about_setup").say(changed == 0 ? "All " + settings.size() + " settings are how they came" : changed + " of " + settings.size() + " settings changed");
+        row("about_board_status").say(leaderboardStatus());
+        row("about_board_entry").say(leaderboardEntry());
+    }
+
+    private String appInfoText() {
+        refreshAbout();
+        StringBuilder out = new StringBuilder("Flappy Bird Recreation by ").append(MADE_BY).append('\n');
+        out.append("Version: ").append(appVersion(this)).append('\n');
+        out.append("Build: ").append(row("about_build").note).append('\n');
+        out.append(row("about_installed").note).append('\n');
+        out.append("Device: ").append(row("about_device").note).append('\n');
+        DisplayMetrics metrics = getResources().getDisplayMetrics();
+        out.append("Screen: ").append(metrics.widthPixels).append(" x ").append(metrics.heightPixels).append(" px, ")
+                .append(metrics.densityDpi).append(" dpi\n");
+        out.append("Install ID: ").append(installId()).append('\n');
+        out.append("High score: ").append(row("about_high_score").note).append('\n');
+        out.append("Setup: ").append(row("about_setup").note).append('\n');
+        out.append("Server: ").append(Leaderboard.ownServer() ? "own" : "official").append('\n');
+        out.append("Activity log: ").append(activityLog == null || activityLog.value ? "on" : "off").append('\n');
+        return out.toString();
+    }
+
+    private void checkUpdates() {
+        if (updateChecking) return;
+        updateChecking = true;
+        final Spec spec = row("about_update");
+        spec.say("Checking...");
+        Leaderboard.checkUpdate(this, root::post, (name, error) -> {
+            updateChecking = false;
+            if (isFinishing() || isDestroyed()) return;
+            spec.say(error != null ? "Couldn't check. Are you online?" : name.isEmpty() ? "You have the newest version" : "Version " + name + " is out. Tap to get it");
+            if (error == null && !name.isEmpty()) {
+                confirm("Version " + name + " is out", "You have " + appVersion(this) + ". Get the new one from the releases page. Your scores, coins and settings stay.", "Get it", () -> openLink(Leaderboard.RELEASES_URL));
+            }
+        });
+    }
+
+    private void confirm(String title, String message, String positive, Runnable onConfirmed) {
+        boolean danger = positive.equals("Delete") || positive.equals("Clear") || positive.equals("Replace");
+        new Popup(root, title).text(message).key("Cancel", Flap.PLAIN, null).key(positive, danger ? Flap.BAD : Flap.MAIN, onConfirmed).show();
+    }
+
+    private void leaveLeaderboard() {
+        announce("Removing your profile...", null, null);
+        Leaderboard.leave(this, this::runOnUiThread, (done, error) -> {
+            announce(error == null ? "Your online profile was removed" : "Could not remove it: " + error, null, null);
+            refreshBoardName();
+            refreshAbout();
+        });
+    }
+
+    private void showReplayHero(int token, GameView.Film latest, int count, Bitmap still, boolean recording) {
+        if (token != replayHeroToken || isDestroyed()) return;
+        String text;
+        if (latest != null) text = "Last round: score " + latest.score + ", " + replayWhen(latest.savedAt) + (count > 1 ? ". " + count + " saved" : "");
+        else if (recording) text = "Every round is recorded. Play one, then watch it here or save it as a video";
+        else text = "Recording is off. Turn on Record rounds below to save your rounds";
+        Spec spec = row("button_replays");
+        spec.picture = still;
+        spec.say(text);
+        spec.sync(true);
+    }
+
+    private interface Submit {
+        void send(String text, Leaderboard.Callback<String> done);
+    }
+
+    private void askText(String title, String message, String current, int type, int most, String hint, final Submit submit) {
+        final EditText field = Flap.field(this, current, type, hint);
+        field.setFilters(new InputFilter[] {new InputFilter.LengthFilter(most)});
+        field.setSelection(field.getText().length());
+        final Popup popup = new Popup(root, title).text(message).body(field);
+        final Runnable send = () -> {
+            popup.busy(true);
+            popup.say("Checking...", false);
+            submit.send(field.getText().toString(), (done, error) -> {
+                if (isFinishing() || isDestroyed()) return;
+                popup.busy(false);
+                if (error != null) {
+                    feel().play(Feel.REJECT);
+                    popup.say(error, true);
+                    return;
+                }
+                feel().play(Feel.CONFIRM);
+                popup.close();
+                refreshBoardName();
+                if (done != null && !done.isEmpty()) announce(done, null, null);
+            });
+        };
+        field.setOnEditorActionListener((view, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_DONE) return false;
+            send.run();
+            return true;
+        });
+        popup.key("Cancel", Flap.PLAIN, null).key("Save", Flap.MAIN, false, send).show();
+    }
+
+    private void showNameDialog() {
+        askText("Your name", "This is what people see. Letters, numbers, spaces and _.", Leaderboard.name(prefs), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_PERSON_NAME,
+                Leaderboard.NAME_MAX, "Your name", (text, done) -> {
+                    String name = Leaderboard.cleanName(text);
+                    if (name.isEmpty()) done.done(null, "Use at least one letter or number");
+                    else Leaderboard.setName(this, name, this::runOnUiThread, (status, error) -> done.done(Leaderboard.OFFLINE.equals(status) ? "Name saved. It will be checked when you're online" : "You're " + name + " now", error));
+                });
+    }
+
+    private void showHandleDialog() {
+        if (Leaderboard.name(prefs).isEmpty()) {
+            announce("Choose a name first", null, null);
+            return;
+        }
+        String current = Leaderboard.handle(prefs);
+        askText("Your @handle", "Only one player can have each handle, and friends type it to find you. You can change it once every 3 days.", current.isEmpty() ? Leaderboard.handleIdea(Leaderboard.name(prefs), 0) : current,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_PERSON_NAME, Leaderboard.HANDLE_MAX + 1, "yourhandle", (text, done) -> {
+                    String wanted = Leaderboard.cleanHandle(text), problem = Leaderboard.handleProblem(wanted);
+                    if (problem != null) done.done(null, problem);
+                    else Leaderboard.setHandle(this, wanted, this::runOnUiThread, (status, error) -> done.done("You're @" + status + " now", error));
+                });
+    }
+
+    private void showBioDialog() {
+        if (Leaderboard.name(prefs).isEmpty()) {
+            announce("Choose a name first", null, null);
+            return;
+        }
+        askText("About you", "Shown when someone taps you on the leaderboard. Keep it friendly, with no links, phone numbers or real names.", Leaderboard.bio(prefs), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
+                Leaderboard.BIO_MAX, "I like to fly", (text, done) -> Leaderboard.setBio(this, text, this::runOnUiThread, (status, error) -> done.done("Saved", error)));
+    }
+
+    private void showNumberDialog(final NumberSetting setting) {
+        final EditText field = Flap.field(this, setting.plain(setting.value), setting.integer ? InputType.TYPE_CLASS_NUMBER | (setting.min < 0f ? InputType.TYPE_NUMBER_FLAG_SIGNED : 0)
+                : InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL, setting.plain(setting.defaultValue));
+        field.setSelectAllOnFocus(true);
+        field.setGravity(Gravity.CENTER);
+        final Popup popup = new Popup(root, setting.label).text("Type a number from " + setting.plain(setting.min) + " to " + setting.plain(setting.max) + ".").body(field);
+        final Runnable set = () -> {
+            popup.close();
+            setting.setFromText(field.getText().toString());
+        };
+        field.setOnEditorActionListener((view, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_DONE) return false;
+            set.run();
+            return true;
+        });
+        popup.key("Default", Flap.PLAIN, () -> setting.setFromUser(setting.defaultValue)).key("Set", Flap.MAIN, false, set).show();
+    }
+
+    private void showListDialog(final ListSetting setting) {
+        final EditText field = Flap.field(this, setting.value.replace(",", ", "), InputType.TYPE_CLASS_TEXT, "11, 34, 79, 210");
+        new Popup(root, setting.label).text("The scores where lightning should hit the bird, with commas between them. Leave it empty for none.").body(field)
+                .key("Default", Flap.PLAIN, () -> setting.setFromUser(setting.defaultValue)).key("Set", Flap.MAIN, () -> setting.setFromUser(field.getText().toString())).show();
+    }
+
+    private void showKeyDialog(final KeySetting setting) {
+        final boolean[] captured = {false};
+        final Popup popup = new Popup(root, setting.label).text("Press a key on your keyboard, controller or TV remote.\n\nRight now it's " + setting.describe() + ".");
+        popup.keys((view, code, event) -> {
+            if (code == KeyEvent.KEYCODE_UNKNOWN || !isUsableKey(code)) return false;
+            if (captured[0] || event.getAction() != KeyEvent.ACTION_DOWN || event.getRepeatCount() > 0) return true;
+            captured[0] = true;
+            popup.close();
+            setting.setFromUser(code);
+            return true;
+        });
+        popup.key("Cancel", Flap.PLAIN, null).key("No key", Flap.PLAIN, () -> setting.setFromUser(KeyEvent.KEYCODE_UNKNOWN)).show();
+    }
+
+    private void showProblems(String title, List<String> problems, final CharSequence editAgain) {
+        StringBuilder message = new StringBuilder();
+        int shown = Math.min(problems.size(), MAX_LISTED_PROBLEMS);
+        for (int i = 0; i < shown; i++) {
+            if (i > 0) message.append("\n\n");
+            message.append(problems.get(i));
+        }
+        if (problems.size() > shown) message.append("\n\n").append(problems.size() - shown).append(" more not shown");
+        Popup popup = new Popup(root, title).text(message.toString());
+        if (editAgain != null) popup.key("Edit again", Flap.PLAIN, () -> showTextEditor(editAgain.toString()));
+        popup.key("OK", Flap.MAIN, null).show();
+    }
+
+    private void openTextEditor() {
+        Object warned = prefs.getAll().get(PREF_TEXT_EDITOR_WARNED);
+        if (warned instanceof Boolean && (Boolean) warned) {
+            showTextEditor(startingText());
+            return;
+        }
+        new Popup(root, "Editing by hand").text("This shows every setting as text so you can change many at once, even past the slider limits. Extreme values can make the game very hard or strange.\n\n"
+                + "Everything is checked first, and you can undo it afterward.").key("Cancel", Flap.PLAIN, null).key("Continue", Flap.MAIN, () -> {
+                    prefs.edit().putBoolean(PREF_TEXT_EDITOR_WARNED, true).apply();
+                    showTextEditor(startingText());
+                }).show();
+    }
+
+    private void showTextEditor(String text) {
+        flushSave();
+        final EditText editor = Flap.field(this, "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, "");
+        editor.setTypeface(Typeface.MONOSPACE);
+        editor.setTextSize(13);
+        editor.setGravity(Gravity.TOP | Gravity.LEFT);
+        editor.setHorizontallyScrolling(false);
+        editor.setFilters(new InputFilter[] {new InputFilter.LengthFilter(MAX_TEXT_CHARS)});
+        editor.setText(text);
+        final Flap.Key notes = new Flap.Key(this, notesShown() ? "Hide the notes" : "Show the notes", null, Flap.PLAIN);
+        notes.setOnClickListener(v -> {
+            boolean show = !notesShown();
+            String current = editor.getText().toString();
+            editor.setText(show ? withNotes(current) : withoutNotes(current));
+            prefs.edit().putBoolean(PREF_TEXT_EDITOR_NOTES, show).apply();
+            notes.put(show ? "Hide the notes" : "Show the notes", null, Flap.PLAIN);
+        });
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.addView(Flap.words(this, "Anything outside the safe range is limited, and lines that can't be read are skipped.", 13, Flap.SOFT, false), new LinearLayout.LayoutParams(MATCH, WRAP));
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(MATCH, dp(42));
+        place.topMargin = dp(10);
+        body.addView(notes, place);
+        place = new LinearLayout.LayoutParams(MATCH, 0, 1f);
+        place.topMargin = dp(10);
+        body.addView(editor, place);
+        new Popup(root, "Edit as text").fill(body).key("Cancel", Flap.PLAIN, null).key("Copy", Flap.PLAIN, false, () -> {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard == null) return;
+            clipboard.setPrimaryClip(ClipData.newPlainText("Flappy Bird settings", editor.getText().toString()));
+            announce("Settings text copied", null, null);
+        }).key("Apply", Flap.MAIN, () -> applySettingsText(editor.getText().toString(), true)).show();
+    }
+
+    private void showActivityLog() {
+        flushSave();
+        String log = ActivityLog.read(this);
+        String[] lines = log.isEmpty() ? new String[0] : log.split("\n");
+        int from = Math.max(0, lines.length - LOG_VIEW_LINES);
+        StringBuilder shown = new StringBuilder();
+        if (from > 0) shown.append("Showing the latest ").append(LOG_VIEW_LINES).append(" lines. Save it to get everything.\n\n");
+        for (int i = from; i < lines.length; i++) shown.append(lines[i]).append('\n');
+        if (lines.length == 0) shown.append("Nothing has been logged yet.");
+        if (activityLog != null && !activityLog.value) shown.insert(0, "The activity log is off, so nothing new is being recorded.\n\n");
+        TextView text = Flap.words(this, shown.toString(), 11, Flap.INK, false);
+        text.setTypeface(Typeface.MONOSPACE);
+        text.setTextIsSelectable(true);
+        text.setPadding(dp(12), dp(12), dp(12), dp(12));
+        final NestedScrollView scroller = new NestedScrollView(this);
+        scroller.setBackground(new Flap.Sheet(this, 3, Flap.INK, Flap.CARD));
+        scroller.setPadding(px, px, px, px);
+        scroller.addView(text, new FrameLayout.LayoutParams(MATCH, WRAP));
+        scroller.post(() -> scroller.scrollTo(0, Integer.MAX_VALUE / 4));
+        new Popup(root, "Activity log").fill(scroller).key("Close", Flap.PLAIN, null).key("Share", Flap.PLAIN, this::shareLog).key("Save", Flap.MAIN, this::startLogExport).show();
+    }
+
+    private void showDisclaimerDialog() {
+        new Popup(root, "Before you change things").text("Play with anything you like. Some of these make the game very hard or strange, and that's part of the fun.\n\nLost? Open \"What you changed\" to put things back.")
+                .stuck().key("Got it", Flap.MAIN, () -> prefs.edit().putBoolean(PREF_SETTINGS_DISCLAIMER_SHOWN, true).apply()).show();
+    }
+
+    private void buildServerPage() {
+        block("Right now");
+        info("server_now", "Connected to", "").icon("server").words("server connection status firebase");
+        action("server_test", "Check the connection", "Sees if the server answers", "test ping online status");
+        Check mineOnly = Leaderboard::ownServer;
+        action("server_share", "Invite friends", "Sends a code that puts them on this server", "share code link").need(null, mineOnly);
+        action("server_edit", "Change this server", "Its address, key or checker", "edit").need(null, mineOnly);
+        action("server_back", "Back to the official server", "Your official name, coins and items are waiting there", "default leave").need(null, mineOnly);
+        block("Use another server");
+        action("server_join", "Join a friend's server", "Paste the code they sent you", "code paste private");
+        action("server_new", "Set up my own", "Free with Firebase, in about 15 minutes. Only you and your friends play on it", "firebase host private database create");
+        action("server_guide", "Read the guide", "Every step, with the files you need", "help how firebase github");
+        block("Good to know");
+        info("server_apart", "Servers are separate", "Your name, handle, coins, items, friends and scores belong to one server. Switch any time, nothing is lost. Your settings, high score and replays stay the same everywhere.");
+        info("server_checks", "Score checking", "The official server plays every top round again to catch cheating. On your own server you either run your own checker, or turn checking off. Without it scores, wins and coins are simply trusted, so only share it with people you know.").words("anticheat anti cheat checker verify");
+        info("server_seen", "Privacy", "Whoever owns a server can see what's stored on it, like names, scores and profile messages.");
+    }
+
+    private Boolean serverAnswers;
+
+    private String serverLine() {
+        Leaderboard.Server server = Leaderboard.own();
+        if (server == null) return "The official server. Nothing to set up";
+        return "Your own server: " + server.host() + (server.open ? ". Score checking is off" : ". Needs its own checker");
+    }
+
+    private void refreshServer() {
+        String line = serverLine();
+        if (Boolean.TRUE.equals(serverAnswers)) line += ". It's answering";
+        else if (Boolean.FALSE.equals(serverAnswers)) line += Leaderboard.online(this) ? ". It isn't answering right now" : ". You're offline";
+        row("server_now").say(line);
+        refreshDependencies(false, false);
+        final Leaderboard.Server server = Leaderboard.own();
+        if (server == null || server.open) return;
+        Leaderboard.checkerSeen(this, root::post, (when, error) -> {
+            if (when == null || isFinishing() || Leaderboard.own() != server) return;
+            long past = Math.max(0L, Leaderboard.now() - when) / 60000L;
+            row("server_now").say(serverLine() + (when == 0L ? ". The checker hasn't run yet" : ". The checker last ran " + (past < 1 ? "just now" : past < 90 ? past + " minutes ago" : past < 2880 ? past / 60 + " hours ago" : past / 1440 + " days ago")));
+        });
+    }
+
+    private String serverNote() {
+        Leaderboard.Server server = Leaderboard.own();
+        return server == null ? HOME_NOTES[P_SERVER] : "Yours: " + server.host();
+    }
+
+    private void bindServer() {
+        row("server_guide").go(() -> openLink(Leaderboard.GUIDE_URL));
+        row("server_test").go(() -> {
+            final Spec spec = row("server_test");
+            spec.say("Checking...");
+            final long began = SystemClock.elapsedRealtime();
+            Leaderboard.reach(root::post, (yes, error) -> {
+                if (isFinishing()) return;
+                serverAnswers = Boolean.TRUE.equals(yes);
+                spec.say(serverAnswers ? "It answered in " + (SystemClock.elapsedRealtime() - began) + " ms" : Leaderboard.online(this) ? "No answer. Try again in a few minutes" : "You're offline. Connect to the internet and try again");
+                refreshServer();
+            });
+        });
+        row("server_share").go(() -> {
+            Leaderboard.Server server = Leaderboard.own();
+            if (server == null) return;
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_TEXT, "Play Flappy Bird Recreation on my server. In the game open Settings, Server, Join a friend's server, and paste this:\n\n" + server.share());
+            try {
+                startActivity(Intent.createChooser(send, "Invite friends"));
+            } catch (ActivityNotFoundException e) {
+                announce("No app can share text on this device", null, null);
+            }
+        });
+        row("server_edit").go(() -> askServer(Leaderboard.own()));
+        row("server_new").go(() -> askServer(null));
+        row("server_back").go(() -> confirm("Back to the official server?", "Your name, coins and items there are just as you left them. What you have on this server stays here for next time.", "Switch", () -> switchServer(null)));
+        row("server_join").go(() -> {
+            String pasted = "";
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
+            if (clip != null && clip.getItemCount() > 0) {
+                CharSequence text = clip.getItemAt(0).coerceToText(this);
+                if (text != null && Leaderboard.Server.read(text.toString()) != null) pasted = text.toString().trim();
+            }
+            final EditText field = Flap.field(this, pasted, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, "FLAPSERVER1:...");
+            final Popup popup = new Popup(root, "Join a server").text(pasted.isEmpty() ? "Paste the whole code your friend sent you." : "Found a server code you copied.").body(field);
+            popup.key("Cancel", Flap.PLAIN, null).key("Join", Flap.MAIN, false, () -> {
+                Leaderboard.Server server = Leaderboard.Server.read(field.getText().toString());
+                if (server == null) popup.say("That isn't a server code. Ask your friend to send it again", true);
+                else tryServer(popup, server);
+            }).show();
+        });
+    }
+
+    private void askServer(Leaderboard.Server from) {
+        int type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_URI;
+        final EditText address = Flap.field(this, from == null ? "" : from.url, type, "https://...firebaseio.com"), key = Flap.field(this, from == null ? "" : from.key, type, "AIza..."),
+                repo = Flap.field(this, from == null ? "" : from.repo, type, "yourname/yourcopy");
+        final Popup popup = new Popup(root, from == null ? "Your own server" : "Change this server");
+        popup.text("Make a free Firebase project first. The guide shows every step and has the files you need.");
+        popup.body(Flap.words(this, "Database address", 15, Flap.INK, true)).body(address);
+        popup.body(Flap.words(this, "Web API key", 15, Flap.INK, true)).body(key);
+        popup.body(Flap.words(this, "Your GitHub copy", 15, Flap.INK, true)).body(Flap.words(this, "Only if you run your own checker. Leave it empty for a friends server without score checking.", 13, Flap.SOFT, false)).body(repo);
+        popup.key("Guide", Flap.PLAIN, false, () -> openLink(Leaderboard.GUIDE_URL)).key("Cancel", Flap.PLAIN, null).key("Test", Flap.MAIN, false, () -> {
+            Leaderboard.Server server = new Leaderboard.Server();
+            server.url = Leaderboard.cleanAddress(address.getText().toString());
+            server.key = key.getText().toString().trim();
+            server.repo = Leaderboard.cleanRepo(repo.getText().toString());
+            if (server.url.isEmpty()) popup.say("That isn't a Realtime Database address. It ends with firebaseio.com or firebasedatabase.app", true);
+            else if (server.repo.isEmpty() && repo.getText().toString().trim().length() > 0) popup.say("The GitHub copy looks like yourname/yourcopy", true);
+            else tryServer(popup, server);
+        }).show();
+    }
+
+    private void tryServer(final Popup popup, final Leaderboard.Server server) {
+        popup.busy(true);
+        popup.say("Talking to the server...", false);
+        Leaderboard.testServer(server.url, server.key, root::post, (free, error) -> {
+            if (isFinishing() || !popup.open()) return;
+            popup.busy(false);
+            if (error != null) {
+                feel().play(Feel.REJECT);
+                popup.say(error, true);
+                return;
+            }
+            if (!free && server.repo.isEmpty()) {
+                feel().play(Feel.REJECT);
+                popup.say("This server has score checking on, so it needs its own checker and your GitHub copy. To play without checking, publish the no-checker rules from the guide", true);
+                return;
+            }
+            server.open = free;
+            feel().play(Feel.CONFIRM);
+            popup.close();
+            new Popup(root, "It works!").text(free ? "Score checking is off on this server. Scores, wins and coins are trusted as they are, so only share it with people you know."
+                    : "Score checking is on, so this server needs its own checker running. Without it scores stay unverified and coins never arrive. The official checker doesn't look after other servers.")
+                    .text("You'll start fresh here with a new name. Everything on the other server is kept for when you go back. The game restarts now.")
+                    .key("Not now", Flap.PLAIN, null).key("Switch", Flap.MAIN, () -> switchServer(server)).show();
+        });
+    }
+
+    private void switchServer(Leaderboard.Server server) {
+        flushSave();
+        Leaderboard.useServer(this, server);
+        GameView.forgetServer();
+        Intent again = new Intent(this, MainActivity.class);
+        again.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(again);
+        finish();
     }
 
     private Map<String, Object> lookValues(int look) {
@@ -5501,78 +9609,22 @@ public class SettingsActivity extends AppCompatActivity {
         applyBulkChange(() -> applyLook(mine), "Your look");
     }
 
-    private void refreshLooks(boolean animate) {
-        if (lookNote == null || lookSettings.isEmpty()) return;
-        Map<String, Object> now = currentLook();
-        int match = -1;
-        for (int i = 0; i < LOOK_NAMES.length && match < 0; i++) if (now.equals(lookValues(i))) match = i;
-        Map<String, Object> mine = savedLook();
-        boolean own = mine != null && now.equals(mine);
-        if (match != shownLook) {
-            for (int i = 0; i < lookChips.length; i++) {
-                lookChips[i].set(i == match, animate && shownLook != -2);
-                lookLabels[i].setTextColor(i == match ? COLOR_ON_PRIMARY_CONTAINER : COLOR_ON_VARIANT);
-            }
-            shownLook = match;
-        }
-        lookNote.setText(match >= 0 ? "Pick a look, then fine-tune it with the tabs above" : own ? "You're using your own look" : "You're using your own mix. Save it below to keep it");
-        TextView summary = summaries.get("row_light_mine");
-        if (summary != null) summary.setText(mine == null ? "Save your own mix to use it again" : own ? "In use" : "Saved. Tap Use to bring it back");
-        useMyLook.setVisibility(mine != null && !own ? View.VISIBLE : View.GONE);
-    }
-
-    private void pickScene(int scene) {
-        for (int i = 0; i < sceneChips.length; i++) sceneChips[i].set(i == scene, true);
-        feel().play(Feel.TICK);
-        previewView.showScene(scene);
-    }
-
-    private void pickSection(int section, boolean animate) {
-        if (animate && section != lightSection) feel().play(Feel.TICK);
-        int before = lightSection;
-        lightSection = section;
-        for (int i = 0; i < sectionChips.length; i++) sectionChips[i].set(i == section, animate);
-        placeSections();
-        if (!animate || before == section) return;
-        scrollView.post(() -> {
-            int top = 0;
-            for (View at = sectionBar; at != null && at != scrollView; at = at.getParent() instanceof View ? (View) at.getParent() : null) top += at.getTop();
-            scrollView.smoothScrollTo(0, Math.max(0, top - dp(4)));
-        });
-        View shown = lightSections[section];
-        shown.setAlpha(0f);
-        shown.setTranslationX(dp(section > before ? 26 : -26));
-        shown.animate().alpha(1f).translationX(0f).setDuration(220L).start();
-    }
-
-    private void placeSections() {
-        if (sectionBar == null) return;
-        boolean on = flag(PREF_LIGHTS), alone = currentPage == GRAPHICS_PAGE && !searching;
-        sectionBar.setVisibility(on && alone ? View.VISIBLE : View.GONE);
-        for (int i = 0; i < lightSections.length; i++) {
-            lightSections[i].setVisibility(on && (!alone || i == lightSection) ? View.VISIBLE : View.GONE);
-        }
-        if (previewView != null && !alone && previewView.scene != 0) {
-            for (int i = 0; i < sceneChips.length; i++) sceneChips[i].set(i == 0, false);
-            previewView.showScene(0);
-        }
-    }
-
     private final Runnable lightCheck = this::checkLight;
 
     private void syncLight() {
         if (previewView == null) return;
-        boolean wanted = flag(PREF_LIGHTS) && lightsFit(this);
-        if (wanted == (lightView != null)) return;
-        FrameLayout container = findViewById(R.id.live_preview_container);
-        if (!wanted) {
-            dropLight();
+        boolean wanted = flag(PREF_LIGHTS) && lightsFit(this) && previewSeen;
+        if (lightView != null) {
+            if (wanted) previewView.keepLight(null);
+            else if (flag(PREF_LIGHTS) || !previewView.running) dropLight();
+            else previewView.keepLight(this::dropLight);
             return;
         }
+        if (!wanted) return;
         prefs.edit().putBoolean(MainActivity.KEY_LIGHTS_TRYING, true).commit();
         try {
             lightView = new LightView(this);
-            container.addView(lightView, 0, new FrameLayout.LayoutParams(MATCH, MATCH));
+            stage.addView(lightView, 0, new FrameLayout.LayoutParams(MATCH, MATCH));
             previewView.setLight(lightView);
             root.removeCallbacks(lightCheck);
             root.postDelayed(lightCheck, 3000L);
@@ -5596,90 +9648,8 @@ public class SettingsActivity extends AppCompatActivity {
         prefs.edit().remove(MainActivity.KEY_LIGHTS_TRYING).apply();
         previewView.setLight(null);
         lightView.discard();
-        FrameLayout container = findViewById(R.id.live_preview_container);
-        if (container != null) container.removeView(lightView);
+        stage.removeView(lightView);
         lightView = null;
-    }
-
-    private void buildAboutPage() {
-        LinearLayout page = addPage(ABOUT_PAGE);
-        LinearLayout group = addGroup(page, "About");
-        LinearLayout header = addRow(group, "about_header", true, 20, 20);
-        try {
-            android.graphics.drawable.Drawable icon = getPackageManager().getApplicationIcon(getPackageName());
-            ImageView image = new ImageView(this);
-            image.setImageDrawable(icon);
-            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            LinearLayout.LayoutParams iconParams = linear(dp(56), dp(56));
-            iconParams.setMarginEnd(dp(16));
-            header.addView(image, iconParams);
-        } catch (Exception ignored) {
-        }
-        LinearLayout titles = newLinear(false);
-        titles.addView(newText("Flappy Bird Recreation", 20, COLOR_ON, pixelBold), linear(MATCH, WRAP));
-        TextView madeBy = newText("Made by " + MADE_BY, 15, COLOR_PRIMARY, mediumFont);
-        LinearLayout.LayoutParams madeParams = linear(MATCH, WRAP);
-        madeParams.topMargin = dp(4);
-        titles.addView(madeBy, madeParams);
-        TextView version = newText("Version " + appVersion(this), 13, COLOR_ON_VARIANT, pixelFont);
-        LinearLayout.LayoutParams versionParams = linear(MATCH, WRAP);
-        versionParams.topMargin = dp(2);
-        titles.addView(version, versionParams);
-        summaries.put("about_header", version);
-        header.addView(titles, weighted(WRAP));
-
-        group = addGroup(page, "With respect to the original");
-        LinearLayout respect = addRow(group, "about_respect", false, 16, 16);
-        addTexts(respect, "about_respect", "Flappy Bird",
-                "Flappy Bird was created by Dong Nguyen and released by .GEARS Studios in 2013. All credit for the original idea, "
-                        + "design, characters, artwork and sounds belongs to its creator. Flappy Bird is a trademark of its owner, used here only to "
-                        + "describe the game this app recreates.\n\n"
-                        + "This recreation was made out of deep respect and admiration for the original game. It is a free, non-commercial fan project "
-                        + "and is not affiliated with, endorsed by or connected to the original creator or the owner of the Flappy Bird name.\n\n"
-                        + "If the creator or the owner of the name or assets has any concern, the project will be taken down, "
-                        + "or handed over in full if they ask.", false, COLOR_ON);
-
-        group = addGroup(page, "Weather sounds");
-        LinearLayout sounds = addRow(group, "about_sounds", false, 16, 16);
-        addTexts(sounds, "about_sounds", "Real recordings",
-                "Rain by alex36917 (freesound.org/s/524605) and thunderstorm by digifishmusic (freesound.org/s/41739). "
-                        + "Both are shared under a Creative Commons Attribution license and were edited for this game.", false, COLOR_ON);
-
-        group = addGroup(page, "This app");
-        actionRow(group, "about_version", "Version", appVersion(this), COLOR_ON);
-        infoRow(group, "about_build", "Build", "");
-        infoRow(group, "about_installed", "Installed and updated", "");
-        infoRow(group, "about_device", "Your device", "");
-        infoRow(group, "about_install_id", "Install ID", "");
-        infoRow(group, "about_high_score", "High score", "");
-        infoRow(group, "about_setup", "Your setup", "");
-        actionRow(group, "about_copy", "Copy app info", "Version, device and setup details to paste into a bug report", COLOR_ON);
-
-        group = addGroup(page, "Online leaderboard");
-        infoRow(group, "about_board_status", "Leaderboard", "");
-        infoRow(group, "about_board_entry", "Your entry", "");
-        actionRow(group, "about_board_leave", "Remove my leaderboard entry", "Deletes your name and score from the online leaderboard", COLOR_ERROR);
-        rowView("about_board_leave").setOnClickListener(v -> confirm("Remove leaderboard entry",
-                "Your name and score will be deleted from the online leaderboard. Your local high score is kept.", "Remove",
-                this::leaveLeaderboard));
-
-        group = addGroup(page, "Links");
-        actionRow(group, "about_github", "GitHub page", "Source code, updates and the license", COLOR_ON);
-        actionRow(group, "about_report", "Report a bug", "Opens the issues page. Attaching your activity log helps a lot", COLOR_ON);
-
-        rowView("about_version").setOnClickListener(v -> copyAppInfo());
-        rowView("about_copy").setOnClickListener(v -> copyAppInfo());
-        rowView("about_github").setOnClickListener(v -> openLink(PROJECT_URL));
-        rowView("about_report").setOnClickListener(v -> {
-            openLink(PROJECT_URL + "/issues");
-            announce("Tip: attach your activity log to the report", "Open log", view -> showActivityLog());
-        });
-    }
-
-    private String settingTitle(String key) {
-        Setting setting = settingsByKey.get(key);
-        String title = setting == null || setting.row == null ? null : firstText(setting.row);
-        return title != null ? title : fairKeyName(key);
     }
 
     private String leaderboardStatus() {
@@ -5689,14 +9659,14 @@ public class SettingsActivity extends AppCompatActivity {
         if (blocker == null) {
             return fairPlayMode(current) == FAIR_CLASSIC ? "Your scores count, with a Classic label" : "Your scores count";
         }
-        if (FAIR_MIXED.equals(blocker)) return "Scores are not posted: mix of Classic and normal settings. Use Reset to defaults or Classic feel";
+        if (FAIR_MIXED.equals(blocker)) return "Scores are not posted: mix of Classic and normal settings. Pick Classic feel or Standard feel in Game feel";
         if (PREF_WEATHER_EFFECT.equals(blocker)) return "Scores are not posted: thunderstorm slows time when lightning strikes";
         return "Scores are not posted: \"" + settingTitle(blocker) + "\" is changed";
     }
 
     private String leaderboardEntry() {
         String name = Leaderboard.name(prefs);
-        if (name.isEmpty()) return "No name set. Choose one in Settings > Leaderboard";
+        if (name.isEmpty()) return "No name set. Choose one in Profile";
         int best = Leaderboard.best(prefs);
         int posted = Leaderboard.posted(prefs);
         String text = name + "  \u00B7  all-time " + posted + "  \u00B7  this week " + Leaderboard.weekPosted(prefs);
@@ -5704,19 +9674,6 @@ public class SettingsActivity extends AppCompatActivity {
         Setting autoPost = settingsByKey.get(PREF_BOARD_AUTO_POST);
         if (autoPost instanceof ToggleSetting && !((ToggleSetting) autoPost).value) text += "  \u00B7  posting is off";
         return text;
-    }
-
-    private void leaveLeaderboard() {
-        announce("Removing your entry\u2026", null, null);
-        Leaderboard.leave(this, this::runOnUiThread, (done, error) -> {
-            announce(error == null ? "Leaderboard entry removed" : "Could not remove it: " + error, null, null);
-            refreshAbout();
-        });
-    }
-
-    private void infoRow(LinearLayout group, String name, String title, String summary) {
-        LinearLayout row = addRow(group, name, false, 12, 12);
-        addTexts(row, name, title, summary, false, COLOR_ON);
     }
 
     private String buildType() {
@@ -5748,55 +9705,6 @@ public class SettingsActivity extends AppCompatActivity {
         return changed;
     }
 
-    private void refreshAbout() {
-        if (summaries.get("about_setup") == null) return;
-        String version = appVersion(this);
-        summaries.get("about_header").setText("Version " + version);
-        summaries.get("about_version").setText(version + "  \u00B7  tap to copy app info");
-        String build;
-        try {
-            build = buildType();
-        } catch (RuntimeException e) {
-            build = "Unknown";
-        }
-        summaries.get("about_build").setText(build);
-        summaries.get("about_installed").setText(installDates());
-        summaries.get("about_device").setText(Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE
-                + " (API " + Build.VERSION.SDK_INT + ")");
-        summaries.get("about_install_id").setText(installId() + "  \u00B7  also shown in exported activity logs");
-        summaries.get("about_high_score").setText(highScoreStatus().replace("Current high score: ", "").replace("\n", ". "));
-        int changed = changedSettings();
-        summaries.get("about_setup").setText(changed == 0 ? "All " + settings.size() + " settings at their defaults"
-                : changed + " of " + settings.size() + " settings changed from the defaults");
-        summaries.get("about_board_status").setText(leaderboardStatus());
-        summaries.get("about_board_entry").setText(leaderboardEntry());
-        boolean joined = !Leaderboard.uid(prefs).isEmpty() || !Leaderboard.name(prefs).isEmpty();
-        View leave = rowView("about_board_leave");
-        if (joined) dependencyHidden.remove(leave);
-        else dependencyHidden.add(leave);
-        if (!searching) {
-            leave.setVisibility(joined ? View.VISIBLE : View.GONE);
-            styleAllGroups();
-        }
-    }
-
-    private String appInfoText() {
-        refreshAbout();
-        StringBuilder out = new StringBuilder("Flappy Bird Recreation by ").append(MADE_BY).append('\n');
-        out.append("Version: ").append(appVersion(this)).append('\n');
-        out.append("Build: ").append(summaries.get("about_build").getText()).append('\n');
-        out.append(summaries.get("about_installed").getText()).append('\n');
-        out.append("Device: ").append(summaries.get("about_device").getText()).append('\n');
-        DisplayMetrics metrics = getResources().getDisplayMetrics();
-        out.append("Screen: ").append(metrics.widthPixels).append(" x ").append(metrics.heightPixels).append(" px, ")
-                .append(metrics.densityDpi).append(" dpi\n");
-        out.append("Install ID: ").append(installId()).append('\n');
-        out.append("High score: ").append(summaries.get("about_high_score").getText()).append('\n');
-        out.append("Setup: ").append(summaries.get("about_setup").getText()).append('\n');
-        out.append("Activity log: ").append(activityLog == null || activityLog.value ? "on" : "off").append('\n');
-        return out.toString();
-    }
-
     private void copyAppInfo() {
         ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (clipboard == null) {
@@ -5807,6 +9715,11 @@ public class SettingsActivity extends AppCompatActivity {
         announce("App info copied", null, null);
     }
 
+    private String settingTitle(String key) {
+        Setting setting = settingsByKey.get(key);
+        return setting != null ? setting.label : fairKeyName(key);
+    }
+
     private void openLink(String url) {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
@@ -5815,543 +9728,349 @@ public class SettingsActivity extends AppCompatActivity {
         }
     }
 
+    private void showScoreRules() {
+        new Popup(root, "Do my scores count?").text("Right now: " + leaderboardStatus() + ".")
+                .text("A round counts when:\n\u2022 the gameplay settings are normal, or exactly Classic feel\n\u2022 you're online when it starts and when it ends\n\u2022 nothing is sped up or changed while you play")
+                .text("These never matter: colors, skins, backgrounds, sound, vibration, rain and snow, day and night, effects, tilt, controls, the score on screen and the starting height.")
+                .text("These keep scores off the main leaderboard: cheats, golden pipes, the storm, and any change to gravity, flaps, speed, pipes, bird size, hitbox, falling, points or difficulty. Settings like that show a small tag when they're in the way.")
+                .text("Some of them have their own leaderboard, like Thunderstorm, Upside down and Giant bird. Open the leaderboard, tap the top bar and pick one.")
+                .text("The purple check: after a new best, a recording of your taps is played back by a checker. If it gets the same score, you get the check. It usually takes a few minutes. Turning or resizing the screen during a round means it can't be checked.")
+                .key("Got it", Flap.MAIN, null).show();
+    }
+
     private void createSettings() {
-        new ChoiceSetting(PREF_BIRD_COLOR, DEFAULT_BIRD_COLOR, rowView("row_bird_color"),
+        new ChoiceSetting(PREF_BIRD_COLOR, DEFAULT_BIRD_COLOR, row("row_bird_color"),
                 new int[]{0, 1, 2, -1},
                 new int[]{0xFFFAD337, 0xFF5AA9F8, 0xFFF26B5E, COLOR_PRIMARY}, null);
         whole(PREF_BIRD_HUE, DEFAULT_BIRD_HUE, 0, 350, 10, 0, 359, UNIT_DEGREES,
-                rowView("row_bird_hue"));
-        toggle(PREF_RAINBOW_BIRD_ENABLED, DEFAULT_RAINBOW_BIRD_ENABLED, rowView("row_rainbow_bird"));
-        toggle(PREF_BIRD_TRAIL_ENABLED, DEFAULT_BIRD_TRAIL_ENABLED, rowView("row_bird_trail"));
-        wingAnimation = toggle(PREF_WING_ANIMATION_ENABLED, DEFAULT_WING_ANIMATION_ENABLED, rowView("row_wing_animation"));
-        times(PREF_WING_SPEED, DEFAULT_WING_SPEED, 0.25f, 4f, 0.1f, 10f, rowView("row_wing_speed"));
-        toggle(PREF_INFINITE_FLAP_ENABLED, DEFAULT_INFINITE_FLAP_ENABLED, rowView("row_flap_timeout"));
-        toggle(PREF_GHOST_MODE_ENABLED, DEFAULT_GHOST_MODE_ENABLED, rowView("row_ghost_mode"));
-        times(PREF_BIRD_SIZE, DEFAULT_BIRD_SIZE, 0.25f, 3f, 0.1f, 10f, rowView("row_bird_size"));
-        times(PREF_BIRD_HITBOX, DEFAULT_BIRD_HITBOX, 0f, 2f, 0f, 5f, rowView("row_bird_hitbox"));
+                row("row_bird_hue"));
+        toggle(PREF_RAINBOW_BIRD_ENABLED, DEFAULT_RAINBOW_BIRD_ENABLED, row("row_rainbow_bird"));
+        toggle(PREF_BIRD_TRAIL_ENABLED, DEFAULT_BIRD_TRAIL_ENABLED, row("row_bird_trail"));
+        wingAnimation = toggle(PREF_WING_ANIMATION_ENABLED, DEFAULT_WING_ANIMATION_ENABLED, row("row_wing_animation"));
+        times(PREF_WING_SPEED, DEFAULT_WING_SPEED, 0.25f, 4f, 0.1f, 10f, row("row_wing_speed"));
+        toggle(PREF_INFINITE_FLAP_ENABLED, DEFAULT_INFINITE_FLAP_ENABLED, row("row_flap_timeout"));
+        toggle(PREF_GHOST_MODE_ENABLED, DEFAULT_GHOST_MODE_ENABLED, row("row_ghost_mode"));
+        times(PREF_BIRD_SIZE, DEFAULT_BIRD_SIZE, 0.25f, 3f, 0.1f, 10f, row("row_bird_size"));
+        times(PREF_BIRD_HITBOX, DEFAULT_BIRD_HITBOX, 0f, 2f, 0f, 5f, row("row_bird_hitbox"));
         pair(PREF_HITBOX_SHAPE, DEFAULT_HITBOX_SHAPE, "row_hitbox_shape");
-        whole(PREF_BIRD_POSITION, DEFAULT_BIRD_POSITION, 10, 50, 1, 10, 90, UNIT_PERCENT, rowView("row_bird_position"));
+        whole(PREF_BIRD_POSITION, DEFAULT_BIRD_POSITION, 10, 50, 1, 10, 90, UNIT_PERCENT, row("row_bird_position"));
         whole(PREF_START_HEIGHT, DEFAULT_START_HEIGHT, 20, 80, 2, 10, 90, UNIT_PERCENT,
-                rowView("row_start_height")).note = "applies in the game";
+                row("row_start_height")).note = "applies in the game";
 
-        dayNight = toggle(PREF_DYNAMIC_DAY_NIGHT_ENABLED, DEFAULT_DYNAMIC_DAY_NIGHT_ENABLED, rowView("row_day_night_cycle"));
+        dayNight = toggle(PREF_DYNAMIC_DAY_NIGHT_ENABLED, DEFAULT_DYNAMIC_DAY_NIGHT_ENABLED, row("row_day_night_cycle"));
         whole(PREF_DAY_NIGHT_LENGTH, DEFAULT_DAY_NIGHT_LENGTH, 15, 600, 15, 5, 3600, UNIT_SECONDS,
-                rowView("row_day_night_length")).note = "the preview runs it faster";
-        background = new ChoiceSetting(PREF_BACKGROUND, DEFAULT_BACKGROUND, rowView("row_background"),
+                row("row_day_night_length")).note = "the preview runs it faster";
+        background = new ChoiceSetting(PREF_BACKGROUND, DEFAULT_BACKGROUND, row("row_background"),
                 new int[]{0, 1, -1},
                 new int[]{COLOR_SKY, 0xFF9C8CFF, COLOR_PRIMARY}, null);
-        times(PREF_BG_SCROLL_SPEED, DEFAULT_BG_SCROLL_SPEED, 0f, 3f, 0f, 10f, rowView("row_bg_scroll"));
-        times(PREF_GROUND_SCROLL_SPEED, DEFAULT_GROUND_SCROLL_SPEED, 0f, 3f, 0f, 10f, rowView("row_ground_scroll"));
-        resetTo = new ChoiceSetting(PREF_RESET_TO, 0, rowView("row_reset_to"), new int[]{0, 1, 2}, new int[]{COLOR_PRIMARY, COLOR_PRIMARY, COLOR_PRIMARY}, null);
+        times(PREF_BG_SCROLL_SPEED, DEFAULT_BG_SCROLL_SPEED, 0f, 3f, 0f, 10f, row("row_bg_scroll"));
+        times(PREF_GROUND_SCROLL_SPEED, DEFAULT_GROUND_SCROLL_SPEED, 0f, 3f, 0f, 10f, row("row_ground_scroll"));
+        resetTo = new ChoiceSetting(PREF_RESET_TO, 0, row("row_reset_to"), new int[]{0, 1, 2}, new int[]{COLOR_PRIMARY, COLOR_PRIMARY, COLOR_PRIMARY}, null);
         resetTo.randomizable = false;
-        toggle(PREF_RESET_KEEP_GRAPHICS, false, rowView("row_reset_keep_graphics")).randomizable = false;
-        toggle(PREF_RESET_KEEP_CONTROLS, false, rowView("row_reset_keep_controls")).randomizable = false;
-        weather = new ChoiceSetting(PREF_WEATHER_EFFECT, DEFAULT_WEATHER_EFFECT, rowView("row_weather"),
+        toggle(PREF_RESET_KEEP_GRAPHICS, false, row("row_reset_keep_graphics")).randomizable = false;
+        toggle(PREF_RESET_KEEP_CONTROLS, false, row("row_reset_keep_controls")).randomizable = false;
+        weather = new ChoiceSetting(PREF_WEATHER_EFFECT, DEFAULT_WEATHER_EFFECT, row("row_weather"),
                 new int[]{0, 1, 2, 3},
                 new int[]{0xFF9BE15D, 0xFF5AA9F8, COLOR_PRIMARY, 0xFFE6EEFB}, null);
-        new ListSetting(PREF_LIGHTNING_SCORES, DEFAULT_LIGHTNING_SCORES, rowView("row_lightning_scores"));
+        new ListSetting(PREF_LIGHTNING_SCORES, DEFAULT_LIGHTNING_SCORES, row("row_lightning_scores"));
         whole(PREF_MEGA_STRIKE_SCORE, DEFAULT_MEGA_STRIKE_SCORE, 0, 1000, 10, 0, MAX_SCORE_VALUE, UNIT_SCORE,
-                rowView("row_mega_strike_score"));
+                row("row_mega_strike_score"));
 
-        pipeColor = new ChoiceSetting(PREF_PIPE_COLOR, DEFAULT_PIPE_COLOR, rowView("row_pipe_color"),
+        pipeColor = new ChoiceSetting(PREF_PIPE_COLOR, DEFAULT_PIPE_COLOR, row("row_pipe_color"),
                 new int[]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14},
                 PIPE_COLORS, PIPE_COLOR_NAMES);
-        randomPipeColors = toggle(PREF_RANDOM_PIPE_COLORS_ENABLED, DEFAULT_RANDOM_PIPE_COLORS_ENABLED, rowView("row_random_pipe_colors"));
-        times(PREF_PIPE_WIDTH, DEFAULT_PIPE_WIDTH, 0.25f, 3f, 0.1f, 10f, rowView("row_pipe_width"));
-        times(PREF_PIPE_GAP, DEFAULT_PIPE_GAP, 0.5f, 3f, 0.1f, 10f, rowView("row_pipe_gap"));
-        times(PREF_PIPE_SPACING, DEFAULT_PIPE_SPACING, 0.5f, 3f, 0.1f, 10f, rowView("row_pipe_spacing"));
-        times(PREF_PIPE_VARIATION, DEFAULT_PIPE_VARIATION, 0f, 3f, 0f, 10f, rowView("row_pipe_variation"));
+        randomPipeColors = toggle(PREF_RANDOM_PIPE_COLORS_ENABLED, DEFAULT_RANDOM_PIPE_COLORS_ENABLED, row("row_random_pipe_colors"));
+        times(PREF_PIPE_WIDTH, DEFAULT_PIPE_WIDTH, 0.25f, 3f, 0.1f, 10f, row("row_pipe_width"));
+        times(PREF_PIPE_GAP, DEFAULT_PIPE_GAP, 0.5f, 3f, 0.1f, 10f, row("row_pipe_gap"));
+        times(PREF_PIPE_SPACING, DEFAULT_PIPE_SPACING, 0.5f, 3f, 0.1f, 10f, row("row_pipe_spacing"));
+        times(PREF_PIPE_VARIATION, DEFAULT_PIPE_VARIATION, 0f, 3f, 0f, 10f, row("row_pipe_variation"));
         pair(PREF_GAP_PLACEMENT, DEFAULT_GAP_PLACEMENT, "row_gap_placement");
-        movingPipes = toggle(PREF_MOVING_PIPES_ENABLED, DEFAULT_MOVING_PIPES_ENABLED, rowView("row_moving_pipes"));
+        movingPipes = toggle(PREF_MOVING_PIPES_ENABLED, DEFAULT_MOVING_PIPES_ENABLED, row("row_moving_pipes"));
         whole(PREF_PIPE_MOVE_TIER_1_SCORE, DEFAULT_PIPE_MOVE_TIER_1_SCORE, 0, 5000, 50, 0, MAX_SCORE_VALUE, UNIT_SCORE,
-                rowView("row_pipe_move_tier1")).note = "sample shown";
+                row("row_pipe_move_tier1")).note = "sample shown";
         whole(PREF_PIPE_MOVE_TIER_2_SCORE, DEFAULT_PIPE_MOVE_TIER_2_SCORE, 0, 5000, 50, 0, MAX_SCORE_VALUE, UNIT_SCORE,
-                rowView("row_pipe_move_tier2")).note = "sample shown";
-        goldenPipes = toggle(PREF_GOLDEN_PIPE_ENABLED, DEFAULT_GOLDEN_PIPE_ENABLED, rowView("row_golden_pipe"));
+                row("row_pipe_move_tier2")).note = "sample shown";
+        goldenPipes = toggle(PREF_GOLDEN_PIPE_ENABLED, DEFAULT_GOLDEN_PIPE_ENABLED, row("row_golden_pipe"));
         whole(PREF_GOLDEN_PIPE_CHANCE, DEFAULT_GOLDEN_PIPE_CHANCE, 0, 100, 1, 0, 100, UNIT_PERCENT,
-                rowView("row_golden_pipe_chance"));
+                row("row_golden_pipe_chance"));
         whole(PREF_GOLDEN_PIPE_BONUS, DEFAULT_GOLDEN_PIPE_BONUS, 0, 100, 1, 0, 100000, UNIT_POINTS,
-                rowView("row_golden_pipe_bonus"));
+                row("row_golden_pipe_bonus"));
 
-        times(PREF_GRAVITY, DEFAULT_GRAVITY, 0f, 3f, 0f, 10f, rowView("row_gravity"));
-        times(PREF_JUMP_STRENGTH, DEFAULT_JUMP_STRENGTH, 0f, 3f, 0f, 10f, rowView("row_jump"));
-        times(PREF_BIRD_HANG_DELAY, DEFAULT_BIRD_HANG_DELAY, 0f, 3f, 0f, 10f, rowView("row_hang_delay"));
-        times(PREF_GAME_SPEED, DEFAULT_GAME_SPEED, 0.25f, 3f, 0.1f, 10f, rowView("row_game_speed"));
+        times(PREF_GRAVITY, DEFAULT_GRAVITY, 0f, 3f, 0f, 10f, row("row_gravity"));
+        times(PREF_JUMP_STRENGTH, DEFAULT_JUMP_STRENGTH, 0f, 3f, 0f, 10f, row("row_jump"));
+        times(PREF_BIRD_HANG_DELAY, DEFAULT_BIRD_HANG_DELAY, 0f, 3f, 0f, 10f, row("row_hang_delay"));
+        times(PREF_GAME_SPEED, DEFAULT_GAME_SPEED, 0.25f, 3f, 0.1f, 10f, row("row_game_speed"));
         times(PREF_PIPE_SPEED_VARIATION, DEFAULT_PIPE_SPEED_VARIATION, 0f, 1f, 0f, 1f,
-                rowView("row_pipe_speed_variation"));
+                row("row_pipe_speed_variation"));
         whole(PREF_SPEED_RAMP, DEFAULT_SPEED_RAMP, 0, 25, 1, 0, 100, UNIT_PERCENT,
-                rowView("row_speed_ramp")).note = "builds up as the score climbs";
+                row("row_speed_ramp")).note = "builds up as the score climbs";
         whole(PREF_GAP_SHRINK, DEFAULT_GAP_SHRINK, 0, 25, 1, 0, 100, UNIT_PERCENT,
-                rowView("row_gap_shrink")).note = "builds up as the score climbs";
-        times(PREF_RAMP_TOP_SPEED, DEFAULT_RAMP_TOP_SPEED, 1f, 5f, 1f, 10f, rowView("row_ramp_top_speed"));
-        whole(PREF_RAMP_MIN_GAP, DEFAULT_RAMP_MIN_GAP, 30, 100, 5, 10, 100, UNIT_PERCENT, rowView("row_ramp_min_gap"));
+                row("row_gap_shrink")).note = "builds up as the score climbs";
+        times(PREF_RAMP_TOP_SPEED, DEFAULT_RAMP_TOP_SPEED, 1f, 5f, 1f, 10f, row("row_ramp_top_speed"));
+        whole(PREF_RAMP_MIN_GAP, DEFAULT_RAMP_MIN_GAP, 30, 100, 5, 10, 100, UNIT_PERCENT, row("row_ramp_min_gap"));
         whole(PREF_SCORE_MULTIPLIER, DEFAULT_SCORE_MULTIPLIER, 1, 10, 1, 0, 1000, UNIT_SCORE,
-                rowView("row_score_multiplier"));
-        medal(PREF_MEDAL_BRONZE_SCORE, DEFAULT_MEDAL_BRONZE_SCORE, rowView("row_medal_bronze"));
-        medal(PREF_MEDAL_SILVER_SCORE, DEFAULT_MEDAL_SILVER_SCORE, rowView("row_medal_silver"));
-        medal(PREF_MEDAL_GOLD_SCORE, DEFAULT_MEDAL_GOLD_SCORE, rowView("row_medal_gold"));
-        medal(PREF_MEDAL_PLATINUM_SCORE, DEFAULT_MEDAL_PLATINUM_SCORE, rowView("row_medal_platinum"));
+                row("row_score_multiplier"));
+        medal(PREF_MEDAL_BRONZE_SCORE, DEFAULT_MEDAL_BRONZE_SCORE, row("row_medal_bronze"));
+        medal(PREF_MEDAL_SILVER_SCORE, DEFAULT_MEDAL_SILVER_SCORE, row("row_medal_silver"));
+        medal(PREF_MEDAL_GOLD_SCORE, DEFAULT_MEDAL_GOLD_SCORE, row("row_medal_gold"));
+        medal(PREF_MEDAL_PLATINUM_SCORE, DEFAULT_MEDAL_PLATINUM_SCORE, row("row_medal_platinum"));
 
-        screenShake = toggle(PREF_SCREEN_SHAKE_ENABLED, DEFAULT_SCREEN_SHAKE_ENABLED, rowView("row_screen_shake"));
+        screenShake = toggle(PREF_SCREEN_SHAKE_ENABLED, DEFAULT_SCREEN_SHAKE_ENABLED, row("row_screen_shake"));
         times(PREF_SCREEN_SHAKE_STRENGTH, DEFAULT_SCREEN_SHAKE_STRENGTH, 0f, 3f, 0f, 10f,
-                rowView("row_screen_shake_strength"));
-        motionBlur = toggle(PREF_MOTION_BLUR_ENABLED, DEFAULT_MOTION_BLUR_ENABLED, rowView("row_motion_blur"));
+                row("row_screen_shake_strength"));
+        motionBlur = toggle(PREF_MOTION_BLUR_ENABLED, DEFAULT_MOTION_BLUR_ENABLED, row("row_motion_blur"));
         new NumberSetting(PREF_MOTION_BLUR_STRENGTH, DEFAULT_MOTION_BLUR_STRENGTH, false, 1f, 10f, 0.5f, 1f, 10f, UNIT_TIMES,
-                rowView("row_motion_blur_strength"));
+                row("row_motion_blur_strength"));
         whole(PREF_GAMEOVER_OPACITY, DEFAULT_GAMEOVER_OPACITY, 0, 100, 1, 0, 100, UNIT_PERCENT,
-                rowView("row_opacity"));
-        crashFlash = toggle(PREF_CRASH_FLASH_ENABLED, DEFAULT_CRASH_FLASH_ENABLED, rowView("row_crash_flash"));
-        new ChoiceSetting(PREF_CRASH_FLASH_COLOR, DEFAULT_CRASH_FLASH_COLOR, rowView("row_crash_flash_color"),
+                row("row_opacity"));
+        crashFlash = toggle(PREF_CRASH_FLASH_ENABLED, DEFAULT_CRASH_FLASH_ENABLED, row("row_crash_flash"));
+        new ChoiceSetting(PREF_CRASH_FLASH_COLOR, DEFAULT_CRASH_FLASH_COLOR, row("row_crash_flash_color"),
                 new int[]{0, 1, 2, 3},
                 new int[]{0xFFF2F2F2, 0xFFFF6B60, COLOR_PRIMARY, 0xFF8791A8}, null);
         whole(PREF_CRASH_FLASH_STRENGTH, DEFAULT_CRASH_FLASH_STRENGTH, 0, 100, 5, 0, 100, UNIT_PERCENT,
-                rowView("row_crash_flash_strength"));
+                row("row_crash_flash_strength"));
         whole(PREF_CRASH_FLASH_LENGTH, DEFAULT_CRASH_FLASH_LENGTH, 50, 1500, 10, 10, 5000, UNIT_MS,
-                rowView("row_crash_flash_length"));
+                row("row_crash_flash_length"));
         pair(PREF_CRASH_FLASH_FADE, DEFAULT_CRASH_FLASH_FADE, "row_crash_flash_fade");
 
-        fixedStep = toggle(PREF_FIXED_STEP_ENABLED, DEFAULT_FIXED_STEP_ENABLED, rowView("row_fixed_step"));
-        toggle(PREF_ORIGINAL_MOTION_ENABLED, DEFAULT_ORIGINAL_MOTION_ENABLED, rowView("row_original_motion"));
-        maxFall = times(PREF_MAX_FALL_SPEED, DEFAULT_MAX_FALL_SPEED, 0f, 4f, 0f, 10f, rowView("row_max_fall_speed"));
+        fixedStep = toggle(PREF_FIXED_STEP_ENABLED, DEFAULT_FIXED_STEP_ENABLED, row("row_fixed_step"));
+        toggle(PREF_ORIGINAL_MOTION_ENABLED, DEFAULT_ORIGINAL_MOTION_ENABLED, row("row_original_motion"));
+        maxFall = times(PREF_MAX_FALL_SPEED, DEFAULT_MAX_FALL_SPEED, 0f, 4f, 0f, 10f, row("row_max_fall_speed"));
         maxFall.zeroLabel = "Off";
-        toggle(PREF_PIXEL_STEPS_ENABLED, DEFAULT_PIXEL_STEPS_ENABLED, rowView("row_pixel_steps")).randomizable = false;
-        toggle(PREF_CEILING_ENABLED, DEFAULT_CEILING_ENABLED, rowView("row_ceiling"));
-        toggle(PREF_FLAP_LIMIT_ENABLED, DEFAULT_FLAP_LIMIT_ENABLED, rowView("row_flap_limit")).note = "applies in the game";
+        toggle(PREF_PIXEL_STEPS_ENABLED, DEFAULT_PIXEL_STEPS_ENABLED, row("row_pixel_steps")).randomizable = false;
+        toggle(PREF_CEILING_ENABLED, DEFAULT_CEILING_ENABLED, row("row_ceiling"));
+        toggle(PREF_FLAP_LIMIT_ENABLED, DEFAULT_FLAP_LIMIT_ENABLED, row("row_flap_limit")).note = "applies in the game";
         times(PREF_CRASH_GRAVITY, DEFAULT_CRASH_GRAVITY, 0.5f, 3f, 0f, 10f,
-                rowView("row_crash_gravity")).note = "applies in the game";
-        birdTilt = toggle(PREF_BIRD_TILT_ENABLED, DEFAULT_BIRD_TILT_ENABLED, rowView("row_bird_tilt"));
+                row("row_crash_gravity")).note = "applies in the game";
+        birdTilt = toggle(PREF_BIRD_TILT_ENABLED, DEFAULT_BIRD_TILT_ENABLED, row("row_bird_tilt"));
         pair(PREF_TILT_STYLE, DEFAULT_TILT_STYLE, "row_tilt_style");
-        whole(PREF_MAX_TILT_UP, DEFAULT_MAX_TILT_UP, 0, 90, 5, 0, 90, UNIT_DEGREES, rowView("row_max_tilt_up"));
-        whole(PREF_MAX_TILT_DOWN, DEFAULT_MAX_TILT_DOWN, 0, 90, 5, 0, 90, UNIT_DEGREES, rowView("row_max_tilt_down"));
-        times(PREF_TILT_SPEED, DEFAULT_TILT_SPEED, 0.25f, 3f, 0.1f, 10f, rowView("row_tilt_speed"));
-        new ChoiceSetting(PREF_SCORE_POINT, DEFAULT_SCORE_POINT, rowView("row_score_point"),
+        whole(PREF_MAX_TILT_UP, DEFAULT_MAX_TILT_UP, 0, 90, 5, 0, 90, UNIT_DEGREES, row("row_max_tilt_up"));
+        whole(PREF_MAX_TILT_DOWN, DEFAULT_MAX_TILT_DOWN, 0, 90, 5, 0, 90, UNIT_DEGREES, row("row_max_tilt_down"));
+        times(PREF_TILT_SPEED, DEFAULT_TILT_SPEED, 0.25f, 3f, 0.1f, 10f, row("row_tilt_speed"));
+        new ChoiceSetting(PREF_SCORE_POINT, DEFAULT_SCORE_POINT, row("row_score_point"),
                 new int[]{SCORE_POINT_START, SCORE_POINT_MIDDLE, SCORE_POINT_END, SCORE_POINT_CLASSIC},
                 new int[]{COLOR_SKY, 0xFF9C8CFF, COLOR_PRIMARY, 0xFF9BE15D}, null);
 
-        toggle(PREF_NO_CLIP_ENABLED, DEFAULT_NO_CLIP_ENABLED, rowView("row_no_clip")).note = "applies in the game";
-        toggle(PREF_GOD_FALL_ENABLED, DEFAULT_GOD_FALL_ENABLED, rowView("row_god_fall")).note = "applies in the game";
+        toggle(PREF_NO_CLIP_ENABLED, DEFAULT_NO_CLIP_ENABLED, row("row_no_clip")).note = "applies in the game";
+        toggle(PREF_GOD_FALL_ENABLED, DEFAULT_GOD_FALL_ENABLED, row("row_god_fall")).note = "applies in the game";
         new NumberSetting(PREF_GOD_FALL_SECONDS, DEFAULT_GOD_FALL_SECONDS, false, 0.5f, 10f, 0.5f, 0.1f, 60f, UNIT_SECONDS,
-                rowView("row_god_fall_seconds")).note = "applies in the game";
-        activityLog = toggle(PREF_ACTIVITY_LOG_ENABLED, DEFAULT_ACTIVITY_LOG_ENABLED, rowView("row_activity_log_enabled"));
+                row("row_god_fall_seconds")).note = "applies in the game";
+        activityLog = toggle(PREF_ACTIVITY_LOG_ENABLED, DEFAULT_ACTIVITY_LOG_ENABLED, row("row_activity_log_enabled"));
         activityLog.randomizable = false;
         activityLog.note = "not recommended to turn off";
         whole(PREF_EXTRA_LIVES, DEFAULT_EXTRA_LIVES, 0, 5, 1, 0, 9, UNIT_SCORE,
-                rowView("row_extra_lives"));
-        toggle(PREF_AUTOPILOT_ENABLED, DEFAULT_AUTOPILOT_ENABLED, rowView("row_autopilot")).note = "the preview bird already flies itself";
-        toggle(PREF_JETPACK_MODE_ENABLED, DEFAULT_JETPACK_MODE_ENABLED, rowView("row_jetpack_mode"));
-        drunkMode = toggle(PREF_DRUNK_MODE_ENABLED, DEFAULT_DRUNK_MODE_ENABLED, rowView("row_drunk_mode"));
+                row("row_extra_lives"));
+        toggle(PREF_AUTOPILOT_ENABLED, DEFAULT_AUTOPILOT_ENABLED, row("row_autopilot")).note = "the preview bird already flies itself";
+        toggle(PREF_JETPACK_MODE_ENABLED, DEFAULT_JETPACK_MODE_ENABLED, row("row_jetpack_mode"));
+        drunkMode = toggle(PREF_DRUNK_MODE_ENABLED, DEFAULT_DRUNK_MODE_ENABLED, row("row_drunk_mode"));
         drunkStrength = times(PREF_DRUNK_MODE_STRENGTH, DEFAULT_DRUNK_MODE_STRENGTH, 0f, 3f, 0f, 10f,
-                rowView("row_drunk_mode_strength"));
-        toggle(PREF_UPSIDE_DOWN_ENABLED, DEFAULT_UPSIDE_DOWN_ENABLED, rowView("row_upside_down"));
-        toggle(PREF_REVERSE_PIPES_ENABLED, DEFAULT_REVERSE_PIPES_ENABLED, rowView("row_reverse_pipes"));
+                row("row_drunk_mode_strength"));
+        toggle(PREF_UPSIDE_DOWN_ENABLED, DEFAULT_UPSIDE_DOWN_ENABLED, row("row_upside_down"));
+        toggle(PREF_REVERSE_PIPES_ENABLED, DEFAULT_REVERSE_PIPES_ENABLED, row("row_reverse_pipes"));
 
         fixedStep.randomizable = false;
-        sound = toggle(PREF_SOUND_ENABLED, DEFAULT_SOUND_ENABLED, rowView("row_sound"));
+        sound = toggle(PREF_SOUND_ENABLED, DEFAULT_SOUND_ENABLED, row("row_sound"));
         sound.note = "heard in the game";
         sound.randomizable = false;
         volume(PREF_SOUND_VOLUME, DEFAULT_SOUND_VOLUME, "row_sound_volume");
         volume(PREF_WEATHER_VOLUME, DEFAULT_WEATHER_VOLUME, "row_weather_volume");
-        vibration = toggle(PREF_HAPTIC_FEEDBACK_ENABLED, DEFAULT_HAPTIC_FEEDBACK_ENABLED, rowView("row_haptic_feedback"));
+        vibration = toggle(PREF_HAPTIC_FEEDBACK_ENABLED, DEFAULT_HAPTIC_FEEDBACK_ENABLED, row("row_haptic_feedback"));
         vibration.note = "felt in the game";
         vibration.randomizable = false;
-        ChoiceSetting hapticStrength = new ChoiceSetting(PREF_HAPTIC_STRENGTH, DEFAULT_HAPTIC_STRENGTH, rowView("row_haptic_strength"),
+        ChoiceSetting hapticStrength = new ChoiceSetting(PREF_HAPTIC_STRENGTH, DEFAULT_HAPTIC_STRENGTH, row("row_haptic_strength"),
                 new int[]{0, 1, 2}, new int[]{COLOR_SKY, COLOR_PRIMARY, 0xFFFC7858}, null);
         hapticStrength.randomizable = false;
-        toggle(PREF_HAPTIC_FLAP, DEFAULT_HAPTIC_FLAP, rowView("row_haptic_flap")).randomizable = false;
-        toggle(PREF_HAPTIC_SCORE, DEFAULT_HAPTIC_SCORE, rowView("row_haptic_score")).randomizable = false;
-        toggle(PREF_HAPTIC_CRASH, DEFAULT_HAPTIC_CRASH, rowView("row_haptic_crash")).randomizable = false;
-        toggle(PREF_HAPTIC_BEST, DEFAULT_HAPTIC_BEST, rowView("row_haptic_best")).randomizable = false;
-        toggle(PREF_HAPTIC_MENUS, DEFAULT_HAPTIC_MENUS, rowView("row_haptic_menus")).randomizable = false;
-        toggle(PREF_PAUSE_BUTTON_ENABLED, DEFAULT_PAUSE_BUTTON_ENABLED, rowView("row_pause_button")).randomizable = false;
-        ToggleSetting autoPause = toggle(PREF_AUTO_PAUSE_ENABLED, DEFAULT_AUTO_PAUSE_ENABLED, rowView("row_auto_pause"));
+        toggle(PREF_HAPTIC_FLAP, DEFAULT_HAPTIC_FLAP, row("row_haptic_flap")).randomizable = false;
+        toggle(PREF_HAPTIC_SCORE, DEFAULT_HAPTIC_SCORE, row("row_haptic_score")).randomizable = false;
+        toggle(PREF_HAPTIC_CRASH, DEFAULT_HAPTIC_CRASH, row("row_haptic_crash")).randomizable = false;
+        toggle(PREF_HAPTIC_BEST, DEFAULT_HAPTIC_BEST, row("row_haptic_best")).randomizable = false;
+        toggle(PREF_HAPTIC_MENUS, DEFAULT_HAPTIC_MENUS, row("row_haptic_menus")).randomizable = false;
+        toggle(PREF_PAUSE_BUTTON_ENABLED, DEFAULT_PAUSE_BUTTON_ENABLED, row("row_pause_button")).randomizable = false;
+        ToggleSetting autoPause = toggle(PREF_AUTO_PAUSE_ENABLED, DEFAULT_AUTO_PAUSE_ENABLED, row("row_auto_pause"));
         autoPause.note = "applies in the game";
         autoPause.randomizable = false;
-        toggle(PREF_HIDE_SETTINGS_ICON, DEFAULT_HIDE_SETTINGS_ICON, rowView("row_hide_settings_icon")).randomizable = false;
-        toggle(PREF_SHOW_GET_READY, DEFAULT_SHOW_GET_READY, rowView("row_show_get_ready")).randomizable = false;
-        toggle(PREF_SHOW_TAP_GUIDE, DEFAULT_SHOW_TAP_GUIDE, rowView("row_show_tap_guide")).randomizable = false;
-        toggle(PREF_SHOW_SCORE, DEFAULT_SHOW_SCORE, rowView("row_show_score")).randomizable = false;
-        ToggleSetting classicMenu = toggle(PREF_CLASSIC_MENU_ENABLED, DEFAULT_CLASSIC_MENU_ENABLED, rowView("row_classic_menu"));
+        toggle(PREF_HIDE_SETTINGS_ICON, DEFAULT_HIDE_SETTINGS_ICON, row("row_hide_settings_icon")).randomizable = false;
+        toggle(PREF_SHOW_GET_READY, DEFAULT_SHOW_GET_READY, row("row_show_get_ready")).randomizable = false;
+        toggle(PREF_SHOW_TAP_GUIDE, DEFAULT_SHOW_TAP_GUIDE, row("row_show_tap_guide")).randomizable = false;
+        toggle(PREF_SHOW_SCORE, DEFAULT_SHOW_SCORE, row("row_show_score")).randomizable = false;
+        toggle(PREF_HOME_BUTTON, false, row("row_home_button"));
+        toggle(PREF_SCENERY, false, row("row_scenery"));
+        toggle(PREF_SCENERY_MAPS, false, row("row_scenery_maps"));
+        toggle(PREF_EXTRA_SOUNDS, true, row("row_extra_sounds"));
+        toggle(PREF_CUSTOM_SKINS, true, row("row_custom_skins"));
+        ToggleSetting classicMenu = toggle(PREF_CLASSIC_MENU_ENABLED, DEFAULT_CLASSIC_MENU_ENABLED, row("row_classic_menu"));
         classicMenu.note = "shown on the home and score screens";
         classicMenu.randomizable = false;
-        ToggleSetting showFps = toggle(PREF_SHOW_FPS, DEFAULT_SHOW_FPS, rowView("row_show_fps"));
+        ToggleSetting showFps = toggle(PREF_SHOW_FPS, DEFAULT_SHOW_FPS, row("row_show_fps"));
         showFps.note = "shown in the game";
         showFps.randomizable = false;
-        toggle(PREF_SHOW_HITBOXES, DEFAULT_SHOW_HITBOXES, rowView("row_show_hitboxes")).randomizable = false;
-        keyboard = toggle(PREF_KEYBOARD_ENABLED, DEFAULT_KEYBOARD_ENABLED, rowView("row_keyboard"));
+        toggle(PREF_SHOW_HITBOXES, DEFAULT_SHOW_HITBOXES, row("row_show_hitboxes")).randomizable = false;
+        keyboard = toggle(PREF_KEYBOARD_ENABLED, DEFAULT_KEYBOARD_ENABLED, row("row_keyboard"));
         keyboard.note = "used in the game";
         keyboard.randomizable = false;
-        new KeySetting(PREF_KEY_FLAP, DEFAULT_KEY_FLAP, rowView("row_key_flap"));
-        new KeySetting(PREF_KEY_FLAP_ALT, DEFAULT_KEY_FLAP_ALT, rowView("row_key_flap_alt"));
-        new KeySetting(PREF_KEY_PAUSE, DEFAULT_KEY_PAUSE, rowView("row_key_pause"));
-        new KeySetting(PREF_KEY_PLAY, DEFAULT_KEY_PLAY, rowView("row_key_play"));
-        new KeySetting(PREF_KEY_SETTINGS, DEFAULT_KEY_SETTINGS, rowView("row_key_settings"));
-        ToggleSetting rightClick = toggle(PREF_RIGHT_CLICK_PAUSES, DEFAULT_RIGHT_CLICK_PAUSES, rowView("row_right_click_pause"));
+        new KeySetting(PREF_KEY_FLAP, DEFAULT_KEY_FLAP, row("row_key_flap"));
+        new KeySetting(PREF_KEY_FLAP_ALT, DEFAULT_KEY_FLAP_ALT, row("row_key_flap_alt"));
+        new KeySetting(PREF_KEY_PAUSE, DEFAULT_KEY_PAUSE, row("row_key_pause"));
+        new KeySetting(PREF_KEY_PLAY, DEFAULT_KEY_PLAY, row("row_key_play"));
+        new KeySetting(PREF_KEY_SETTINGS, DEFAULT_KEY_SETTINGS, row("row_key_settings"));
+        ToggleSetting rightClick = toggle(PREF_RIGHT_CLICK_PAUSES, DEFAULT_RIGHT_CLICK_PAUSES, row("row_right_click_pause"));
         rightClick.note = "used in the game";
         rightClick.randomizable = false;
-        ToggleSetting hideCursor = toggle(PREF_HIDE_CURSOR, DEFAULT_HIDE_CURSOR, rowView("row_hide_cursor"));
+        ToggleSetting hideCursor = toggle(PREF_HIDE_CURSOR, DEFAULT_HIDE_CURSOR, row("row_hide_cursor"));
         hideCursor.note = "used in the game";
         hideCursor.randomizable = false;
-        ToggleSetting autoPost = toggle(PREF_BOARD_AUTO_POST, DEFAULT_BOARD_AUTO_POST, rowView("row_board_auto_post"));
+        ToggleSetting autoPost = toggle(PREF_BOARD_AUTO_POST, DEFAULT_BOARD_AUTO_POST, row("row_board_auto_post"));
         autoPost.note = "used in the game";
         autoPost.randomizable = false;
-        ToggleSetting showCoins = toggle(PREF_SHOW_COINS, DEFAULT_SHOW_COINS, rowView("row_show_coins"));
+        toggle(PREF_SHOW_VERSUS, true, row("row_show_versus"));
+        ToggleSetting showCoins = toggle(PREF_SHOW_COINS, DEFAULT_SHOW_COINS, row("row_show_coins"));
         showCoins.note = "used in the game";
         showCoins.randomizable = false;
-        ToggleSetting menuBlur = toggle(PREF_MENU_BLUR, DEFAULT_MENU_BLUR, rowView("row_menu_blur"));
+        ToggleSetting menuBlur = toggle(PREF_MENU_BLUR, DEFAULT_MENU_BLUR, row("row_menu_blur"));
         menuBlur.note = "used in the game";
         menuBlur.randomizable = false;
-        ToggleSetting lights = toggle(PREF_LIGHTS, DEFAULT_LIGHTS, rowView("row_enhanced_graphics"));
+        ToggleSetting lights = toggle(PREF_LIGHTS, DEFAULT_LIGHTS, row("row_enhanced_graphics"));
         lights.randomizable = false;
-        ChoiceSetting lightQuality = new ChoiceSetting(PREF_LIGHT_QUALITY, 0, rowView("row_light_quality"),
-                new int[]{0, 1, 2, 3}, new int[]{COLOR_PRIMARY, COLOR_SKY, 0xFF9C8CFF, 0xFF9BE15D}, null);
-        ToggleSetting lightMenus = toggle(PREF_LIGHT_MENUS, true, rowView("row_light_menus"));
-        ChoiceSetting lightColor = new ChoiceSetting(PREF_LIGHT_COLOR, 0, rowView("row_light_color"),
+        ChoiceSetting lightQuality = new ChoiceSetting(PREF_LIGHT_QUALITY, 0, row("row_light_quality"),
+                new int[]{0, 4, 1, 2, 3}, new int[]{COLOR_PRIMARY, 0xFFFF8A65, COLOR_SKY, 0xFF9C8CFF, 0xFF9BE15D}, null);
+        ToggleSetting lightMenus = toggle(PREF_LIGHT_MENUS, true, row("row_light_menus"));
+        ChoiceSetting lightColor = new ChoiceSetting(PREF_LIGHT_COLOR, 0, row("row_light_color"),
                 new int[]{0, 1, 2, 3, 4, 5}, new int[]{COLOR_SKY, 0xFF9BE15D, 0xFF9C8CFF, COLOR_PRIMARY, 0xFF7DB4FF, 0xFFD5D9E4}, null);
-        NumberSetting warmth = whole(PREF_LIGHT_WARMTH, 0, -100, 100, 5, -100, 100, UNIT_PERCENT, rowView("row_light_warmth"));
+        NumberSetting warmth = whole(PREF_LIGHT_WARMTH, 0, -100, 100, 5, -100, 100, UNIT_PERCENT, row("row_light_warmth"));
         warmth.zeroLabel = "Neutral";
         lookSettings.addAll(Arrays.asList(lightColor, warmth,
-                times(PREF_LIGHT_POWER, 1f, 0.2f, 1.8f, 0.2f, 1.8f, rowView("row_light_power")),
-                times(PREF_LIGHT_SUN, 1f, 0f, 2f, 0f, 2f, rowView("row_light_sun")),
-                times(PREF_LIGHT_SUN_SIZE, 1f, 0.4f, 2.5f, 0.4f, 2.5f, rowView("row_light_sun_size")),
-                times(PREF_LIGHT_RAYS, 1f, 0f, 2f, 0f, 2f, rowView("row_light_rays")),
-                times(PREF_LIGHT_GLOW, 1f, 0f, 2f, 0f, 2f, rowView("row_light_glow")),
-                times(PREF_LIGHT_SHADOWS, 1f, 0f, 1.6f, 0f, 1.6f, rowView("row_light_shadows")),
-                times(PREF_LIGHT_SATURATION, 1f, 0f, 2f, 0f, 2f, rowView("row_light_saturation")),
-                times(PREF_LIGHT_CONTRAST, 1f, 0f, 2f, 0f, 2f, rowView("row_light_contrast")),
-                times(PREF_LIGHT_VIGNETTE, 1f, 0f, 2f, 0f, 2f, rowView("row_light_vignette")),
-                times(PREF_LIGHT_DEPTH, 1f, 0f, 1.6f, 0f, 1.6f, rowView("row_light_depth")),
-                times(PREF_LIGHT_HAZE, 1f, 0f, 2f, 0f, 2f, rowView("row_light_haze")),
-                times(PREF_LIGHT_REFLECT, 1f, 0f, 2f, 0f, 2f, rowView("row_light_reflect")),
-                times(PREF_LIGHT_DUST, 1f, 0f, 2f, 0f, 2f, rowView("row_light_dust")),
-                times(PREF_LIGHT_CLOUDS, 1f, 0f, 2f, 0f, 2f, rowView("row_light_clouds")),
-                times(PREF_LIGHT_FLASH, 1f, 0f, 2f, 0f, 2f, rowView("row_light_flash")),
-                times(PREF_LIGHT_RAIN, 1f, 0.2f, 2f, 0.2f, 2f, rowView("row_light_rain")),
-                toggle(PREF_LIGHT_DROPS, true, rowView("row_light_drops"))));
+                times(PREF_LIGHT_POWER, 1f, 0.2f, 1.8f, 0.2f, 1.8f, row("row_light_power")),
+                times(PREF_LIGHT_SUN, 1f, 0f, 2f, 0f, 2f, row("row_light_sun")),
+                times(PREF_LIGHT_SUN_SIZE, 1f, 0.4f, 2.5f, 0.4f, 2.5f, row("row_light_sun_size")),
+                times(PREF_LIGHT_RAYS, 1f, 0f, 2f, 0f, 2f, row("row_light_rays")),
+                times(PREF_LIGHT_GLOW, 1f, 0f, 2f, 0f, 2f, row("row_light_glow")),
+                times(PREF_LIGHT_SHADOWS, 1f, 0f, 1.6f, 0f, 1.6f, row("row_light_shadows")),
+                times(PREF_LIGHT_SATURATION, 1f, 0f, 2f, 0f, 2f, row("row_light_saturation")),
+                times(PREF_LIGHT_CONTRAST, 1f, 0f, 2f, 0f, 2f, row("row_light_contrast")),
+                times(PREF_LIGHT_VIGNETTE, 1f, 0f, 2f, 0f, 2f, row("row_light_vignette")),
+                times(PREF_LIGHT_DEPTH, 1f, 0f, 1.6f, 0f, 1.6f, row("row_light_depth")),
+                times(PREF_LIGHT_HAZE, 1f, 0f, 2f, 0f, 2f, row("row_light_haze")),
+                times(PREF_LIGHT_REFLECT, 1f, 0f, 2f, 0f, 2f, row("row_light_reflect")),
+                times(PREF_LIGHT_DUST, 1f, 0f, 2f, 0f, 2f, row("row_light_dust")),
+                times(PREF_LIGHT_CLOUDS, 1f, 0f, 2f, 0f, 2f, row("row_light_clouds")),
+                times(PREF_LIGHT_FLASH, 1f, 0f, 2f, 0f, 2f, row("row_light_flash")),
+                times(PREF_LIGHT_RAIN, 1f, 0.2f, 2f, 0.2f, 2f, row("row_light_rain")),
+                toggle(PREF_LIGHT_DROPS, true, row("row_light_drops"))));
         List<Setting> lightRows = new ArrayList<>(lookSettings);
         lightRows.add(lightQuality);
         lightRows.add(lightMenus);
-        for (Setting lightRow : lightRows) lightRowViews.add(lightRow.row);
         for (Setting lightRow : lightRows) {
             lightRow.randomizable = false;
         }
         lightQuality.note = "used in the game";
         lightMenus.note = "used in the game";
-        ToggleSetting dailyChallenges = toggle(PREF_DAILY_CHALLENGES, DEFAULT_DAILY_CHALLENGES, rowView("row_daily_challenges"));
+        ToggleSetting dailyChallenges = toggle(PREF_DAILY_CHALLENGES, DEFAULT_DAILY_CHALLENGES, row("row_daily_challenges"));
         dailyChallenges.note = "used in the game";
         dailyChallenges.randomizable = false;
-        ToggleSetting showStatus = toggle(PREF_BOARD_SHOW_STATUS, DEFAULT_BOARD_SHOW_STATUS, rowView("row_board_show_status"));
+        ToggleSetting showStatus = toggle(PREF_BOARD_SHOW_STATUS, DEFAULT_BOARD_SHOW_STATUS, row("row_board_show_status"));
         showStatus.note = "used in the game";
         showStatus.randomizable = false;
-        ToggleSetting boardStyles = toggle(PREF_BOARD_STYLES, DEFAULT_BOARD_STYLES, rowView("row_board_styles"));
+        ToggleSetting boardStyles = toggle(PREF_BOARD_STYLES, DEFAULT_BOARD_STYLES, row("row_board_styles"));
         boardStyles.note = "used in the game";
         boardStyles.randomizable = false;
         for (String[] shown : new String[][] {{PREF_PROFILE_DEVICE, "row_profile_device"}, {PREF_PROFILE_ANDROID, "row_profile_android"}, {PREF_PROFILE_SEEN, "row_profile_seen"}}) {
-            ToggleSetting part = toggle(shown[0], true, rowView(shown[1]));
+            ToggleSetting part = toggle(shown[0], true, row(shown[1]));
             part.note = "used on your profile";
             part.randomizable = false;
         }
-        ToggleSetting openOnBest = toggle(PREF_BOARD_OPEN_ON_BEST, DEFAULT_BOARD_OPEN_ON_BEST, rowView("row_board_open_on_best"));
+        ToggleSetting openOnBest = toggle(PREF_BOARD_OPEN_ON_BEST, DEFAULT_BOARD_OPEN_ON_BEST, row("row_board_open_on_best"));
         openOnBest.note = "used in the game";
         openOnBest.randomizable = false;
-        ChoiceSetting boardTab = new ChoiceSetting(PREF_BOARD_TAB, DEFAULT_BOARD_TAB, rowView("row_board_tab"),
+        ChoiceSetting boardTab = new ChoiceSetting(PREF_BOARD_TAB, DEFAULT_BOARD_TAB, row("row_board_tab"),
                 new int[]{1, 0}, new int[]{COLOR_SKY, COLOR_PRIMARY}, null);
         boardTab.randomizable = false;
-        ChoiceSetting stepRate = new ChoiceSetting(PREF_FIXED_STEP_RATE, DEFAULT_FIXED_STEP_RATE, rowView("row_fixed_step_rate"),
+        ChoiceSetting stepRate = new ChoiceSetting(PREF_FIXED_STEP_RATE, DEFAULT_FIXED_STEP_RATE, row("row_fixed_step_rate"),
                 STEP_RATES, new int[]{COLOR_SKY, COLOR_PRIMARY, 0xFF9C8CFF}, null);
         stepRate.randomizable = false;
-        ChoiceSetting stepTiming = new ChoiceSetting(PREF_FIXED_STEP_TIMING, DEFAULT_FIXED_STEP_TIMING, rowView("row_fixed_step_timing"),
+        ChoiceSetting stepTiming = new ChoiceSetting(PREF_FIXED_STEP_TIMING, DEFAULT_FIXED_STEP_TIMING, row("row_fixed_step_timing"),
                 new int[]{STEP_TIMING_SMOOTH, STEP_TIMING_ORIGINAL}, new int[]{COLOR_PRIMARY, COLOR_SKY}, null);
         stepTiming.randomizable = false;
-        ChoiceSetting frameLimit = new ChoiceSetting(PREF_FRAME_RATE_LIMIT, DEFAULT_FRAME_RATE_LIMIT, rowView("row_frame_rate_limit"),
+        ChoiceSetting frameLimit = new ChoiceSetting(PREF_FRAME_RATE_LIMIT, DEFAULT_FRAME_RATE_LIMIT, row("row_frame_rate_limit"),
                 FRAME_LIMITS, new int[]{COLOR_PRIMARY, 0xFFFC7858, COLOR_SKY, 0xFF9C8CFF, 0xFF9BE15D}, null);
         frameLimit.randomizable = false;
         frameLimit.note = "used in the game";
-        ChoiceSetting boardSize = new ChoiceSetting(PREF_BOARD_SIZE, DEFAULT_BOARD_SIZE, rowView("row_board_size"),
+        ChoiceSetting boardSize = new ChoiceSetting(PREF_BOARD_SIZE, DEFAULT_BOARD_SIZE, row("row_board_size"),
                 new int[]{0, 1, 2, 3}, new int[]{COLOR_PRIMARY, COLOR_SKY, 0xFF9C8CFF, 0xFF9BE15D}, null);
         boardSize.randomizable = false;
         boardSize.note = "used in the game";
-        ToggleSetting replayEnabled = toggle(PREF_REPLAY_ENABLED, DEFAULT_REPLAY_ENABLED, rowView("row_replay_enabled"));
+        ToggleSetting replayEnabled = toggle(PREF_REPLAY_ENABLED, DEFAULT_REPLAY_ENABLED, row("row_replay_enabled"));
         replayEnabled.note = "used in the game";
         replayEnabled.randomizable = false;
-        ChoiceSetting replayMode = new ChoiceSetting(PREF_REPLAY_MODE, DEFAULT_REPLAY_MODE, rowView("row_replay_mode"),
+        ChoiceSetting replayMode = new ChoiceSetting(PREF_REPLAY_MODE, DEFAULT_REPLAY_MODE, row("row_replay_mode"),
                 new int[]{REPLAY_MODE_RECENT, REPLAY_MODE_BEST}, new int[]{COLOR_SKY, COLOR_PRIMARY}, null);
         replayMode.randomizable = false;
-        ChoiceSetting replayKeep = new ChoiceSetting(PREF_REPLAY_KEEP, DEFAULT_REPLAY_KEEP, rowView("row_replay_keep"),
+        ChoiceSetting replayKeep = new ChoiceSetting(PREF_REPLAY_KEEP, DEFAULT_REPLAY_KEEP, row("row_replay_keep"),
                 REPLAY_KEEPS, new int[]{COLOR_SKY, COLOR_PRIMARY, 0xFF9C8CFF, 0xFF9BE15D}, null);
         replayKeep.randomizable = false;
-        ChoiceSetting replayResolution = new ChoiceSetting(PREF_REPLAY_RESOLUTION, DEFAULT_REPLAY_RESOLUTION, rowView("row_replay_resolution"),
+        ChoiceSetting replayResolution = new ChoiceSetting(PREF_REPLAY_RESOLUTION, DEFAULT_REPLAY_RESOLUTION, row("row_replay_resolution"),
                 new int[]{REPLAY_RESOLUTION_ORIGINAL, REPLAY_RESOLUTION_1080, REPLAY_RESOLUTION_720}, new int[]{COLOR_PRIMARY, COLOR_SKY, 0xFF9C8CFF}, null);
         replayResolution.randomizable = false;
-        ChoiceSetting replayFps = new ChoiceSetting(PREF_REPLAY_FPS, DEFAULT_REPLAY_FPS, rowView("row_replay_fps"),
+        ChoiceSetting replayFps = new ChoiceSetting(PREF_REPLAY_FPS, DEFAULT_REPLAY_FPS, row("row_replay_fps"),
                 REPLAY_FPS_CHOICES, new int[]{COLOR_SKY, COLOR_PRIMARY}, null);
         replayFps.randomizable = false;
-        ChoiceSetting replayQuality = new ChoiceSetting(PREF_REPLAY_QUALITY, DEFAULT_REPLAY_QUALITY, rowView("row_replay_quality"),
+        ChoiceSetting replayQuality = new ChoiceSetting(PREF_REPLAY_QUALITY, DEFAULT_REPLAY_QUALITY, row("row_replay_quality"),
                 new int[]{0, 1, 2}, new int[]{COLOR_SKY, COLOR_PRIMARY, 0xFF9C8CFF}, null);
         replayQuality.randomizable = false;
-        ToggleSetting replaySound = toggle(PREF_REPLAY_SOUND, DEFAULT_REPLAY_SOUND, rowView("row_replay_sound"));
+        ToggleSetting replaySound = toggle(PREF_REPLAY_SOUND, DEFAULT_REPLAY_SOUND, row("row_replay_sound"));
         replaySound.randomizable = false;
-        toggle(PREF_REPLAY_CREDIT, DEFAULT_REPLAY_CREDIT, rowView("row_replay_credit")).randomizable = false;
-        rowView("button_replays").setOnClickListener(v -> openReplays());
-        rowView("button_replays_quick").setOnClickListener(v -> openReplays());
-        rowView("button_board_rules").setOnClickListener(v -> showScoreRules());
-        rowView("button_board_bio").setOnClickListener(v -> showBioDialog());
-        rowView("button_board_name").setOnClickListener(v -> showNameDialog(this, Leaderboard.name(prefs), false, (name, result) ->
-                Leaderboard.setName(this, name, this::runOnUiThread, (status, error) -> {
-                    result.done(error);
-                    refreshBoardName();
-                    refreshAbout();
-                    if (Leaderboard.OFFLINE.equals(status)) announce("Name saved. It will be checked when you're online", null, null);
-                })));
-    }
-
-    public interface NameResult {
-        void done(String error);
-    }
-
-    public interface NameSaver {
-        void save(String name, NameResult result);
-    }
-
-    private void showBioDialog() {
-        if (Leaderboard.name(prefs).isEmpty()) {
-            announce("Choose a leaderboard name first", null, null);
-            return;
-        }
-        Context themed = new ContextThemeWrapper(this, R.style.Theme_Material3Expressive_Dark_NoActionBar);
-        float density = getResources().getDisplayMetrics().density;
-        final TextInputLayout layout = new TextInputLayout(themed);
-        layout.setHint("About you");
-        layout.setCounterEnabled(true);
-        layout.setCounterMaxLength(Leaderboard.BIO_MAX);
-        layout.setHelperText("Keep it friendly. No links, numbers to call or real names");
-        layout.setEndIconMode(TextInputLayout.END_ICON_CLEAR_TEXT);
-        final TextInputEditText field = new TextInputEditText(layout.getContext());
-        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        field.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        field.setFilters(new InputFilter[] {new InputFilter.LengthFilter(Leaderboard.BIO_MAX)});
-        field.setText(Leaderboard.bio(prefs));
-        layout.addView(field, new LinearLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
-        styleNameField(layout, field, density);
-        FrameLayout box = new FrameLayout(themed);
-        int side = Math.round(24 * density);
-        box.setPadding(side, Math.round(8 * density), side, 0);
-        box.addView(layout, new FrameLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
-        final AlertDialog dialog = new MaterialAlertDialogBuilder(themed).setTitle("About you").setMessage("Shown when someone taps you on the leaderboard.")
-                .setView(box).setPositiveButton("Save", null).setNegativeButton("Cancel", null).create();
-        dialog.setOnShowListener(shown -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            final View save = v;
-            save.setEnabled(false);
-            Leaderboard.setBio(this, field.getText() == null ? "" : field.getText().toString(), this::runOnUiThread, (status, error) -> {
-                save.setEnabled(true);
-                if (error != null) {
-                    layout.setError(error);
-                    return;
-                }
-                dialog.dismiss();
-                refreshBoardName();
-            });
-        }));
-        dialog.show();
-    }
-
-    public static AlertDialog showNameDialog(Activity activity, String current, final boolean firstTime, final NameSaver saver) {
-        Context themed = new ContextThemeWrapper(activity, R.style.Theme_Material3Expressive_Dark_NoActionBar);
-        float density = activity.getResources().getDisplayMetrics().density;
-        final TextInputLayout layout = new TextInputLayout(themed);
-        layout.setHint("Name");
-        layout.setCounterEnabled(true);
-        layout.setCounterMaxLength(Leaderboard.NAME_MAX);
-        layout.setHelperText("Letters, numbers, spaces and _");
-        layout.setEndIconMode(TextInputLayout.END_ICON_CLEAR_TEXT);
-        final TextInputEditText field = new TextInputEditText(layout.getContext());
-        field.setSingleLine(true);
-        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_PERSON_NAME);
-        field.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        field.setFilters(new InputFilter[] {new InputFilter.LengthFilter(Leaderboard.NAME_MAX)});
-        if (current != null && !current.isEmpty()) {
-            field.setText(current);
-            field.setSelection(field.getText() == null ? 0 : field.getText().length());
-        }
-        layout.addView(field, new LinearLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
-        styleNameField(layout, field, density);
-        FrameLayout box = new FrameLayout(themed);
-        int side = Math.round(24 * density);
-        box.setPadding(side, Math.round(8 * density), side, 0);
-        box.addView(layout, new FrameLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
-        String message = firstTime
-                ? "This name appears on the online leaderboard next to your scores.\n\nFair rounds are posted automatically when you're online, "
-                + "along with an anonymous ID. Your profile also shows your device, Android version and when you last played. You can turn any of that off "
-                + "in Settings > Leaderboard, or remove your entry in Settings > About."
-                : "Shown on the online leaderboard next to your scores.";
-        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(themed)
-                .setTitle(firstTime ? "Choose your name" : "Leaderboard name")
-                .setMessage(message)
-                .setView(box)
-                .setPositiveButton(firstTime ? "Let's go" : "Save", null);
-        if (!firstTime) builder.setNegativeButton("Cancel", null);
-        final AlertDialog dialog = builder.create();
-        dialog.setCancelable(!firstTime);
-        dialog.setCanceledOnTouchOutside(!firstTime);
-        final boolean[] busy = new boolean[1];
-        final Runnable submit = () -> {
-            if (busy[0]) return;
-            String name = Leaderboard.cleanName(field.getText() == null ? "" : field.getText().toString());
-            if (name.isEmpty()) {
-                layout.setError("Use at least one letter or number");
-                return;
-            }
-            busy[0] = true;
-            layout.setError(null);
-            layout.setHelperText("Checking...");
-            Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            if (positive != null) positive.setEnabled(false);
-            saver.save(name, error -> {
-                busy[0] = false;
-                layout.setHelperText("Letters, numbers, spaces and _");
-                if (error == null) {
-                    dialog.dismiss();
-                    return;
-                }
-                layout.setError(error);
-                Button again = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-                if (again != null) again.setEnabled(true);
-            });
-        };
-        field.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence text, int start, int count, int after) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence text, int start, int before, int count) {
-            }
-
-            @Override
-            public void afterTextChanged(Editable text) {
-                if (busy[0]) return;
-                boolean valid = !Leaderboard.cleanName(text.toString()).isEmpty();
-                layout.setError(valid || text.length() == 0 ? null : "Use at least one letter or number");
-                Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-                if (positive != null) positive.setEnabled(valid);
-            }
-        });
-        field.setOnEditorActionListener((view, action, event) -> {
-            if (action != EditorInfo.IME_ACTION_DONE) return false;
-            submit.run();
-            return true;
-        });
-        dialog.setOnShowListener(shown -> {
-            int[][] states = {{-android.R.attr.state_enabled}, {}};
-            ColorStateList buttonText = new ColorStateList(states, new int[] {0x61E8ECF6, COLOR_PRIMARY});
-            for (int type : new int[] {AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE}) {
-                Button button = dialog.getButton(type);
-                if (button == null) continue;
-                button.setTextColor(buttonText);
-                if (button instanceof MaterialButton) ((MaterialButton) button).setRippleColor(ColorStateList.valueOf(COLOR_PRIMARY_RIPPLE));
-            }
-            Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            if (positive != null) {
-                positive.setOnClickListener(view -> submit.run());
-                positive.setEnabled(!Leaderboard.cleanName(field.getText() == null ? "" : field.getText().toString()).isEmpty());
-            }
-            field.requestFocus();
-        });
-        if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
-        dialog.show();
-        return dialog;
-    }
-
-    private static void styleNameField(TextInputLayout layout, TextInputEditText field, float density) {
-        int[][] focus = {{android.R.attr.state_focused}, {}};
-        layout.setBoxBackgroundColor(COLOR_HIGH);
-        layout.setBoxStrokeColorStateList(new ColorStateList(focus, new int[] {COLOR_PRIMARY, COLOR_OUTLINE}));
-        layout.setHintTextColor(ColorStateList.valueOf(COLOR_PRIMARY));
-        layout.setDefaultHintTextColor(ColorStateList.valueOf(COLOR_ON_VARIANT));
-        layout.setHelperTextColor(ColorStateList.valueOf(COLOR_ON_VARIANT));
-        layout.setCounterTextColor(ColorStateList.valueOf(COLOR_ON_VARIANT));
-        layout.setEndIconTintList(ColorStateList.valueOf(COLOR_ON_VARIANT));
-        field.setTextColor(COLOR_ON);
-        field.setHighlightColor(COLOR_SELECTION);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            GradientDrawable cursor = new GradientDrawable();
-            cursor.setColor(COLOR_PRIMARY);
-            cursor.setSize(Math.max(1, Math.round(2 * density)), Math.round(20 * density));
-            field.setTextCursorDrawable(cursor);
-            field.setTextSelectHandle(tinted(field.getTextSelectHandle()));
-            field.setTextSelectHandleLeft(tinted(field.getTextSelectHandleLeft()));
-            field.setTextSelectHandleRight(tinted(field.getTextSelectHandleRight()));
-        }
-    }
-
-    private void refreshBoardName() {
-        TextView summary = summaries.get("button_board_name");
-        if (summary == null) return;
-        String name = Leaderboard.name(prefs);
-        summary.setText(name.isEmpty() ? "Not set" : Leaderboard.nameRefused(prefs) ? name + "  \u00B7  not allowed, choose another"
-                : Leaderboard.nameTaken(prefs) ? name + "  \u00B7  taken, choose another" : name);
-        TextView about = summaries.get("button_board_bio");
-        String bio = Leaderboard.bio(prefs);
-        if (about != null) about.setText(name.isEmpty() ? "Choose a leaderboard name first" : bio.isEmpty() ? "Say something for players who open your profile" : bio);
-        TextView rules = summaries.get("button_board_rules");
-        if (rules != null) rules.setText(leaderboardStatus());
-    }
-
-    private void showScoreRules() {
-        String message = "A round counts for the online leaderboard when:\n"
-                + "\u2022 every gameplay setting is at its default, or matches Classic feel exactly (shown with a CLASSIC label)\n"
-                + "\u2022 you're online when the round starts and when it ends\n"
-                + "\u2022 nothing in the game is changed or sped up while you play\n\n"
-                + "These never matter: colors, backgrounds, bird and pipe looks, sound, vibration, rain and snow, day and night, "
-                + "screen shake, motion blur, dimming, the crash flash, bird tilt, controls, the FPS counter, hitbox outlines, "
-                + "the starting height and Fixed 60 Hz physics. Classic feel also counts with Fixed 60 Hz physics or "
-                + "whole-pixel movement turned off.\n\n"
-                + "These stop scores from counting on the main leaderboards: Invincible mode, autopilot, extra lives, golden pipes, thunderstorm, and any change "
-                + "to gravity, flap strength, speed, pipes, bird size or hitbox, falling rules, scoring or the difficulty ramp, "
-                + "unless it matches Classic feel. Whole-pixel movement together with Fixed 60 Hz physics changes how the bird "
-                + "falls, so that pair only counts with Classic feel.\n\n"
-                + "Special modes have their own leaderboards: thunderstorm, upside down, dizzy bird, reverse pipes, speed ramp, fast pipes, "
-                + "shrinking gaps, tight gaps, close pipes, wide pipes, giant bird, tiny bird and moon gravity. Open the leaderboard, tap the "
-                + "top bar to pick one and tap PLAY THIS. Scores there show up once they are checked.\n\n"
-                + "Pausing is fine. Rounds played offline stay on this phone and are not posted later.\n\n"
-                + "Verified scores: when you post a new best, a recording of your taps is sent too. A checker replays it with the "
-                + "real game rules, and if it plays out to the same score, the score gets a purple check mark. The leaderboard "
-                + "shows verified scores first; tap UNVERIFIED to see every posted score. Checking usually takes a few "
-                + "minutes. Turning or resizing the screen during a round, or changing settings mid-round, means that round "
-                + "can't be checked.\n\n"
-                + "Right now: " + leaderboardStatus() + ".";
-        showDialog(new MaterialAlertDialogBuilder(this)
-                .setTitle("What counts as a real score")
-                .setMessage(message)
-                .setPositiveButton("Got it", null));
+        toggle(PREF_REPLAY_CREDIT, DEFAULT_REPLAY_CREDIT, row("row_replay_credit")).randomizable = false;
+        int[] plain = {COLOR_PRIMARY, COLOR_PRIMARY, COLOR_PRIMARY, COLOR_PRIMARY};
+        times(PREF_SCORE_SIZE, 1f, 0.5f, 2f, 0.4f, 3f, row("row_score_size")).randomizable = false;
+        whole(PREF_SCORE_HEIGHT, 15, 5, 40, 1, 4, 60, UNIT_PERCENT, row("row_score_height")).randomizable = false;
+        whole(PREF_SCORE_OPACITY, 100, 15, 100, 5, 10, 100, UNIT_PERCENT, row("row_score_opacity")).randomizable = false;
+        toggle(PREF_SHOW_BEST, false, row("row_show_best")).randomizable = false;
+        toggle(PREF_SHOW_CLOCK, false, row("row_show_clock")).randomizable = false;
+        new ChoiceSetting(PREF_PAUSE_SIDE, 1, row("row_pause_side"), new int[] {0, 1}, plain, null).randomizable = false;
+        times(PREF_PAUSE_SIZE, 1f, 0.6f, 2f, 0.5f, 2.5f, row("row_pause_size")).randomizable = false;
+        new ChoiceSetting(PREF_RESUME_COUNT, 0, row("row_resume_count"), new int[] {0, 1, 2, 3}, plain, null).randomizable = false;
+        toggle(PREF_RIVAL_NAMES, true, row("row_rival_names")).randomizable = false;
+        whole(PREF_RIVAL_FADE, 100, 10, 100, 5, 0, 100, UNIT_PERCENT, row("row_rival_fade")).randomizable = false;
+        toggle(PREF_RIVAL_CHAT, true, row("row_rival_chat")).randomizable = false;
+        volume(PREF_FLAP_VOLUME, 100, "row_flap_volume");
+        volume(PREF_POINT_VOLUME, 100, "row_point_volume");
+        volume(PREF_CRASH_VOLUME, 100, "row_crash_volume");
+        volume(PREF_EXTRA_VOLUME, 100, "row_extra_volume");
+        new ChoiceSetting(PREF_TEXT_SIZE, 1, row("row_text_size"), new int[] {0, 1, 2}, plain, null).randomizable = false;
+        toggle(PREF_CALM, false, row("row_calm")).randomizable = false;
+        loose = true;
+        int[] scenes = new int[SettingsPreviewView.SCENES.length];
+        for (int i = 0; i < scenes.length; i++) scenes[i] = i;
+        sceneSetting = new ChoiceSetting("scene", 0, row("row_light_scene"), scenes, scenes, null);
+        loose = false;
     }
 
     private void pair(String key, int defaultValue, String rowName) {
-        new ChoiceSetting(key, defaultValue, rowView(rowName), new int[]{0, 1}, new int[]{COLOR_SKY, COLOR_PRIMARY}, null);
+        new ChoiceSetting(key, defaultValue, row(rowName), new int[]{0, 1}, new int[]{COLOR_SKY, COLOR_PRIMARY}, null);
     }
 
     private void volume(String key, int defaultValue, String rowName) {
-        NumberSetting setting = whole(key, defaultValue, 0, 100, 5, 0, 100, UNIT_PERCENT, rowView(rowName));
+        NumberSetting setting = whole(key, defaultValue, 0, 100, 5, 0, 100, UNIT_PERCENT, row(rowName));
         setting.note = "heard in the game";
         setting.randomizable = false;
     }
 
-    private void medal(String key, int defaultValue, View rowId) {
+    private void medal(String key, int defaultValue, Spec rowId) {
         NumberSetting setting = whole(key, defaultValue, 0, 200, 5, 0, MAX_SCORE_VALUE, UNIT_SCORE, rowId);
         setting.note = "applies in the game";
         setting.randomizable = false;
     }
 
-    private ToggleSetting toggle(String key, boolean defaultValue, View rowId) {
+    private ToggleSetting toggle(String key, boolean defaultValue, Spec rowId) {
         return new ToggleSetting(key, defaultValue, rowId);
     }
 
     private NumberSetting times(String key, float defaultValue, float sliderMin, float sliderMax, float min, float max,
-                                View rowId) {
+                                Spec rowId) {
         return new NumberSetting(key, defaultValue, false, sliderMin, sliderMax, 0.05f, min, max, UNIT_TIMES, rowId);
     }
 
     private NumberSetting whole(String key, int defaultValue, int sliderMin, int sliderMax, int step, int min, int max, int unit,
-                                View rowId) {
+                                Spec rowId) {
         return new NumberSetting(key, defaultValue, true, sliderMin, sliderMax, step, min, max, unit, rowId);
     }
 
@@ -6411,20 +10130,12 @@ public class SettingsActivity extends AppCompatActivity {
         return setting instanceof ChoiceSetting ? ((ChoiceSetting) setting).value : 0;
     }
 
-    private View rowOf(String key) {
-        return settingsByKey.get(key).row;
-    }
-
     private void readAll(Map<String, ?> source) {
         for (Setting setting : settings) setting.read(source);
     }
 
     private void syncAllViews() {
-        for (Setting setting : settings) setting.syncView();
-        for (Setting twin : twins) {
-            twin.restore(twin.source.capture());
-            twin.syncView();
-        }
+        for (Setting setting : settings) setting.row.sync(true);
     }
 
     private Map<String, Object> snapshot() {
@@ -6477,13 +10188,13 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     private void onUserChange(Setting setting) {
-        if (setting.source != null) {
-            Setting origin = setting.source;
-            origin.restore(setting.capture());
-            origin.syncView();
-            setting = origin;
+        if (setting == sceneSetting) {
+            feel().play(Feel.TICK);
+            sceneNow = sceneSetting.value;
+            previewView.showScene(sceneNow);
+            return;
         }
-        syncTwin(setting);
+        if (setting.key.equals(PREF_CALM)) Flap.calm = flag(PREF_CALM);
         String extra = null;
         if (setting == weather && weather.value == WEATHER_STORM && !screenShake.value) {
             screenShake.value = true;
@@ -6518,12 +10229,67 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         scheduleSave(setting);
+        remember(setting);
         refreshDependencies(true, false);
         pushPreview();
         playDemo(setting);
+        if (setting.key.equals(PREF_TEXT_SIZE)) resize();
 
         String note = extra != null ? extra : setting.note;
         showCaption(setting.label + ": " + setting.describe() + (note != null ? " (" + note + ")" : ""));
+    }
+
+    private boolean previewQueued;
+    private Setting slid;
+
+    private void onUserSlide(Setting setting) {
+        slid = setting;
+        scheduleSave(setting);
+        if (!previewQueued) {
+            previewQueued = true;
+            root.postOnAnimation(() -> {
+                previewQueued = false;
+                pushPreview();
+            });
+        }
+        playDemo(setting);
+        showCaption(setting.label + ": " + setting.describe() + (setting.note != null ? " (" + setting.note + ")" : ""));
+    }
+
+    private void settle() {
+        if (slid == null) return;
+        remember(slid);
+        slid = null;
+        syncFeel();
+        refreshDependencies(true, false);
+        pushPreview();
+    }
+
+    private void resize() {
+        textScale = textScales[Math.max(0, Math.min(2, option(PREF_TEXT_SIZE)))];
+        for (Spec spec : allSpecs) for (Row row : spec.rows) row.stale();
+        PageView from = showing;
+        int at = from == null ? 0 : from.getScrollY();
+        stack.removeAllViews();
+        showing = null;
+        for (Page page : pageList) {
+            if (page == null || page.view == null) continue;
+            for (Spec spec : allSpecs) for (int i = spec.rows.size() - 1; i >= 0; i--) if (inside(spec.rows.get(i), page.view)) spec.rows.remove(i);
+            page.view = null;
+        }
+        changedRows.clear();
+        foundRows.clear();
+        searchPage = null;
+        lastTile = null;
+        buildHome();
+        int back = currentPage;
+        if (back == HOME || searching) {
+            goHome(0);
+            return;
+        }
+        openPage(back, 0, null);
+        final PageView now = showing;
+        now.post(() -> now.scrollTo(0, at));
     }
 
     private void playDemo(Setting setting) {
@@ -6549,107 +10315,6 @@ public class SettingsActivity extends AppCompatActivity {
         } else if (key.equals(PREF_PIPE_MOVE_TIER_2_SCORE)) {
             previewView.demo(SettingsPreviewView.DEMO_FAST_PIPES);
         }
-    }
-
-    private void refreshDependencies(boolean animate, boolean forceStyle) {
-        boolean storm = weather.value == WEATHER_STORM;
-        View[] rows = {
-                rowOf(PREF_INFINITE_FLAP_ENABLED),
-                rowOf(PREF_LIGHTNING_SCORES), rowOf(PREF_MEGA_STRIKE_SCORE),
-                rowOf(PREF_PIPE_MOVE_TIER_1_SCORE), rowOf(PREF_PIPE_MOVE_TIER_2_SCORE),
-                rowOf(PREF_GOLDEN_PIPE_CHANCE), rowOf(PREF_GOLDEN_PIPE_BONUS),
-                rowOf(PREF_SCREEN_SHAKE_STRENGTH), rowOf(PREF_MOTION_BLUR_STRENGTH), rowOf(PREF_DRUNK_MODE_STRENGTH),
-                rowOf(PREF_CRASH_FLASH_COLOR), rowOf(PREF_CRASH_FLASH_STRENGTH), rowOf(PREF_CRASH_FLASH_LENGTH),
-                rowOf(PREF_MAX_TILT_UP), rowOf(PREF_MAX_TILT_DOWN), rowOf(PREF_TILT_SPEED),
-                rowOf(PREF_WING_SPEED), rowOf(PREF_DAY_NIGHT_LENGTH), rowOf(PREF_CRASH_FLASH_FADE),
-                rowOf(PREF_PIXEL_STEPS_ENABLED), rowOf(PREF_TILT_STYLE),
-                rowOf(PREF_FIXED_STEP_RATE), rowOf(PREF_FIXED_STEP_TIMING),
-                rowOf(PREF_RAMP_TOP_SPEED), rowOf(PREF_RAMP_MIN_GAP),
-                rowOf(PREF_SOUND_VOLUME), rowOf(PREF_WEATHER_VOLUME),
-                rowOf(PREF_HAPTIC_STRENGTH), rowOf(PREF_HAPTIC_FLAP), rowOf(PREF_HAPTIC_SCORE),
-                rowOf(PREF_HAPTIC_CRASH), rowOf(PREF_HAPTIC_BEST), rowOf(PREF_HAPTIC_MENUS),
-                rowOf(PREF_KEY_FLAP), rowOf(PREF_KEY_FLAP_ALT), rowOf(PREF_KEY_PAUSE),
-                rowOf(PREF_KEY_PLAY), rowOf(PREF_KEY_SETTINGS),
-                rowOf(PREF_GOD_FALL_ENABLED), rowOf(PREF_GOD_FALL_SECONDS),
-                rowOf(PREF_REPLAY_MODE), rowOf(PREF_REPLAY_KEEP)};
-        boolean[] shown = {
-                wingAnimation.value,
-                storm, storm,
-                movingPipes.value, movingPipes.value,
-                goldenPipes.value, goldenPipes.value,
-                screenShake.value, motionBlur.value, drunkMode.value,
-                crashFlash.value, crashFlash.value, crashFlash.value,
-                birdTilt.value, birdTilt.value, birdTilt.value,
-                wingAnimation.value, dayNight.value, crashFlash.value,
-                fixedStep.value, birdTilt.value,
-                fixedStep.value, fixedStep.value,
-                number(PREF_SPEED_RAMP) > 0f, number(PREF_GAP_SHRINK) > 0f,
-                sound.value, sound.value,
-                vibration.value, vibration.value, vibration.value,
-                vibration.value, vibration.value, vibration.value,
-                keyboard.value, keyboard.value, keyboard.value,
-                keyboard.value, keyboard.value,
-                flag(PREF_NO_CLIP_ENABLED), flag(PREF_NO_CLIP_ENABLED) && flag(PREF_GOD_FALL_ENABLED),
-                flag(PREF_REPLAY_ENABLED), flag(PREF_REPLAY_ENABLED) && option(PREF_REPLAY_MODE) == REPLAY_MODE_RECENT};
-
-        if (shown.length != rows.length) shown = Arrays.copyOf(shown, rows.length);
-        int plainRows = rows.length;
-        rows = Arrays.copyOf(rows, plainRows + lightRowViews.size());
-        shown = Arrays.copyOf(shown, rows.length);
-        for (int i = plainRows; i < rows.length; i++) {
-            rows[i] = lightRowViews.get(i - plainRows);
-            shown[i] = flag(PREF_LIGHTS);
-        }
-
-        if (!twins.isEmpty()) {
-            List<View> allRows = new ArrayList<>(Arrays.asList(rows));
-            List<Boolean> allShown = new ArrayList<>();
-            for (boolean one : shown) allShown.add(one);
-            for (int i = 0; i < rows.length; i++) {
-                Setting owner = rowSettings.get(rows[i]);
-                if (owner != null && owner.twin != null) {
-                    allRows.add(owner.twin.row);
-                    allShown.add(shown[i]);
-                }
-            }
-            rows = allRows.toArray(new View[0]);
-            shown = new boolean[allShown.size()];
-            for (int i = 0; i < shown.length; i++) shown[i] = allShown.get(i);
-        }
-        boolean changed = false;
-        for (int i = 0; i < rows.length; i++) {
-            if (dependencyHidden.contains(rows[i]) == shown[i]) changed = true;
-        }
-        if (changed) {
-            for (int i = 0; i < rows.length; i++) {
-                if (shown[i]) dependencyHidden.remove(rows[i]);
-                else dependencyHidden.add(rows[i]);
-            }
-            if (searching) {
-                applySearch(searchQuery, false);
-            } else {
-                if (animate) TransitionManager.beginDelayedTransition(content, new AutoTransition().setDuration(180L));
-                for (int i = 0; i < rows.length; i++) rows[i].setVisibility(shown[i] ? View.VISIBLE : View.GONE);
-            }
-        }
-        if (changed || forceStyle) placeSections();
-        if ((changed || forceStyle) && !searching) styleAllGroups();
-        refreshLooks(animate);
-
-        background.setEnabled(!dayNight.value);
-        pipeColor.setEnabled(!randomPipeColors.value);
-        refreshClassicSummary();
-        refreshClassicTab();
-        refreshReset();
-    }
-
-    private void refreshClassicSummary() {
-        if (classicSummary == null) return;
-        Map<String, Object> current = snapshot();
-        applyClassicFeel();
-        boolean active = current.equals(snapshot());
-        restore(current);
-        classicSummary.setText(active ? "Active. " + CLASSIC_SUMMARY : CLASSIC_SUMMARY);
     }
 
     private void pushPreview() {
@@ -6734,8 +10399,10 @@ public class SettingsActivity extends AppCompatActivity {
         syncAllViews();
         unsaved.addAll(settings);
         flushSave();
-        refreshDependencies(false, true);
+        refreshDependencies(true, false);
         pushPreview();
+        refreshHome();
+        if (currentPage == P_CHANGED && !searching) openPage(P_CHANGED, 0, null);
     }
 
     private void applyBulkChange(Runnable change, final String message) {
@@ -6744,7 +10411,7 @@ public class SettingsActivity extends AppCompatActivity {
         changeSource = message;
         change.run();
         for (Setting setting : settings) {
-            if ((setting.key.startsWith("pref_profile_") || setting.key.startsWith("pref_reset_")) && before.get(setting.key) != null) setting.restore(before.get(setting.key));
+            if ((setting.key.startsWith("pref_profile_") || setting.key.startsWith("pref_reset_") || setting.key.equals(PREF_CALM) || setting.key.equals(PREF_TEXT_SIZE)) && before.get(setting.key) != null) setting.restore(before.get(setting.key));
         }
         afterBulkChange();
         announce(message, "Undo", v -> {
@@ -6752,62 +10419,8 @@ public class SettingsActivity extends AppCompatActivity {
             changeSource = "undo of: " + message;
             restore(before);
             afterBulkChange();
-            showCaption("Change undone");
+            announce("Undone", null, null);
         });
-    }
-
-    private void bindPresets() {
-        for (int i = 0; i < PROFILE_COUNT; i++) {
-            final int slot = i + 1;
-            slotSaveButtons[i].setOnClickListener(v -> onSaveSlot(slot));
-            slotLoadButtons[i].setOnClickListener(v -> onLoadSlot(slot));
-            slotClearButtons[i].setOnClickListener(v -> onClearSlot(slot));
-        }
-
-        View randomize = rowView("button_randomize_all");
-        randomize.setOnClickListener(v -> applyBulkChange(() -> {
-            for (Setting setting : settings) {
-                if (setting.randomizable) setting.randomize();
-            }
-        }, "Everything randomized"));
-
-        rowView("button_reset_all").setOnClickListener(v -> confirmReset());
-        rowView("button_reset_all_quick").setOnClickListener(v -> confirmReset());
-        rowView("button_keep_reset").setOnClickListener(v -> keepReset());
-
-        highScoreSummary = summaries.get("button_reset_high_score");
-        classicSummary = summaries.get("button_classic_feel");
-        refreshHighScore();
-        View resetScore = rowView("button_reset_high_score");
-        resetScore.setOnClickListener(v -> confirm("Reset high score",
-                "Your best score of " + storedHighScore() + " will be erased.", "Reset",
-                () -> {
-                    ActivityLog.add(this, "SCORE", "High score reset from " + storedHighScore() + " (best earned by playing was " + earnedHighScore(prefs) + ")");
-                    prefs.edit().remove(KEY_HIGH_SCORE).apply();
-                    recordEarnedScore(prefs, 0, "");
-                    refreshHighScore();
-                    announce("High score reset", null, null);
-                }));
-
-        rowView("button_classic_feel").setOnClickListener(v -> applyBulkChange(this::applyClassicFeel, "Classic feel applied"));
-        rowView("button_reset_graphics").setOnClickListener(v -> applyBulkChange(() -> applyLook(lookValues(0)), "Graphics reset"));
-        rowView("button_standard_feel").setOnClickListener(v -> applyBulkChange(this::applyStandardFeel, "Standard feel restored"));
-        rowView("button_export_settings").setOnClickListener(v -> startExport());
-        rowView("button_import_settings").setOnClickListener(v -> startImport());
-        rowView("button_share_settings").setOnClickListener(v -> shareSettings());
-        rowView("button_paste_settings").setOnClickListener(v -> pasteSettings());
-        rowView("button_edit_text").setOnClickListener(v -> openTextEditor());
-        rowView("button_activity_log").setOnClickListener(v -> showActivityLog());
-
-        View deleteAll = rowView("button_reset_profiles");
-        deleteAll.setOnClickListener(v -> confirm("Delete saved setups",
-                "This clears all three slots and cannot be undone.", "Delete",
-                () -> {
-                    for (int slot = 1; slot <= PROFILE_COUNT; slot++) profile(slot).edit().clear().apply();
-                    refreshSlots();
-                    ActivityLog.add(this, "FILE", "All saved setups deleted");
-                    announce("All saved setups deleted", null, null);
-                }));
     }
 
     private static final int RESET_FIRST = 0, RESET_STANDARD = 1, RESET_MINE = 2, RESET_SLOT = 9;
@@ -6850,13 +10463,6 @@ public class SettingsActivity extends AppCompatActivity {
                 + ", settings button " + (first(FIRST_NO_ICON) ? "hidden" : "shown");
     }
 
-    private void refreshReset() {
-        String text = resetSummary();
-        TextView note = summaries.get("row_reset_to"), quick = summaries.get("button_reset_all_quick");
-        if (note != null) note.setText(resetTo.value == RESET_MINE && resetTarget() != RESET_MINE ? "Nothing kept yet, so your first picks are used" : text);
-        if (quick != null) quick.setText("Goes back to: " + text.substring(0, 1).toLowerCase(Locale.US) + text.substring(1));
-    }
-
     private void applyReset() {
         int target = resetTarget();
         boolean graphics = flag(PREF_RESET_KEEP_GRAPHICS), controls = flag(PREF_RESET_KEEP_CONTROLS);
@@ -6875,9 +10481,13 @@ public class SettingsActivity extends AppCompatActivity {
             if (first(FIRST_CLASSIC)) for (Object[] entry : CLASSIC_VALUES) setClassicValue((String) entry[1], entry[2]);
             if (first(FIRST_ORIGINAL)) {
                 setFlag(PREF_SHOW_COINS, false);
+                setFlag(PREF_SHOW_VERSUS, false);
+                setFlag(PREF_EXTRA_SOUNDS, false);
                 setFlag(PREF_BOARD_STYLES, false);
             }
             setFlag(PREF_MENU_BLUR, first(FIRST_BLUR));
+            setFlag(PREF_SCENERY, first(FIRST_SCENE));
+            setFlag(PREF_SCENERY_MAPS, first(FIRST_SCENE));
             setFlag(PREF_HIDE_SETTINGS_ICON, first(FIRST_NO_ICON));
             boolean lights = first(FIRST_LIGHTS) && lightsFit(this);
             setFlag(PREF_LIGHTS, lights);
@@ -6887,7 +10497,7 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     private void confirmReset() {
-        confirm("Reset to defaults", resetSummary() + ".\n\nEvery setting goes back to this. Saved setups, your high score and your items are kept. You can change what reset goes back to under Presets.", "Reset",
+        confirm("Reset to defaults", resetSummary() + ".\n\nEvery setting goes back to this. Saved setups, your high score and your items are kept. You can change what reset goes back to in Save and reset.", "Reset",
                 () -> applyBulkChange(this::applyReset, "Settings reset to defaults"));
     }
 
@@ -6910,10 +10520,6 @@ public class SettingsActivity extends AppCompatActivity {
         return stored instanceof Integer ? (Integer) stored : 0;
     }
 
-    private void refreshHighScore() {
-        highScoreSummary.setText(highScoreStatus());
-    }
-
     private String highScoreStatus() {
         int shown = storedHighScore();
         int earned = earnedHighScore(prefs);
@@ -6931,41 +10537,12 @@ public class SettingsActivity extends AppCompatActivity {
         return text.toString();
     }
 
-    static final String REPLAYS_OPENED = "replaysOpened";
-    private ImageView replayHeroImage;
-    private TextView replayHeroBadge;
     private ExecutorService replayHeroWorker;
     private int replayHeroToken;
 
-    private void replayHeroRow(LinearLayout group) {
-        LinearLayout row = addRow(group, "button_replays_quick", true, 12, 12);
-        row.setMinimumHeight(dp(104));
-        row.setPadding(dp(12), dp(12), dp(16), dp(12));
-        replayHeroImage = new ImageView(this);
-        replayHeroImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        replayHeroImage.setBackground(rounded(COLOR_PRIMARY_CONTAINER, dp(12)));
-        replayHeroImage.setClipToOutline(true);
-        replayHeroImage.setImageDrawable(new IconDrawable(IconDrawable.PLAY, dp(28), dp(2f), COLOR_ON_PRIMARY_CONTAINER));
-        replayHeroImage.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams imageParams = linear(dp(60), dp(80));
-        imageParams.setMarginEnd(dp(14));
-        row.addView(replayHeroImage, imageParams);
-        addTexts(row, "button_replays_quick", "Watch replays", "Every round is recorded. Watch it again or save it as a video", true, COLOR_PRIMARY);
-        replayHeroBadge = newText("NEW", 11, COLOR_ON_PRIMARY_CONTAINER, pixelBold != null ? pixelBold : pixelFont);
-        replayHeroBadge.setLetterSpacing(0.08f);
-        replayHeroBadge.setMaxLines(1);
-        replayHeroBadge.setBackground(rounded(COLOR_PRIMARY_CONTAINER, dp(10)));
-        replayHeroBadge.setPadding(dp(10), dp(3), dp(10), dp(3));
-        LinearLayout.LayoutParams badgeParams = linear(WRAP, WRAP);
-        badgeParams.setMarginStart(dp(12));
-        row.addView(replayHeroBadge, badgeParams);
-    }
-
     private void refreshReplayHero() {
-        if (replayHeroImage == null || isFinishing()) return;
+        if (isFinishing()) return;
         Map<String, ?> all = prefs.getAll();
-        Object opened = all.get(REPLAYS_OPENED);
-        replayHeroBadge.setVisibility(opened instanceof Boolean && (Boolean) opened ? View.GONE : View.VISIBLE);
         Object keepValue = all.get(PREF_REPLAY_KEEP);
         final int keep = replayKeep(keepValue instanceof Integer ? (Integer) keepValue : DEFAULT_REPLAY_KEEP);
         Object enabled = all.get(PREF_REPLAY_ENABLED);
@@ -7002,34 +10579,6 @@ public class SettingsActivity extends AppCompatActivity {
         }
     }
 
-    private void showReplayHero(int token, GameView.Film latest, int count, Bitmap still, boolean recording) {
-        if (token != replayHeroToken || isDestroyed() || replayHeroImage == null) return;
-        TextView summary = summaries.get("button_replays_quick");
-        String text;
-        if (latest != null) {
-            text = "Latest round: score " + latest.score + ", " + replayWhen(latest.savedAt)
-                    + (count > 1 ? "  ·  " + count + " saved" : "") + ". Watch it or save it as a video";
-        } else if (recording) {
-            text = "Every round is recorded. Play one, then watch it here or save it as a video";
-        } else {
-            text = "Recording is off. Turn on Record replays in System to save your rounds";
-        }
-        if (summary != null) summary.setText(text);
-        rowView("button_replays_quick").setContentDescription("Watch replays. " + text);
-        if (still != null) {
-            boolean fresh = !(replayHeroImage.getTag() instanceof Bitmap);
-            replayHeroImage.setTag(still);
-            replayHeroImage.setImageBitmap(still);
-            if (fresh) {
-                replayHeroImage.setAlpha(0f);
-                replayHeroImage.animate().alpha(1f).setDuration(260).start();
-            }
-        } else {
-            replayHeroImage.setTag(null);
-            replayHeroImage.setImageDrawable(new IconDrawable(IconDrawable.PLAY, dp(28), dp(2f), COLOR_ON_PRIMARY_CONTAINER));
-        }
-    }
-
     private String replayWhen(long time) {
         java.util.Date date = new java.util.Date(time);
         String clock = android.text.format.DateFormat.getTimeFormat(this).format(date);
@@ -7039,8 +10588,6 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     private void openReplays() {
-        prefs.edit().putBoolean(REPLAYS_OPENED, true).apply();
-        if (replayHeroBadge != null) replayHeroBadge.setVisibility(View.GONE);
         Intent replays = new Intent();
         replays.setClassName(getPackageName(), SettingsActivity.class.getPackage().getName() + ".ReplayActivity");
         try {
@@ -7057,7 +10604,7 @@ public class SettingsActivity extends AppCompatActivity {
                 || key.equals(PREF_SHOW_TAP_GUIDE) || key.equals(PREF_SHOW_GET_READY) || key.equals(PREF_SHOW_SCORE)
                 || key.equals(PREF_AUTO_PAUSE_ENABLED) || key.equals(PREF_SOUND_VOLUME)
                 || key.equals(PREF_WEATHER_VOLUME) || key.equals(PREF_SHOW_FPS) || key.equals(PREF_MENU_BLUR) || key.equals(PREF_LIGHTS) || key.startsWith("pref_light_") || key.equals(PREF_SHOW_HITBOXES)
-                || key.equals(PREF_CLASSIC_MENU_ENABLED) || key.equals(PREF_KEYBOARD_ENABLED)
+                || key.equals(PREF_CLASSIC_MENU_ENABLED) || key.equals(PREF_HOME_BUTTON) || key.equals(PREF_KEYBOARD_ENABLED)
                 || key.equals(PREF_RIGHT_CLICK_PAUSES) || key.equals(PREF_HIDE_CURSOR) || key.startsWith("pref_replay_")
                 || setting instanceof KeySetting;
     }
@@ -7152,77 +10699,8 @@ public class SettingsActivity extends AppCompatActivity {
         }
     }
 
-    private void buildClassicTwins() {
-        LinearLayout page = (LinearLayout) pages[CLASSIC_PAGE];
-        String section = null;
-        LinearLayout group = null;
-        buildingTwin = true;
-        try {
-            for (Object[] entry : CLASSIC_VALUES) {
-                Setting source = settingsByKey.get(entry[1]);
-                if (source == null) continue;
-                if (!entry[0].equals(section)) {
-                    section = (String) entry[0];
-                    group = addGroup(page, section);
-                }
-                String name = "classic_" + source.key;
-                if (source instanceof ToggleSetting) {
-                    toggleRow(group, name, source.label, "Classic");
-                } else if (source instanceof NumberSetting) {
-                    sliderRow(group, name, source.label, "Classic", source.describe());
-                } else if (source instanceof ChoiceSetting) {
-                    choiceRowWithNote(group, name, source.label, "Classic", ((ChoiceSetting) source).names);
-                } else {
-                    continue;
-                }
-                Setting twin = source.twinFor(rowView(name));
-                twin.source = source;
-                twin.classicValue = entry[2];
-                source.twin = twin;
-                twinRows.add(twin.row);
-                twins.add(twin);
-            }
-        } finally {
-            buildingTwin = false;
-        }
-    }
-
-    private void syncTwin(Setting setting) {
-        Setting twin = setting.twin;
-        if (twin == null) return;
-        twin.restore(setting.capture());
-        twin.syncView();
-    }
-
     private void show(Setting setting) {
-        setting.syncView();
-        syncTwin(setting);
-    }
-
-    private void refreshClassicTab() {
-        if (twins.isEmpty()) return;
-        int matching = 0;
-        for (Setting twin : twins) {
-            Object current = twin.capture();
-            twin.restore(twin.classicValue);
-            String classic = twin.describe();
-            twin.restore(current);
-            boolean same = twin.classicValue.equals(twin.source.capture());
-            if (same) matching++;
-            TextView note = summaries.get("classic_" + twin.key);
-            if (note != null) {
-                note.setText(same ? "Classic: " + classic + "  (matches)" : "Classic: " + classic);
-                note.setTextColor(same ? COLOR_PRIMARY : COLOR_ON_VARIANT);
-            }
-        }
-        View status = rowView("row_classic_status");
-        TextView pill = (TextView) status.findViewWithTag(TAG_VALUE);
-        if (pill != null) pill.setText(matching + "/" + twins.size());
-        TextView summary = summaries.get("row_classic_status");
-        if (summary != null) {
-            summary.setText(matching == twins.size() ? "Every setting below matches Classic feel"
-                    : (twins.size() - matching) + " setting" + (twins.size() - matching == 1 ? "" : "s") + " below differ from Classic feel");
-        }
+        setting.row.sync(true);
     }
 
     private String exportJson() {
@@ -7459,44 +10937,6 @@ public class SettingsActivity extends AppCompatActivity {
         return out.toString();
     }
 
-    private void showActivityLog() {
-        flushSave();
-        String log = ActivityLog.read(this);
-        String[] lines = log.isEmpty() ? new String[0] : log.split("\n");
-        int from = Math.max(0, lines.length - LOG_VIEW_LINES);
-        StringBuilder shown = new StringBuilder();
-        if (from > 0) shown.append("Showing the latest ").append(LOG_VIEW_LINES).append(" lines. Export to get everything.\n\n");
-        for (int i = from; i < lines.length; i++) shown.append(lines[i]).append('\n');
-        if (lines.length == 0) shown.append("Nothing has been logged yet.");
-        if (activityLog != null && !activityLog.value) {
-            shown.insert(0, "The activity log is turned off in Advanced, so nothing new is being recorded.\n\n");
-        }
-
-        TextView text = newText(shown.toString(), 11, COLOR_ON, Typeface.MONOSPACE);
-        text.setTextIsSelectable(true);
-        text.setPadding(dp(14), dp(12), dp(14), dp(12));
-        final NestedScrollView scroller = new NestedScrollView(this);
-        scroller.setBackground(rounded(COLOR_ROW, dp(16)));
-        scroller.addView(text, new FrameLayout.LayoutParams(MATCH, WRAP));
-        LinearLayout body = newLinear(false);
-        body.setPadding(dp(24), dp(4), dp(24), 0);
-        TextView about = newText("Rounds, new bests, setting changes, imports, hand edits and crashes, newest at the bottom. Export it and attach it to a bug report.",
-                12, COLOR_ON_VARIANT, null);
-        body.addView(about, linear(MATCH, WRAP));
-        LinearLayout.LayoutParams scrollParams = weightedHeight();
-        scrollParams.topMargin = dp(12);
-        body.addView(scroller, scrollParams);
-        scroller.setMinimumHeight(dp(160));
-        scroller.post(() -> scroller.fullScroll(View.FOCUS_DOWN));
-
-        showDialog(new MaterialAlertDialogBuilder(this)
-                .setTitle("Activity log")
-                .setView(body)
-                .setPositiveButton("Export", (dialog, which) -> startLogExport())
-                .setNeutralButton("Share", (dialog, which) -> shareLog())
-                .setNegativeButton("Close", null));
-    }
-
     private void startLogExport() {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -7565,26 +11005,6 @@ public class SettingsActivity extends AppCompatActivity {
 
     private SharedPreferences profile(int slot) {
         return getSharedPreferences(PROFILE_PREFS_PREFIX + slot, MODE_PRIVATE);
-    }
-
-    private void refreshSlots() {
-        for (int i = 0; i < PROFILE_COUNT; i++) {
-            Map<String, ?> stored = profile(i + 1).getAll();
-            boolean filled = !stored.isEmpty();
-            String status = "Empty";
-            if (filled) {
-                Object savedAt = stored.get(PROFILE_SAVED_AT);
-                status = "Saved";
-                if (savedAt instanceof Long) {
-                    status = "Saved " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(new Date((Long) savedAt));
-                }
-            }
-            slotSummaries[i].setText(status);
-            slotLoadButtons[i].setEnabled(filled);
-            slotLoadButtons[i].setAlpha(filled ? 1f : 0.38f);
-            slotClearButtons[i].setEnabled(filled);
-            slotClearButtons[i].setAlpha(filled ? 1f : 0.38f);
-        }
     }
 
     private void onSaveSlot(final int slot) {
@@ -7716,7 +11136,7 @@ public class SettingsActivity extends AppCompatActivity {
     private List<HiddenValue> hiddenValues() {
         if (hiddenValues != null) return hiddenValues;
         List<HiddenValue> list = new ArrayList<>();
-        list.add(new HiddenValue(KEY_HIGH_SCORE, "high_score", "High score (changing it here is recorded and shown next to it in Presets)", false, MAX_SCORE_VALUE, 0));
+        list.add(new HiddenValue(KEY_HIGH_SCORE, "high_score", "High score (changing it here is recorded and shown in Save and reset)", false, MAX_SCORE_VALUE, 0));
         list.add(new HiddenValue(PREF_SETTINGS_DISCLAIMER_SHOWN, "settings_disclaimer_shown", "Settings disclaimer already seen", true, 0, Boolean.FALSE));
         list.add(new HiddenValue(PREF_TEXT_EDITOR_WARNED, "text_editor_warned", "Text editor warning already seen", true, 0, Boolean.FALSE));
         list.add(new HiddenValue(PREF_TEXT_EDITOR_NOTES, "text_editor_notes", "Show notes in this editor", true, 0, Boolean.TRUE));
@@ -7783,21 +11203,21 @@ public class SettingsActivity extends AppCompatActivity {
     private String buildSettingsText() {
         StringBuilder out = new StringBuilder(TEXT_HEADER);
         Set<Setting> written = new HashSet<>();
-        for (int page = 0; page < pages.length; page++) {
+        for (Page page : pageList) {
+            if (page.id == P_CLASSIC) continue;
             boolean pageWritten = false;
-            for (ViewGroup group : groups) {
-                if (pageOf(group) != page) continue;
-                boolean groupWritten = false;
-                for (int i = 0; i < group.getChildCount(); i++) {
-                    Setting setting = rowSettings.get(group.getChildAt(i));
-                    if (setting == null) continue;
+            for (Block block : page.blocks) {
+                boolean blockWritten = false;
+                for (Spec spec : block.specs) {
+                    Setting setting = spec.setting;
+                    if (setting == null || settingsByKey.get(setting.key) != setting) continue;
                     if (!pageWritten) {
-                        out.append("\n[").append(pageName(page)).append("]\n");
+                        out.append("\n[").append(page.title).append("]\n");
                         pageWritten = true;
                     }
-                    if (!groupWritten) {
-                        out.append("\n## ").append(groupTitles.get(group)).append('\n');
-                        groupWritten = true;
+                    if (!blockWritten && block.title != null) {
+                        out.append("\n## ").append(block.title).append('\n');
+                        blockWritten = true;
                     }
                     out.append("# ").append(setting.label).append(": ").append(setting.textHint()).append('\n');
                     out.append(textName(setting)).append(" = ").append(setting.textValue()).append('\n');
@@ -7964,7 +11384,7 @@ public class SettingsActivity extends AppCompatActivity {
                 restore(before);
                 afterBulkChange();
                 writeHidden(hiddenBefore, "undo");
-                showCaption("Change undone");
+                announce("Undone", null, null);
             });
         } else {
             announce(message, null, null);
@@ -7993,106 +11413,9 @@ public class SettingsActivity extends AppCompatActivity {
         refreshHighScore();
     }
 
-    private void showProblems(String title, List<String> problems, final CharSequence editAgain) {
-        StringBuilder message = new StringBuilder();
-        int shown = Math.min(problems.size(), MAX_LISTED_PROBLEMS);
-        for (int i = 0; i < shown; i++) {
-            if (i > 0) message.append("\n\n");
-            message.append(problems.get(i));
-        }
-        if (problems.size() > shown) message.append("\n\n").append(problems.size() - shown).append(" more not shown");
-        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this)
-                .setTitle(title)
-                .setMessage(message.toString())
-                .setPositiveButton("OK", null);
-        if (editAgain != null) builder.setNeutralButton("Edit again", (dialog, which) -> showTextEditor(editAgain.toString()));
-        showDialog(builder);
-    }
-
-    private void openTextEditor() {
-        Object warned = prefs.getAll().get(PREF_TEXT_EDITOR_WARNED);
-        if (warned instanceof Boolean && (Boolean) warned) {
-            showTextEditor(startingText());
-            return;
-        }
-        showDialog(new MaterialAlertDialogBuilder(this)
-                .setTitle("Editing settings by hand")
-                .setMessage("This shows every setting as text so you can change many at once, including values past the slider limits. "
-                        + "Extreme values can make the game very hard or strange to play.\n\n"
-                        + "Everything is checked before it is applied, values are kept inside safe limits, and you can undo the change afterward.")
-                .setPositiveButton("Continue", (dialog, which) -> {
-                    prefs.edit().putBoolean(PREF_TEXT_EDITOR_WARNED, true).apply();
-                    showTextEditor(startingText());
-                })
-                .setNegativeButton("Cancel", null));
-    }
-
     private String startingText() {
         String text = buildSettingsText();
         return notesShown() ? text : withoutNotes(text);
-    }
-
-    private void showTextEditor(String text) {
-        flushSave();
-        final EditText editor = new EditText(this);
-        editor.setTypeface(Typeface.MONOSPACE);
-        editor.setTextSize(13);
-        editor.setTextColor(COLOR_ON);
-        editor.setGravity(Gravity.TOP | Gravity.START);
-        editor.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        editor.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        editor.setHorizontallyScrolling(false);
-        editor.setFilters(new InputFilter[]{new InputFilter.LengthFilter(MAX_TEXT_CHARS)});
-        editor.setHighlightColor(COLOR_SELECTION);
-        editor.setBackground(rounded(COLOR_ROW, dp(16)));
-        editor.setPadding(dp(14), dp(12), dp(14), dp(12));
-        editor.setMinimumHeight(dp(120));
-        editor.setText(text);
-
-        TextView warning = newText("Values are checked before they are applied. Anything outside the safe range is limited, and lines that can't be read are skipped.",
-                12, COLOR_ON_VARIANT, null);
-        LinearLayout body = newLinear(false);
-        body.setPadding(dp(24), dp(4), dp(24), 0);
-        body.addView(warning, linear(MATCH, WRAP));
-
-        LinearLayout notesRow = newLinear(true);
-        notesRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView notesLabel = newText("Show notes", 14, COLOR_ON, mediumFont);
-        notesRow.addView(notesLabel, weighted(WRAP));
-        final MaterialSwitch notesSwitch = new MaterialSwitch(this);
-        notesSwitch.setSaveEnabled(false);
-        tintSwitch(notesSwitch);
-        notesSwitch.setChecked(notesShown());
-        notesRow.addView(notesSwitch, linear(WRAP, WRAP));
-        notesRow.setOnClickListener(v -> notesSwitch.setChecked(!notesSwitch.isChecked()));
-        LinearLayout.LayoutParams notesParams = linear(MATCH, WRAP);
-        notesParams.topMargin = dp(8);
-        body.addView(notesRow, notesParams);
-        notesSwitch.setOnCheckedChangeListener((button, checked) -> {
-            String current = editor.getText().toString();
-            editor.setText(checked ? withNotes(current) : withoutNotes(current));
-            prefs.edit().putBoolean(PREF_TEXT_EDITOR_NOTES, checked).apply();
-        });
-        LinearLayout.LayoutParams editorParams = weightedHeight();
-        editorParams.topMargin = dp(12);
-        body.addView(editor, editorParams);
-
-        final AlertDialog dialog = showDialog(new MaterialAlertDialogBuilder(this)
-                .setTitle("Edit as text")
-                .setView(body)
-                .setPositiveButton("Apply", (d, which) -> applySettingsText(editor.getText().toString(), true))
-                .setNeutralButton("Copy", null)
-                .setNegativeButton("Cancel", null));
-        if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        Button copy = dialog.getButton(DialogInterface.BUTTON_NEUTRAL);
-        if (copy != null) {
-            copy.setOnClickListener(v -> {
-                ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                if (clipboard == null) return;
-                clipboard.setPrimaryClip(ClipData.newPlainText("Flappy Bird settings", editor.getText().toString()));
-                announce("Settings text copied", null, null);
-            });
-        }
     }
 
     private List<String> resolveAllKeyConflicts(Map<String, Object> before) {
@@ -8179,50 +11502,6 @@ public class SettingsActivity extends AppCompatActivity {
         return -1;
     }
 
-    private void showKeyDialog(final KeySetting setting) {
-        final AlertDialog dialog = showDialog(new MaterialAlertDialogBuilder(this)
-                .setTitle(setting.label)
-                .setMessage("Press a key on your keyboard, controller or TV remote.\n\nCurrent key: " + setting.describe())
-                .setNeutralButton("No key", (d, which) -> setting.setFromUser(KeyEvent.KEYCODE_UNKNOWN))
-                .setNegativeButton("Cancel", null));
-        final boolean[] captured = {false};
-        dialog.setOnKeyListener((d, keyCode, event) -> {
-            if (keyCode == KeyEvent.KEYCODE_UNKNOWN || !isUsableKey(keyCode)) return false;
-            if (captured[0] || event.getAction() != KeyEvent.ACTION_DOWN || event.getRepeatCount() > 0) return true;
-            captured[0] = true;
-            d.dismiss();
-            setting.setFromUser(keyCode);
-            return true;
-        });
-    }
-
-    private void showNumberDialog(final NumberSetting setting) {
-        int inputType = setting.integer
-                ? InputType.TYPE_CLASS_NUMBER
-                : InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
-        final EditText input = dialogInput(setting.plain(setting.value), inputType, setting.plain(setting.defaultValue));
-        showDialog(new MaterialAlertDialogBuilder(this)
-                .setTitle(setting.label)
-                .setMessage("Enter a value from " + setting.plain(setting.min) + " to " + setting.plain(setting.max) + ".")
-                .setView(dialogBody(input))
-                .setPositiveButton("Set", (dialog, which) -> setting.setFromText(input.getText().toString()))
-                .setNeutralButton("Default", (dialog, which) -> setting.setFromUser(setting.defaultValue))
-                .setNegativeButton("Cancel", null)
-                );
-    }
-
-    private void showListDialog(final ListSetting setting) {
-        final EditText input = dialogInput(setting.value.replace(",", ", "), InputType.TYPE_CLASS_TEXT, "11, 34, 79, 210");
-        showDialog(new MaterialAlertDialogBuilder(this)
-                .setTitle(setting.label)
-                .setMessage("List the scores where lightning should hit the bird, separated by commas. Leave it empty for none.")
-                .setView(dialogBody(input))
-                .setPositiveButton("Set", (dialog, which) -> setting.setFromUser(input.getText().toString()))
-                .setNeutralButton("Default", (dialog, which) -> setting.setFromUser(setting.defaultValue))
-                .setNegativeButton("Cancel", null)
-                );
-    }
-
     private static float round2(float value) {
         return Math.round(value * 100f) / 100f;
     }
@@ -8253,36 +11532,23 @@ public class SettingsActivity extends AppCompatActivity {
         return joined.toString();
     }
 
-    private void tintSwitch(MaterialSwitch view) {
-        int[][] states = {{android.R.attr.state_checked}, {}};
-        view.setThumbTintList(new ColorStateList(states, new int[]{COLOR_ON_PRIMARY, COLOR_OUTLINE}));
-        view.setTrackTintList(new ColorStateList(states, new int[]{COLOR_PRIMARY, COLOR_TRACK_OFF}));
-        view.setTrackDecorationTintList(new ColorStateList(states, new int[]{Color.TRANSPARENT, COLOR_OUTLINE}));
-    }
+    private boolean loose;
 
     private abstract class Setting {
         final String key;
-        final View row;
+        final Spec row;
         final String label;
         boolean randomizable = true;
         String note;
-        Setting twin;
-        Setting source;
-        Object classicValue;
 
-        Setting(String key, View rowId) {
+        Setting(String key, Spec rowId) {
             this.key = key;
             this.row = rowId;
-            String text = firstText(row);
-            this.label = text != null ? text : key;
-            if (buildingTwin) return;
-            rowSettings.put(row, this);
+            this.label = rowId.title;
+            rowId.setting = this;
+            if (loose) return;
             settings.add(this);
             settingsByKey.put(key, this);
-        }
-
-        Setting twinFor(View twinRow) {
-            throw new IllegalStateException(key + " can't be mirrored");
         }
 
         abstract void read(Map<String, ?> source);
@@ -8293,7 +11559,9 @@ public class SettingsActivity extends AppCompatActivity {
 
         abstract void randomize();
 
-        abstract void syncView();
+        void syncView() {
+            row.sync(true);
+        }
 
         abstract Object capture();
 
@@ -8320,26 +11588,12 @@ public class SettingsActivity extends AppCompatActivity {
 
     private final class ToggleSetting extends Setting {
         final boolean defaultValue;
-        final MaterialSwitch toggle;
         boolean value;
 
-        @Override
-        Setting twinFor(View twinRow) {
-            return new ToggleSetting(key, defaultValue, twinRow);
-        }
-
-        ToggleSetting(String key, boolean defaultValue, View rowId) {
+        ToggleSetting(String key, boolean defaultValue, Spec rowId) {
             super(key, rowId);
             this.defaultValue = defaultValue;
             this.value = defaultValue;
-            this.toggle = (MaterialSwitch) row.findViewWithTag(TAG_SWITCH);
-            tintSwitch(toggle);
-            toggle.setOnCheckedChangeListener((button, checked) -> {
-                if (checked == value) return;
-                value = checked;
-                onUserChange(ToggleSetting.this);
-            });
-            row.setOnClickListener(v -> toggle.setChecked(!toggle.isChecked()));
         }
 
         @Override
@@ -8362,11 +11616,6 @@ public class SettingsActivity extends AppCompatActivity {
         @Override
         void randomize() {
             value = random.nextBoolean();
-        }
-
-        @Override
-        void syncView() {
-            toggle.setChecked(value);
         }
 
         @Override
@@ -8427,21 +11676,11 @@ public class SettingsActivity extends AppCompatActivity {
         final float min;
         final float max;
         final int unit;
-        final Slider slider;
-        final TextView pill;
-        final ChipStyle pillStyle;
         String zeroLabel;
         float value;
 
-        @Override
-        Setting twinFor(View twinRow) {
-            NumberSetting copy = new NumberSetting(key, defaultValue, integer, sliderMin, sliderMax, step, min, max, unit, twinRow);
-            copy.zeroLabel = zeroLabel;
-            return copy;
-        }
-
         NumberSetting(String key, float defaultValue, boolean integer, float sliderMin, float sliderMax, float step,
-                      float min, float max, int unit, View rowId) {
+                      float min, float max, int unit, Spec rowId) {
             super(key, rowId);
             this.defaultValue = defaultValue;
             this.integer = integer;
@@ -8452,35 +11691,31 @@ public class SettingsActivity extends AppCompatActivity {
             this.max = max;
             this.unit = unit;
             this.value = defaultValue;
-            this.slider = (Slider) row.findViewWithTag(TAG_SLIDER);
-            this.pill = (TextView) row.findViewWithTag(TAG_VALUE);
-            this.pillStyle = new ChipStyle(pill, COLOR_HIGH, COLOR_PRIMARY_CONTAINER, COLOR_ON, COLOR_ON_PRIMARY_CONTAINER,
-                    dp(16), dp(16), 0, 0);
+        }
 
-            slider.setValueFrom(sliderMin);
-            slider.setValueTo(sliderMax);
-            slider.setContentDescription(label);
-            slider.addOnChangeListener((view, position, fromUser) -> {
-                if (!fromUser) return;
-                float snapped = snap(position);
-                if (snapped == value) return;
-                value = snapped;
-                renderPill();
-                feelSlider(isDefault());
-                onUserChange(NumberSetting.this);
-            });
-            slider.addOnSliderTouchListener(new Slider.OnSliderTouchListener() {
-                @Override
-                public void onStartTrackingTouch(Slider view) {
-                    feel().play(Feel.PRESS);
-                }
+        float fractionOf(float number) {
+            return (number - sliderMin) / Math.max(0.0001f, sliderMax - sliderMin);
+        }
 
-                @Override
-                public void onStopTrackingTouch(Slider view) {
-                    syncSlider();
-                }
-            });
-            pill.setOnClickListener(v -> showNumberDialog(NumberSetting.this));
+        float fraction() {
+            return Math.max(0f, Math.min(1f, fractionOf(value)));
+        }
+
+        boolean slide(float to) {
+            float next = snap(sliderMin + (sliderMax - sliderMin) * to);
+            if (next == value) return false;
+            value = next;
+            return true;
+        }
+
+        boolean nudge(int way) {
+            float next = value + step * way;
+            if (integer || Math.abs(next / step - Math.round(next / step)) > 0.02f) next = round2((float) (way > 0 ? Math.floor(value / step + 0.001f) + 1 : Math.ceil(value / step - 0.001f) - 1) * step);
+            float low = Math.min(sliderMin, value), high = Math.max(sliderMax, value);
+            next = sanitize(Math.max(low, Math.min(high, next)));
+            if (next == value) return false;
+            value = next;
+            return true;
         }
 
         boolean isDefault() {
@@ -8508,15 +11743,6 @@ public class SettingsActivity extends AppCompatActivity {
             if (text.endsWith("00")) return text.substring(0, text.length() - 3);
             if (text.endsWith("0")) return text.substring(0, text.length() - 1);
             return text;
-        }
-
-        private void renderPill() {
-            pill.setText(describe());
-            pillStyle.set(!isDefault(), false);
-        }
-
-        private void syncSlider() {
-            slider.setValue(Math.max(sliderMin, Math.min(sliderMax, value)));
         }
 
         void setFromText(String text) {
@@ -8559,12 +11785,6 @@ public class SettingsActivity extends AppCompatActivity {
         @Override
         void randomize() {
             value = snap(sliderMin + random.nextFloat() * (sliderMax - sliderMin));
-        }
-
-        @Override
-        void syncView() {
-            renderPill();
-            syncSlider();
         }
 
         @Override
@@ -8657,55 +11877,15 @@ public class SettingsActivity extends AppCompatActivity {
         final int defaultValue;
         final int[] values;
         final String[] names;
-        final View[] views;
-        final ChipStyle[] chips;
-        final TextView pill;
-        boolean enabled = true;
         int value;
 
-        final int[] colors;
-        final String[] swatchNames;
-
-        @Override
-        Setting twinFor(View twinRow) {
-            ChoiceSetting copy = new ChoiceSetting(key, defaultValue, twinRow, values, colors, swatchNames);
-            copy.setEnabled(enabled);
-            return copy;
-        }
-
-        ChoiceSetting(String key, int defaultValue, View rowId, int[] values, int[] colors, String[] swatchNames) {
+        ChoiceSetting(String key, int defaultValue, Spec rowId, int[] values, int[] colors, String[] swatchNames) {
             super(key, rowId);
-            this.colors = colors;
-            this.swatchNames = swatchNames;
             this.defaultValue = defaultValue;
             this.values = values;
             this.value = defaultValue;
-            List<View> options = new ArrayList<>();
-            collectTagged(row, TAG_OPTION, options);
-            if (options.size() != values.length) {
-                throw new IllegalStateException(key + ": layout has " + options.size() + " options, code has " + values.length);
-            }
-            this.names = new String[values.length];
-            this.views = new View[values.length];
-            this.chips = new ChipStyle[values.length];
-
-            boolean swatches = swatchNames != null;
-            for (int i = 0; i < values.length; i++) {
-                final int index = i;
-                View view = options.get(i);
-                String text = swatches ? swatchNames[i] : firstText(view);
-                views[i] = view;
-                names[i] = text != null ? text : String.valueOf(values[i]);
-                chips[i] = swatches
-                        ? new ChipStyle(view, colors[i], colors[i], 0, 0, dp(10), dp(22), dp(3), COLOR_ON)
-                        : new ChipStyle(view, COLOR_HIGH, colors[i], COLOR_ON_VARIANT, COLOR_ON_ACCENT, dp(12), dp(22), 0, 0);
-                view.setContentDescription(names[i]);
-                view.setOnClickListener(v -> choose(index));
-            }
-
-            TextView nameView = (TextView) row.findViewWithTag(TAG_VALUE);
-            if (nameView != null) nameView.setBackground(rounded(COLOR_HIGH, dp(16)));
-            this.pill = nameView;
+            this.names = rowId.options;
+            if (names.length != values.length) throw new IllegalStateException(key + ": " + names.length + " options, " + values.length + " values");
         }
 
         private int indexOf(int candidate) {
@@ -8713,26 +11893,6 @@ public class SettingsActivity extends AppCompatActivity {
                 if (values[i] == candidate) return i;
             }
             return -1;
-        }
-
-        private void choose(int index) {
-            if (!enabled || values[index] == value) return;
-            value = values[index];
-            render(true);
-            onUserChange(this);
-        }
-
-        private void render(boolean animate) {
-            int selected = Math.max(0, indexOf(value));
-            for (int i = 0; i < chips.length; i++) chips[i].set(i == selected, animate);
-            if (pill != null) pill.setText(names[selected]);
-        }
-
-        void setEnabled(boolean on) {
-            enabled = on;
-            float alpha = on ? 1f : 0.38f;
-            for (View view : views) view.setAlpha(alpha);
-            if (pill != null) pill.setAlpha(alpha);
         }
 
         @Override
@@ -8756,11 +11916,6 @@ public class SettingsActivity extends AppCompatActivity {
         @Override
         void randomize() {
             value = values[random.nextInt(values.length)];
-        }
-
-        @Override
-        void syncView() {
-            render(false);
         }
 
         @Override
@@ -8824,16 +11979,12 @@ public class SettingsActivity extends AppCompatActivity {
 
     private final class ListSetting extends Setting {
         final String defaultValue;
-        final TextView pill;
         String value;
 
-        ListSetting(String key, String defaultValue, View rowId) {
+        ListSetting(String key, String defaultValue, Spec rowId) {
             super(key, rowId);
             this.defaultValue = normalizeScores(defaultValue);
             this.value = this.defaultValue;
-            this.pill = (TextView) row.findViewWithTag(TAG_VALUE);
-            pill.setBackground(rounded(COLOR_HIGH, dp(16)));
-            row.setOnClickListener(v -> showListDialog(ListSetting.this));
         }
 
         void setFromUser(String text) {
@@ -8862,11 +12013,6 @@ public class SettingsActivity extends AppCompatActivity {
         @Override
         void randomize() {
             value = normalizeScores((1 + random.nextInt(20)) + "," + (21 + random.nextInt(50)) + "," + (71 + random.nextInt(100)));
-        }
-
-        @Override
-        void syncView() {
-            pill.setText(describe());
         }
 
         @Override
@@ -8927,19 +12073,15 @@ public class SettingsActivity extends AppCompatActivity {
 
     private final class KeySetting extends Setting {
         final int defaultValue;
-        final TextView pill;
         int value;
 
-        KeySetting(String key, int defaultValue, View rowId) {
+        KeySetting(String key, int defaultValue, Spec rowId) {
             super(key, rowId);
             this.defaultValue = defaultValue;
             this.value = defaultValue;
-            this.pill = (TextView) row.findViewWithTag(TAG_VALUE);
-            pill.setBackground(rounded(COLOR_HIGH, dp(16)));
             randomizable = false;
             note = "used in the game";
             keySettings.add(this);
-            row.setOnClickListener(v -> showKeyDialog(KeySetting.this));
         }
 
         void setFromUser(int code) {
@@ -8997,11 +12139,6 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         @Override
-        void syncView() {
-            pill.setText(describe());
-        }
-
-        @Override
         Object capture() {
             return value;
         }
@@ -9046,158 +12183,6 @@ public class SettingsActivity extends AppCompatActivity {
         @Override
         Object defaultObject() {
             return defaultValue;
-        }
-    }
-
-    private static final class ChipStyle {
-        private final View view;
-        private final GradientDrawable shape = new GradientDrawable();
-        private final int restColor;
-        private final int activeColor;
-        private final int restText;
-        private final int activeText;
-        private final float restRadius;
-        private final float activeRadius;
-        private final int ringWidth;
-        private final int ringColor;
-        private float progress = -1f;
-        private ValueAnimator animator;
-
-        ChipStyle(View view, int restColor, int activeColor, int restText, int activeText,
-                  float restRadius, float activeRadius, int ringWidth, int ringColor) {
-            this.view = view;
-            this.restColor = restColor;
-            this.activeColor = activeColor;
-            this.restText = restText;
-            this.activeText = activeText;
-            this.restRadius = restRadius;
-            this.activeRadius = activeRadius;
-            this.ringWidth = ringWidth;
-            this.ringColor = ringColor;
-            view.setBackground(new RippleDrawable(ColorStateList.valueOf(COLOR_RIPPLE), shape, null));
-        }
-
-        void set(boolean active, boolean animate) {
-            view.setSelected(active);
-            float target = active ? 1f : 0f;
-            if (animator != null) {
-                animator.cancel();
-                animator = null;
-            }
-            if (!animate || progress < 0f) {
-                render(target);
-                return;
-            }
-            if (progress == target) return;
-
-            animator = ValueAnimator.ofFloat(progress, target);
-            animator.setDuration(220L);
-            animator.addUpdateListener(animation -> render((Float) animation.getAnimatedValue()));
-            animator.start();
-
-            if (active) {
-                view.setScaleX(0.9f);
-                view.setScaleY(0.9f);
-                view.animate().scaleX(1f).scaleY(1f).setDuration(280L).setInterpolator(new OvershootInterpolator(3f)).start();
-            }
-        }
-
-        private void render(float amount) {
-            progress = amount;
-            shape.setColor(blend(restColor, activeColor, amount));
-            shape.setCornerRadius(restRadius + (activeRadius - restRadius) * amount);
-            shape.setStroke(Math.round(ringWidth * amount), ringColor);
-            if (view instanceof TextView) ((TextView) view).setTextColor(blend(restText, activeText, amount));
-        }
-    }
-
-    private static final class IconDrawable extends Drawable {
-        static final int BACK = 0;
-        static final int SEARCH = 1;
-        static final int CLOSE = 2;
-        static final int PLAY = 3;
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path path = new Path();
-        private final int kind;
-        private final int size;
-
-        IconDrawable(int kind, int size, float strokeWidth, int color) {
-            this.kind = kind;
-            this.size = size;
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(strokeWidth);
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeJoin(Paint.Join.ROUND);
-            paint.setColor(color);
-        }
-
-        @Override
-        public void draw(Canvas canvas) {
-            Rect bounds = getBounds();
-            float centerX = bounds.left + bounds.width() / 2f;
-            float centerY = bounds.top + bounds.height() / 2f;
-            float reach = size * 0.36f;
-            path.reset();
-            if (kind == SEARCH) {
-                float radius = size * 0.25f;
-                float lensX = centerX - size * 0.07f;
-                float lensY = centerY - size * 0.07f;
-                canvas.drawCircle(lensX, lensY, radius, paint);
-                float edge = radius * 0.7071f;
-                path.moveTo(lensX + edge, lensY + edge);
-                path.lineTo(centerX + reach * 0.95f, centerY + reach * 0.95f);
-            } else if (kind == PLAY) {
-                float unit = size / 24f;
-                float left = bounds.left + (bounds.width() - size) / 2f, top = bounds.top + (bounds.height() - size) / 2f;
-                path.moveTo(left + 8.5f * unit, top + 5.8f * unit);
-                path.lineTo(left + 18.6f * unit, top + 12f * unit);
-                path.lineTo(left + 8.5f * unit, top + 18.2f * unit);
-                path.close();
-                Paint.Style style = paint.getStyle();
-                paint.setStyle(Paint.Style.FILL_AND_STROKE);
-                canvas.drawPath(path, paint);
-                paint.setStyle(style);
-                return;
-            } else if (kind == CLOSE) {
-                float arm = reach * 0.78f;
-                path.moveTo(centerX - arm, centerY - arm);
-                path.lineTo(centerX + arm, centerY + arm);
-                path.moveTo(centerX + arm, centerY - arm);
-                path.lineTo(centerX - arm, centerY + arm);
-            } else {
-                float wing = reach * 0.85f;
-                path.moveTo(centerX + reach, centerY);
-                path.lineTo(centerX - reach, centerY);
-                path.moveTo(centerX - reach + wing, centerY - wing);
-                path.lineTo(centerX - reach, centerY);
-                path.lineTo(centerX - reach + wing, centerY + wing);
-            }
-            canvas.drawPath(path, paint);
-        }
-
-        @Override
-        public void setAlpha(int alpha) {
-            paint.setAlpha(alpha);
-        }
-
-        @Override
-        public void setColorFilter(ColorFilter filter) {
-            paint.setColorFilter(filter);
-        }
-
-        @Override
-        public int getOpacity() {
-            return PixelFormat.TRANSLUCENT;
-        }
-
-        @Override
-        public int getIntrinsicWidth() {
-            return size;
-        }
-
-        @Override
-        public int getIntrinsicHeight() {
-            return size;
         }
     }
 
@@ -9376,8 +12361,7 @@ public class SettingsActivity extends AppCompatActivity {
         private int litBoltCount, litSerial;
         private double litHitAt = -99, litDrawnAt, nextFlashDemo;
         private float litHitPower;
-        private final Paint goldPaint = new Paint(), cornerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path corners = new Path();
+        private final Paint goldPaint = new Paint();
         private Bitmap sourcePipeDown;
 
         private Bitmap sourceDay;
@@ -9517,13 +12501,36 @@ public class SettingsActivity extends AppCompatActivity {
             LightScene.teach(goldPaint.getXfermode(), 2);
             LightScene.teach(additive, 1);
             LightScene.teach(burntFilter, new float[] {0.157f, 0f, 0f, 0f, 0f, 0f, 0.157f, 0f, 0f, 0f, 0f, 0f, 0.157f, 0f, 0f, 0f, 0f, 0f, 1f, 0f});
-            cornerPaint.setColor(0xFF0D1321);
         }
 
         void setLight(WorldLight light) {
             this.light = light;
             litFirst = true;
+            litMix = 0f;
+            litGone = null;
             invalidate();
+        }
+
+        private float litMix;
+        private Runnable litGone;
+
+        void keepLight(Runnable gone) {
+            litGone = gone;
+            invalidate();
+        }
+
+        private void mixLight(float dt) {
+            if (light == null) return;
+            if (litGone == null) {
+                if (light.lit()) litMix = Math.min(1f, litMix + Math.min(dt, 0.05f) / 0.55f);
+                else if (!light.usable()) litMix = 0f;
+            } else if (litMix > 0f) {
+                litMix = Math.max(0f, litMix - Math.min(dt, 0.05f) / 0.45f);
+            } else {
+                Runnable gone = litGone;
+                litGone = null;
+                post(gone);
+            }
         }
 
         void showScene(int next) {
@@ -9707,26 +12714,6 @@ public class SettingsActivity extends AppCompatActivity {
             to.hitY = to.birdY;
             to.hitAge = (float) Math.min(99.0, clock - litHitAt);
             to.hitPower = to.hitAge < 2.4f ? litHitPower : 0f;
-        }
-
-        private void drawCorners(Canvas canvas) {
-            float round = 28f * getResources().getDisplayMetrics().density;
-            if (corners.isEmpty()) {
-                float[][] spots = {{0f, 0f, 1f, 1f}, {width, 0f, -1f, 1f}, {width, height, -1f, -1f}, {0f, height, 1f, -1f}};
-                for (float[] spot : spots) {
-                    float x = spot[0], y = spot[1], toX = round * spot[2], toY = round * spot[3];
-                    corners.moveTo(x - spot[2], y - spot[3]);
-                    corners.lineTo(x + toX, y - spot[3]);
-                    corners.lineTo(x + toX, y);
-                    for (int i = 1; i <= 14; i++) {
-                        double turn = Math.PI / 2 * i / 14;
-                        corners.lineTo(x + toX * (1f - (float) Math.sin(turn)), y + toY * (1f - (float) Math.cos(turn)));
-                    }
-                    corners.lineTo(x - spot[2], y + toY);
-                    corners.close();
-                }
-            }
-            canvas.drawPath(corners, cornerPaint);
         }
 
         Bitmap lookPicture(int look, Map<String, Object> values, int wide, int tall) {
@@ -9963,7 +12950,6 @@ public class SettingsActivity extends AppCompatActivity {
 
             weather.resize(width, height, fx);
             weather.setType(weatherNow());
-            corners.reset();
 
             trailCount = 0;
             held = false;
@@ -10195,6 +13181,7 @@ public class SettingsActivity extends AppCompatActivity {
             float delta = (frameTimeNanos - lastFrameNanos) / 1_000_000_000f;
             lastFrameNanos = frameTimeNanos;
             if (delta <= 0f || !ready) return;
+            mixLight(delta);
             if (config.fixedStep) {
                 stepAccumulator += Math.min(delta, 6f / 60f);
                 int steps = 0;
@@ -10731,32 +13718,35 @@ public class SettingsActivity extends AppCompatActivity {
                 shiftY = (random.nextFloat() - 0.5f) * 2f * magnitude;
             }
             boolean lit = drawLit(shiftX, shiftY);
+            float mix = lit ? litMix * litMix * (3f - 2f * litMix) : 0f;
+            boolean plain = mix < 1f, blend = plain && mix > 0f;
             if (shaking && !lit) canvas.drawColor(Color.BLACK);
 
             canvas.save();
             canvas.translate(shiftX, shiftY);
             if (config.upsideDown) canvas.scale(1f, -1f, width / 2f, height / 2f);
 
-            if (!lit) {
+            if (blend) canvas.saveLayerAlpha(null, Math.round(255f * (1f - mix)));
+            if (plain) {
                 drawBackground(canvas);
                 if (weatherNow() > 0) weather.drawBack(canvas);
                 drawPipes(canvas);
                 drawGround(canvas);
                 drawTrail(canvas);
                 drawBird(canvas);
+                if (weatherNow() > 0) {
+                    weather.drawFront(canvas);
+                    weather.drawOverlay(canvas);
+                }
             }
+            if (blend) canvas.restore();
             if (hitboxTimer > 0f || config.showHitboxes) {
                 hitboxPaint.setAlpha(config.showHitboxes ? 255 : Math.round(255f * Math.min(1f, hitboxTimer / 0.6f)));
                 canvas.drawRect(birdRect.left, birdRect.top, birdRect.right, birdRect.bottom, hitboxPaint);
             }
-            if (weatherNow() > 0 && !lit) {
-                weather.drawFront(canvas);
-                weather.drawOverlay(canvas);
-            }
             canvas.restore();
 
             drawHud(canvas);
-            if (light != null) drawCorners(canvas);
         }
 
         private void drawBackground(Canvas canvas) {
@@ -11335,6 +14325,847 @@ public class SettingsActivity extends AppCompatActivity {
     }
 }
 
+final class Flap {
+    static final int SAND = 0xFFDED895, EDGE = 0xFFF8F0B0, CARD = 0xFFFAF4DA, LINE = 0xFFE9E0B8, INK = 0xFF543847, SOFT = 0xFF806A58, FAINT = 0xFFB0A07A,
+            ORANGE = 0xFFFC7858, RUST = 0xFFD0532F, GOLD = 0xFFFFC632, PALE_GOLD = 0xFFFFE68A, DEEP_GOLD = 0xFFF09A12, GOLD_INK = 0xFF6A3A00,
+            LEAF = 0xFF5DBB4A, LIGHT_LEAF = 0xFFA6E46A, DARK_LEAF = 0xFF3C8A34, GROOVE = 0xFFCFC28A, WHITE = 0xFFFFFFFF, SHADE = 0xFFE8E0C0;
+    static final int PLAIN = 0, MAIN = 1, GOOD = 2, BAD = 3;
+    static boolean calm;
+
+    private static final RectF SHAPE = new RectF();
+    private static Typeface font, bold;
+    private static final HashMap<String, Bitmap> ICONS = new HashMap<>();
+
+    private static final String[][] DRAWN = {
+            {"person", "...ooooo...", "..oyyyyyo..", "..oyoyoyo..", "..oyyyyyo..", "...oyyyo...", "..ooooooo..", ".obbbbbbBo.", "obbbbbbbbBo", "obBbbbbbBBo", "ooooooooooo"},
+            {"server", "ooooooooooo", "owwwwwwweeo", "owgwDDDDweo", "ooooooooooo", "owwwwwwweeo", "owywDDDDweo", "ooooooooooo", "owwwwwwweeo", "owrwDDDDweo", "ooooooooooo"},
+            {"disk", "oooooooooo.", "obweeoobboo", "obweeoobbbo", "obwwwwwbbBo", "obbbbbbbbBo", "obwwwwwwwBo", "obwEEEEEwBo", "obwwwwwwwBo", "obwEEEwwwBo", "ooooooooooo"},
+            {"film", "ooooooooooo", "oDwDwDwDwDo", "ooooooooooo", "occcrccccco", "occcrrcccco", "occcrrrccco", "occcrrcccco", "occcrccccco", "ooooooooooo", "oDwDwDwDwDo", "ooooooooooo"},
+            {"screen", "ooooooooooo", "owwwwwwwweo", "owcccccceeo", "owcyyccccwo", "owcyycgccwo", "owgggggggwo", "owQQQQQQQwo", "owwwwwwwweo", "ooooooooooo", "....oEo....", "...oooooo.."},
+            {"help", "...ooooo...", "..obbbbbo..", ".obbwwwbbo.", "obbwbbbwbBo", "obbbbbbwbBo", "obbbbbwbbBo", "obbbbwbbbBo", "obbbbbbbbBo", ".obbbwbbBo.", "..obbbbBo..", "...ooooo..."},
+            {"wing", ".......oo..", ".....oowwo.", "...oowwwwo.", "..owwwwweo.", ".owwwwweeo.", "owwwwweeo..", "owwweeeo...", ".oweeoo....", "..ooo......"},
+            {"tools", ".oo....ooo.", "oyyo..oeeo.", "oyyyo.oeo..", ".oyyyoeo...", "..oyyyo....", "..oeoyyo...", ".oeo.oyyo..", "oeeo..oyyo.", "ooo....oyo.", "........oo."},
+            {"bird", "....oooooo...", "...oyywwwwo..", "..oyyywwwowo.", ".owyyyywwowo.", "owwwyyyywwwo.", "owwwwyyyooooo", ".owwwyyorrrro", "..oooYyoooooo", "...oYYYorrro.", "....oooooooo."},
+            {"search", "..oooo.....", ".oo..oo....", "oo....oo...", "o......o...", "o......o...", "oo....oo...", ".oo..ooo...", "..oooooooo.", ".......ooo.", "........ooo", ".........oo"},
+            {"back", "....oo.", "...ooo.", "..ooo..", ".ooo...", "ooo....", ".ooo...", "..ooo..", "...ooo.", "....oo."},
+            {"next", ".oo....", ".ooo...", "..ooo..", "...ooo.", "....ooo", "...ooo.", "..ooo..", ".ooo...", ".oo...."},
+            {"close", "oo.....oo", "ooo...ooo", ".ooo.ooo.", "..ooooo..", "...ooo...", "..ooooo..", ".ooo.ooo.", "ooo...ooo", "oo.....oo"},
+            {"undo", "...o......", "..oo......", ".oooooo...", "oooooooo..", ".oo....oo.", "..o.....oo", "........oo", ".......oo.", "..oooooo..", "..oooo...."},
+            {"tick", "........oo", ".......ooo", "......ooo.", "oo...ooo..", "ooo.ooo...", ".ooooo....", "..ooo.....", "...o......"},
+            {"play", "oo......", "oooo....", "oooooo..", "oooooooo", "oooooo..", "oooo....", "oo......"},
+            {"minus", "oooooooo", "oooooooo"},
+            {"plus", "...oo...", "...oo...", "...oo...", "oooooooo", "oooooooo", "...oo...", "...oo...", "...oo..."},
+            {"warn", "....oo....", "....oo....", "....oo....", "....oo....", "....oo....", "..........", "....oo....", "....oo...."},
+            {"smaller", ".........", "..o...o..", "..oo.oo..", "...ooo...", "....o....", "...ooo...", "..oo.oo..", "..o...o.."},
+            {"fold", "....oo....", "...oooo...", "..oo..oo..", ".oo....oo.", "oo......oo"},
+            {"unfold", "oo......oo", ".oo....oo.", "..oo..oo..", "...oooo...", "....oo...."},
+            {"link", ".oooo.....", "oo..oo....", "o....oooo.", "oo..oo..oo", ".oooo....o", "....oo..oo", ".....oooo."},
+            {"clock", "...oooo...", ".oo....oo.", ".o..o...o.", "o...o....o", "o...o....o", "o...oooo.o", "o........o", ".o......o.", ".oo....oo.", "...oooo..."}
+    };
+
+    private Flap() {
+    }
+
+    static float dense(Context context) {
+        return context.getResources().getDisplayMetrics().density;
+    }
+
+    static int px(Context context) {
+        return Math.max(1, Math.round(dense(context) * 1.4f));
+    }
+
+    static Typeface font(Context context) {
+        if (font == null) font = face(context, R.font.flappy_font);
+        return font;
+    }
+
+    static Typeface bold(Context context) {
+        if (bold == null) bold = face(context, R.font.flappy_bold);
+        return bold;
+    }
+
+    private static Typeface face(Context context, int id) {
+        try {
+            Typeface found = ResourcesCompat.getFont(context, id);
+            if (found != null) return found;
+        } catch (RuntimeException ignored) {
+        }
+        return Typeface.DEFAULT_BOLD;
+    }
+
+    static int mix(int from, int to, float amount) {
+        float t = Math.max(0f, Math.min(1f, amount));
+        return Color.argb(Math.round(Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * t), Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * t),
+                Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * t), Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t));
+    }
+
+    static int fade(int color, float amount) {
+        return color & 0xFFFFFF | Math.round(Color.alpha(color) * Math.max(0f, Math.min(1f, amount))) << 24;
+    }
+
+    static float ease(float t) {
+        float left = 1f - Math.max(0f, Math.min(1f, t));
+        return 1f - left * left * left;
+    }
+
+    static Bitmap icon(String name, int color, int cell) {
+        String key = name + '|' + color + '|' + cell;
+        Bitmap ready = ICONS.get(key);
+        if (ready != null) return ready;
+        Bitmap small = null;
+        for (String[] art : DRAWN) {
+            if (!art[0].equals(name)) continue;
+            if (color == 0) {
+                small = Pixels.paint(Arrays.copyOfRange(art, 1, art.length));
+                continue;
+            }
+            int tall = art.length - 1, wide = art[1].length();
+            int[] cells = new int[wide * tall];
+            for (int y = 0; y < tall; y++) for (int x = 0; x < wide; x++) cells[y * wide + x] = art[y + 1].charAt(x) == '.' ? 0 : color;
+            small = Pixels.make(cells, wide, tall);
+        }
+        if (small == null) small = Pixels.get(Pixels.index(name));
+        if (small == null) return null;
+        try {
+            ready = Bitmap.createScaledBitmap(small, small.getWidth() * cell, small.getHeight() * cell, false);
+        } catch (RuntimeException | OutOfMemoryError e) {
+            return null;
+        }
+        ICONS.put(key, ready);
+        return ready;
+    }
+
+    static void stamp(Canvas canvas, String name, int color, float x, float y, int cell, Paint paint) {
+        Bitmap art = icon(name, color, Math.max(1, cell));
+        if (art == null) return;
+        paint.setAlpha(255);
+        canvas.drawBitmap(art, Math.round(x - art.getWidth() / 2f), Math.round(y - art.getHeight() / 2f), paint);
+    }
+
+    static void plate(Canvas canvas, float left, float top, float right, float bottom, int corner, int px, int color, Paint paint) {
+        if (right <= left || bottom <= top) return;
+        paint.setColor(color);
+        SHAPE.set(left, top, right, bottom);
+        Pixels.round(canvas, SHAPE, corner * px, px, paint);
+    }
+
+    static void framed(Canvas canvas, float left, float top, float right, float bottom, int corner, int px, int line, int fill, Paint paint) {
+        plate(canvas, left, top, right, bottom, corner, px, line, paint);
+        plate(canvas, left + px, top + px, right - px, bottom - px, Math.max(1, corner - 1), px, fill, paint);
+    }
+
+    static void bar(Canvas canvas, float left, float top, float right, float bottom, int color, Paint paint) {
+        paint.setColor(color);
+        canvas.drawRect(Math.round(left), Math.round(top), Math.round(right), Math.round(bottom), paint);
+    }
+
+    static void slab(Canvas canvas, float left, float top, float right, float bottom, float down, int tone, boolean on, int px, Paint paint) {
+        float depth = 2f * px, drop = Math.round(depth * down);
+        int line = on ? INK : FAINT;
+        int face = !on ? 0xFFEFE8CB : tone == MAIN ? GOLD : tone == GOOD ? LEAF : tone == BAD ? ORANGE : WHITE;
+        int low = !on ? 0xFFE2D9B4 : tone == MAIN ? DEEP_GOLD : tone == GOOD ? DARK_LEAF : tone == BAD ? RUST : SHADE;
+        plate(canvas, left, top + drop, right, bottom, 3, px, line, paint);
+        plate(canvas, left + px, top + px + drop, right - px, bottom - px, 2, px, low, paint);
+        plate(canvas, left + px, top + px + drop, right - px, bottom - px - depth + drop * 0.5f, 2, px, face, paint);
+        if (on && tone != PLAIN) bar(canvas, left + 3f * px, top + 2f * px + drop, right - 3f * px, top + 3f * px + drop, mix(face, WHITE, 0.45f), paint);
+    }
+
+    static int slabInk(int tone, boolean on) {
+        return !on ? 0xFFB9AC8A : tone == MAIN ? GOLD_INK : tone == PLAIN ? INK : WHITE;
+    }
+
+    static String[] wrap(String text, Paint paint, float wide) {
+        ArrayList<String> lines = new ArrayList<>();
+        for (String part : text.split("\n", -1)) {
+            StringBuilder line = new StringBuilder();
+            for (String word : part.split(" ")) {
+                String longer = line.length() == 0 ? word : line + " " + word;
+                if (line.length() == 0 || paint.measureText(longer) <= wide) {
+                    line.setLength(0);
+                    line.append(longer);
+                } else {
+                    lines.add(line.toString());
+                    line.setLength(0);
+                    line.append(word);
+                }
+                while (line.length() > 1 && paint.measureText(line.toString()) > wide) {
+                    int fit = line.length() - 1;
+                    while (fit > 1 && paint.measureText(line, 0, fit) > wide) fit--;
+                    lines.add(line.substring(0, fit));
+                    line.delete(0, fit);
+                }
+            }
+            lines.add(line.toString());
+        }
+        return lines.toArray(new String[0]);
+    }
+
+    static String clip(String text, Paint paint, float wide) {
+        if (paint.measureText(text) <= wide) return text;
+        int end = text.length();
+        while (end > 1 && paint.measureText(text, 0, end) + paint.measureText("...") > wide) end--;
+        return text.substring(0, end).trim() + "...";
+    }
+
+    static final class Spring {
+        float at, to, speed;
+        private final float pull, drag, tiny;
+
+        Spring(float pull, float drag, float tiny) {
+            this.pull = pull;
+            this.drag = drag;
+            this.tiny = tiny;
+        }
+
+        void jump(float value) {
+            at = to = value;
+            speed = 0f;
+        }
+
+        boolean step(float time) {
+            if (at == to && speed == 0f) return false;
+            if (calm) {
+                jump(to);
+                return false;
+            }
+            int parts = Math.max(1, (int) Math.ceil(time / 0.006f));
+            float bit = time / parts;
+            for (int i = 0; i < parts; i++) {
+                speed += ((to - at) * pull - speed * drag) * bit;
+                at += speed * bit;
+            }
+            if (Math.abs(to - at) < tiny && Math.abs(speed) < tiny * 20f) jump(to);
+            return true;
+        }
+    }
+
+    static final class Sheet extends Drawable {
+        private final Paint paint = new Paint();
+        private final int px, corner;
+        private int line, fill;
+
+        Sheet(Context context, int corner, int line, int fill) {
+            px = px(context);
+            this.corner = corner;
+            this.line = line;
+            this.fill = fill;
+        }
+
+        void dress(int line, int fill) {
+            if (this.line == line && this.fill == fill) return;
+            this.line = line;
+            this.fill = fill;
+            invalidateSelf();
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect at = getBounds();
+            framed(canvas, at.left, at.top, at.right, at.bottom, corner, px, line, fill, paint);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+        }
+
+        @Override
+        public void setColorFilter(ColorFilter filter) {
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    private static final int[] FLAGS = {0xFFFC7858, 0xFFFFD23F, 0xFF63D2E0, 0xFF8CD65A, 0xFFFFFFFF};
+
+    static void bunting(Canvas canvas, float top, float wide, long now, float dense, int px, Paint paint) {
+        float cell = 13f * dense, span = 78f * dense;
+        int count = (int) Math.ceil(wide / cell) + 1;
+        for (int i = 0; i < count; i++) {
+            float x = i * cell, along = x % span / span, sag = top + 4f * along * (1f - along) * 6f * dense, swing = calm ? 0f : (float) Math.sin(now / 520.0 + i * 0.8) * dense;
+            bar(canvas, x, sag, x + cell, sag + px, INK, paint);
+            int tone = FLAGS[i % FLAGS.length];
+            for (int k = 0; k < 4; k++) {
+                float half = (4.2f - k) * dense, move = swing * k / 4f;
+                bar(canvas, x + cell / 2f - half + move, sag + px + k * 1.9f * dense, x + cell / 2f + half + move, sag + px + (k + 1) * 1.9f * dense, k == 0 ? mix(tone, WHITE, 0.35f) : tone, paint);
+            }
+        }
+    }
+
+    static void ribbon(Canvas canvas, String text, float wide, float inset, float size, float keep, float fold, float dense, int px, Paint paint, Paint ink, Paint edge) {
+        float room = wide - keep;
+        ink.setTextSize(size);
+        float need = ink.measureText(text);
+        if (need > room - 18f * dense) {
+            size *= (room - 18f * dense) / need;
+            ink.setTextSize(size);
+            need = ink.measureText(text);
+        }
+        float half = Math.min(room / 2f, Math.max(64f * dense, need / 2f + 16f * dense)), middle = wide / 2f, top = inset + 9f * dense, high = 36f * dense, show = Math.max(0f, fold);
+        half *= 0.55f + 0.45f * Math.min(1.06f, show);
+        for (int side = -1; side <= 1; side += 2) {
+            float near = middle + side * (half - 5f * dense), far = middle + side * (half + 9f * dense), l = Math.min(near, far), r = Math.max(near, far);
+            plate(canvas, l, top + 6f * dense, r, top + high + 5f * dense, 1, px, INK, paint);
+            bar(canvas, l + px, top + 6f * dense + px, r - px, top + high + 5f * dense - px, 0xFFC9502F, paint);
+        }
+        plate(canvas, middle - half, top, middle + half, top + high, 1, px, INK, paint);
+        bar(canvas, middle - half + px, top + px, middle + half - px, top + high - px, 0xFFE0633F, paint);
+        bar(canvas, middle - half + px, top + px, middle + half - px, top + high - 3f * px, ORANGE, paint);
+        bar(canvas, middle - half + px, top + px, middle + half - px, top + 2f * px, 0xFFFFA48C, paint);
+        float seen = Math.max(0f, Math.min(1f, (show - 0.4f) / 0.5f));
+        if (seen <= 0f) return;
+        edge.setTextSize(size);
+        edge.setStrokeWidth(3f * px);
+        edge.setColor(fade(INK, seen));
+        float base = top + high / 2f - px + size * 0.34f;
+        canvas.drawText(text, middle, base, edge);
+        ink.setColor(fade(WHITE, seen));
+        canvas.drawText(text, middle, base, ink);
+    }
+
+    static final class Banner extends View {
+        private final Paint paint = new Paint(), ink = new Paint(Paint.ANTI_ALIAS_FLAG), edge = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final String text;
+        private final float dense;
+        private final int px;
+        private final boolean dark;
+        int inset;
+
+        Banner(Context context, String text) {
+            super(context);
+            this.text = text;
+            dense = dense(context);
+            px = px(context);
+            int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+            dark = hour < 6 || hour >= 20;
+            for (Paint one : new Paint[] {ink, edge}) {
+                one.setTypeface(bold(context));
+                one.setTextAlign(Paint.Align.CENTER);
+            }
+            edge.setStyle(Paint.Style.STROKE);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float wide = getWidth(), tall = getHeight(), high = 6f * px, top = tall - high;
+            bar(canvas, 0f, 0f, wide, tall, dark ? 0xFF008793 : 0xFF4EC0CA, paint);
+            bunting(canvas, inset, wide, SystemClock.uptimeMillis(), dense, px, paint);
+            ribbon(canvas, text, wide, inset, 25f * dense, 132f * dense, 1f, dense, px, paint, ink, edge);
+            bar(canvas, 0f, top, wide, tall, INK, paint);
+            bar(canvas, 0f, top + px, wide, tall - px, 0xFF9CE659, paint);
+            for (float x = 0f; x < wide; x += 8f * px) bar(canvas, x, top + 2f * px, x + 4f * px, tall - px, 0xFF73BF2E, paint);
+            if (isShown() && !calm) postInvalidateDelayed(33L);
+        }
+    }
+
+    static final class Face extends Drawable {
+        private final Paint paint = new Paint();
+        private final int px, tone;
+        private final int fill;
+        private boolean down;
+
+        Face(Context context, int tone, int fill) {
+            px = px(context);
+            this.tone = tone;
+            this.fill = fill;
+        }
+
+        @Override
+        public boolean isStateful() {
+            return true;
+        }
+
+        @Override
+        protected boolean onStateChange(int[] state) {
+            boolean now = false;
+            for (int one : state) now |= one == android.R.attr.state_pressed || one == android.R.attr.state_focused;
+            if (now == down) return false;
+            down = now;
+            invalidateSelf();
+            return true;
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect at = getBounds();
+            if (fill == 0) {
+                slab(canvas, at.left, at.top, at.right, at.bottom, 0f, down && tone == PLAIN ? MAIN : tone, true, px, paint);
+                return;
+            }
+            plate(canvas, at.left, at.top, at.right, at.bottom, 4, px, INK, paint);
+            plate(canvas, at.left + px, at.top + px, at.right - px, at.bottom - px, 3, px, 0xFFCFC28F, paint);
+            plate(canvas, at.left + px, at.top + px, at.right - px, at.bottom - 4f * px, 3, px, down ? mix(fill, GOLD, 0.3f) : fill, paint);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+        }
+
+        @Override
+        public void setColorFilter(ColorFilter filter) {
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    static final class Key extends View {
+        private final Paint paint = new Paint(), ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Spring press = new Spring(900f, 38f, 0.004f), pop = new Spring(520f, 17f, 0.004f);
+        private final int px;
+        private final float dense;
+        private String label, icon;
+        private int tone;
+        private boolean held;
+        private long before;
+
+        Key(Context context, String label, String icon, int tone) {
+            super(context);
+            dense = dense(context);
+            px = px(context);
+            this.label = label;
+            this.icon = icon;
+            this.tone = tone;
+            ink.setTypeface(font(context));
+            ink.setTextSize(16f * context.getResources().getDisplayMetrics().scaledDensity);
+            ink.setTextAlign(Paint.Align.CENTER);
+            setClickable(true);
+            setFocusable(true);
+            if (label != null) setContentDescription(label);
+            pop.jump(1f);
+        }
+
+        void put(String label, String icon, int tone) {
+            this.label = label;
+            this.icon = icon;
+            this.tone = tone;
+            requestLayout();
+            invalidate();
+        }
+
+        void bounce() {
+            pop.at = 0.82f;
+            invalidate();
+        }
+
+        float room() {
+            return label == null ? 0f : ink.measureText(label) + 28f * dense;
+        }
+
+        @Override
+        protected void onMeasure(int wideSpec, int tallSpec) {
+            int wide = Math.round(label == null ? 44f * dense : Math.max(64f * dense, room())), tall = Math.round(46f * dense);
+            setMeasuredDimension(resolveSize(wide, wideSpec), resolveSize(tall, tallSpec));
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            if (!isEnabled()) return false;
+            int action = event.getActionMasked();
+            boolean inside = event.getX() >= 0 && event.getY() >= 0 && event.getX() <= getWidth() && event.getY() <= getHeight();
+            if (action == MotionEvent.ACTION_DOWN) held = true;
+            else if (action == MotionEvent.ACTION_MOVE) held &= inside;
+            else if (action == MotionEvent.ACTION_CANCEL) held = false;
+            else if (action == MotionEvent.ACTION_UP && held) {
+                held = false;
+                performClick();
+            }
+            invalidate();
+            return true;
+        }
+
+        @Override
+        protected void onFocusChanged(boolean gain, int direction, Rect from) {
+            super.onFocusChanged(gain, direction, from);
+            invalidate();
+        }
+
+        @Override
+        public void onHoverChanged(boolean hovered) {
+            super.onHoverChanged(hovered);
+            invalidate();
+        }
+
+        @Override
+        protected void drawableStateChanged() {
+            super.drawableStateChanged();
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            long now = SystemClock.uptimeMillis();
+            float time = Math.min(0.04f, (now - before) / 1000f);
+            before = now;
+            press.to = held || isPressed() ? 1f : 0f;
+            boolean moving = press.step(time) | pop.step(time);
+            boolean on = isEnabled(), lit = on && isFocused() && !isInTouchMode();
+            float wide = getWidth(), tall = getHeight(), down = Math.max(0f, Math.min(1f, press.at));
+            canvas.save();
+            canvas.scale(pop.at, pop.at, wide / 2f, tall / 2f);
+            slab(canvas, 0f, 0f, wide, tall, down, tone, on, px, paint);
+            if (on && isHovered() && !held) plate(canvas, px, px, wide - px, tall - 3f * px, 2, px, 0x18543847, paint);
+            float y = (tall - 2f * px) / 2f + 2f * px * down;
+            int color = slabInk(tone, on);
+            if (icon != null) {
+                float x = wide / 2f;
+                if (label != null) x -= (ink.measureText(label) + 6f * dense) / 2f;
+                paint.setColor(INK);
+                stamp(canvas, icon, color, x, y, Math.round(dense * 1.7f), paint);
+            }
+            if (label != null) {
+                ink.setColor(color);
+                float size = ink.getTextSize(), need = ink.measureText(label), space = wide - 14f * dense - (icon == null ? 0f : 26f * dense);
+                if (need > space) ink.setTextSize(size * space / need);
+                canvas.drawText(label, wide / 2f + (icon == null ? 0f : 13f * dense), y + ink.getTextSize() * 0.34f, ink);
+                ink.setTextSize(size);
+            }
+            if (lit) brackets(canvas, -px, -px, wide + px, tall + px, px, paint);
+            canvas.restore();
+            if (moving) postInvalidateOnAnimation();
+        }
+    }
+
+    static void brackets(Canvas canvas, float left, float top, float right, float bottom, int px, Paint paint) {
+        float arm = 6f * px, thick = 2f * px;
+        paint.setColor(ORANGE);
+        for (int side = 0; side < 4; side++) {
+            boolean east = side % 2 == 1, south = side > 1;
+            float x = east ? right : left, y = south ? bottom : top, wx = east ? -1f : 1f, wy = south ? -1f : 1f;
+            canvas.drawRect(Math.min(x, x + wx * arm), Math.min(y, y + wy * thick), Math.max(x, x + wx * arm), Math.max(y, y + wy * thick), paint);
+            canvas.drawRect(Math.min(x, x + wx * thick), Math.min(y, y + wy * arm), Math.max(x, x + wx * thick), Math.max(y, y + wy * arm), paint);
+        }
+    }
+
+    static EditText field(Context context, String text, int type, String hint) {
+        final EditText field = new EditText(context);
+        float dense = dense(context);
+        final Sheet sheet = new Sheet(context, 3, INK, WHITE);
+        field.setInputType(type);
+        field.setSingleLine((type & InputType.TYPE_TEXT_FLAG_MULTI_LINE) == 0);
+        field.setTypeface(font(context));
+        field.setTextSize(17);
+        field.setTextColor(INK);
+        field.setHintTextColor(0x80543847);
+        field.setHint(hint);
+        field.setText(text);
+        field.setBackground(sheet);
+        field.setPadding(Math.round(14 * dense), Math.round(12 * dense), Math.round(14 * dense), Math.round(12 * dense));
+        field.setHighlightColor(0x66FFC632);
+        field.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        field.setOnFocusChangeListener((view, focused) -> sheet.dress(focused ? ORANGE : INK, WHITE));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            GradientDrawable cursor = new GradientDrawable();
+            cursor.setColor(ORANGE);
+            cursor.setSize(Math.max(2, Math.round(2 * dense)), Math.round(20 * dense));
+            field.setTextCursorDrawable(cursor);
+            field.setTextSelectHandle(tint(field.getTextSelectHandle()));
+            field.setTextSelectHandleLeft(tint(field.getTextSelectHandleLeft()));
+            field.setTextSelectHandleRight(tint(field.getTextSelectHandleRight()));
+        }
+        return field;
+    }
+
+    private static Drawable tint(Drawable drawable) {
+        if (drawable == null) return null;
+        Drawable copy = drawable.mutate();
+        copy.setTint(ORANGE);
+        return copy;
+    }
+
+    static TextView words(Context context, String text, float size, int color, boolean strong) {
+        TextView view = new TextView(context);
+        view.setTypeface(strong ? bold(context) : font(context));
+        view.setTextSize(size);
+        view.setTextColor(color);
+        view.setText(text);
+        view.setIncludeFontPadding(false);
+        view.setLineSpacing(3f * dense(context), 1f);
+        return view;
+    }
+}
+
+final class Popup extends FrameLayout {
+    private static final String MARK = "popup";
+    private final FrameLayout root;
+    private final Sheet card;
+    private final LinearLayout keys;
+    private final TextView status;
+    private final List<View> shut = new ArrayList<>();
+    private final float dense;
+    private final View scrim;
+    private View back, first;
+    private NestedScrollView scroller;
+    private LinearLayout stack;
+    private boolean closing, stuck, busy;
+    private Runnable closed;
+    private View.OnKeyListener listener;
+    EditText field;
+
+    private static final class Sheet extends LinearLayout {
+        private final Paint paint = new Paint();
+        private final int px;
+        int most;
+
+        Sheet(Context context) {
+            super(context);
+            px = Flap.px(context);
+            setOrientation(VERTICAL);
+            setWillNotDraw(false);
+            setClickable(true);
+        }
+
+        @Override
+        protected void onMeasure(int wideSpec, int tallSpec) {
+            super.onMeasure(wideSpec, tallSpec);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float wide = getWidth(), tall = getHeight();
+            Flap.plate(canvas, 0f, 0f, wide, tall, 6, px, Flap.INK, paint);
+            Flap.plate(canvas, px, px, wide - px, tall - px, 5, px, Flap.EDGE, paint);
+            Flap.plate(canvas, 3f * px, 3f * px, wide - 3f * px, tall - 3f * px, 4, px, Flap.SAND, paint);
+            super.onDraw(canvas);
+        }
+    }
+
+    Popup(FrameLayout root, String title) {
+        super(root.getContext());
+        this.root = root;
+        Context context = getContext();
+        dense = Flap.dense(context);
+        setTag(MARK);
+        scrim = new View(context);
+        scrim.setBackgroundColor(0xB0201420);
+        scrim.setOnClickListener(v -> back());
+        scrim.setFocusable(false);
+        addView(scrim, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        card = new Sheet(context);
+        card.setPadding(dp(20), dp(20), dp(20), dp(18));
+        TextView head = Flap.words(context, title, 21, Flap.RUST, true);
+        head.setGravity(Gravity.CENTER);
+        card.addView(head, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        status = Flap.words(context, "", 13, Flap.RUST, false);
+        status.setVisibility(GONE);
+        keys = new LinearLayout(context);
+        keys.setGravity(Gravity.CENTER);
+        FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        addView(card, place);
+    }
+
+    private int dp(float value) {
+        return Math.round(value * dense);
+    }
+
+    private LinearLayout stack() {
+        if (stack != null) return stack;
+        stack = new LinearLayout(getContext());
+        stack.setOrientation(LinearLayout.VERTICAL);
+        scroller = new NestedScrollView(getContext());
+        scroller.addView(stack, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f);
+        place.topMargin = dp(12);
+        card.addView(scroller, place);
+        return stack;
+    }
+
+    Popup text(String text) {
+        TextView words = Flap.words(getContext(), text, 15, Flap.INK, false);
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        place.topMargin = stack == null ? 0 : dp(12);
+        stack().addView(words, place);
+        return this;
+    }
+
+    Popup body(View view) {
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        place.topMargin = stack == null ? 0 : dp(12);
+        stack().addView(view, place);
+        if (view instanceof EditText && field == null) field = (EditText) view;
+        return this;
+    }
+
+    Popup fill(View view) {
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f);
+        place.topMargin = dp(12);
+        card.addView(view, place);
+        tall = true;
+        return this;
+    }
+
+    private boolean tall;
+
+    Popup key(String label, int tone, final Runnable run) {
+        return key(label, tone, true, run);
+    }
+
+    Popup key(String label, int tone, final boolean leave, final Runnable run) {
+        Flap.Key key = new Flap.Key(getContext(), label, null, tone);
+        key.setOnClickListener(v -> {
+            if (busy || closing) return;
+            if (leave) close();
+            if (run != null) run.run();
+        });
+        keys.addView(key);
+        if (tone == Flap.MAIN || first == null) first = key;
+        return this;
+    }
+
+    Popup stuck() {
+        stuck = true;
+        return this;
+    }
+
+    Popup closed(Runnable closed) {
+        this.closed = closed;
+        return this;
+    }
+
+    Popup keys(View.OnKeyListener listener) {
+        this.listener = listener;
+        return this;
+    }
+
+    void say(String text, boolean trouble) {
+        status.setText(text == null ? "" : text);
+        status.setTextColor(trouble ? Flap.RUST : Flap.SOFT);
+        status.setVisibility(text == null || text.isEmpty() ? GONE : VISIBLE);
+        if (!trouble || text == null || Flap.calm) return;
+        card.animate().cancel();
+        card.setTranslationX(dp(9));
+        card.animate().translationX(0f).setInterpolator(new OvershootInterpolator(6f)).setDuration(320L).start();
+    }
+
+    void busy(boolean on) {
+        busy = on;
+        for (int i = 0; i < keys.getChildCount(); i++) keys.getChildAt(i).setEnabled(!on);
+        if (field != null) field.setEnabled(!on);
+    }
+
+    boolean open() {
+        return !closing && getParent() != null;
+    }
+
+    Popup show() {
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        place.topMargin = dp(8);
+        card.addView(status, place);
+        place = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        place.topMargin = dp(16);
+        card.addView(keys, place);
+        for (int i = 0; i < root.getChildCount(); i++) {
+            View view = root.getChildAt(i);
+            if (!(view instanceof ViewGroup) || view instanceof ToastCard) continue;
+            if (((ViewGroup) view).getDescendantFocusability() == ViewGroup.FOCUS_BLOCK_DESCENDANTS) continue;
+            shut.add(view);
+        }
+        back = root.findFocus();
+        InputMethodManager keyboard = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (keyboard != null && back != null) keyboard.hideSoftInputFromWindow(back.getWindowToken(), 0);
+        for (View view : shut) ((ViewGroup) view).setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        root.addView(this, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        setElevation(dp(16));
+        scrim.setAlpha(0f);
+        scrim.animate().alpha(1f).setDuration(160L).start();
+        card.setAlpha(0f);
+        card.setScaleX(0.9f);
+        card.setScaleY(0.9f);
+        card.setTranslationY(dp(18));
+        card.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).setInterpolator(new OvershootInterpolator(1.5f)).setDuration(Flap.calm ? 1L : 260L).start();
+        if (field != null && !SettingsActivity.bigScreen(getContext())) {
+            field.requestFocus();
+            field.post(() -> {
+                if (keyboard != null && open()) keyboard.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
+            });
+        } else if (first != null && !isInTouchMode()) {
+            first.requestFocus();
+        }
+        return this;
+    }
+
+    @Override
+    protected void onMeasure(int wideSpec, int tallSpec) {
+        int wide = MeasureSpec.getSize(wideSpec), high = MeasureSpec.getSize(tallSpec), most = high - dp(24);
+        FrameLayout.LayoutParams place = (FrameLayout.LayoutParams) card.getLayoutParams();
+        int across = Math.min(wide - dp(28), dp(tall ? 620 : 440));
+        place.width = across;
+        int inner = across - card.getPaddingLeft() - card.getPaddingRight();
+        lineUp(inner);
+        if (tall) {
+            place.height = most;
+        } else {
+            place.height = LayoutParams.WRAP_CONTENT;
+            if (scroller != null) {
+                stack.measure(MeasureSpec.makeMeasureSpec(inner, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                LinearLayout.LayoutParams at = (LinearLayout.LayoutParams) scroller.getLayoutParams();
+                at.weight = 0f;
+                at.height = 0;
+                card.measure(MeasureSpec.makeMeasureSpec(across, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                int rest = card.getMeasuredHeight();
+                at.height = Math.max(dp(40), Math.min(stack.getMeasuredHeight(), most - rest));
+            }
+        }
+        super.onMeasure(wideSpec, tallSpec);
+    }
+
+    private void lineUp(int inner) {
+        int count = keys.getChildCount();
+        if (count == 0) return;
+        float widest = 0f;
+        for (int i = 0; i < count; i++) widest = Math.max(widest, ((Flap.Key) keys.getChildAt(i)).room());
+        boolean side = widest * count + dp(8) * (count - 1) <= inner;
+        keys.setOrientation(side ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        for (int i = 0; i < count; i++) {
+            LinearLayout.LayoutParams at = (LinearLayout.LayoutParams) keys.getChildAt(i).getLayoutParams();
+            at.width = side && count > 1 ? 0 : side ? Math.min(inner, dp(220)) : LayoutParams.MATCH_PARENT;
+            at.weight = side && count > 1 ? 1f : 0f;
+            at.height = dp(48);
+            at.leftMargin = side && i > 0 ? dp(8) : 0;
+            at.topMargin = !side && i > 0 ? dp(8) : 0;
+        }
+    }
+
+    void back() {
+        if (!stuck && !busy) close();
+    }
+
+    void close() {
+        if (closing) return;
+        closing = true;
+        InputMethodManager keyboard = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (keyboard != null) keyboard.hideSoftInputFromWindow(getWindowToken(), 0);
+        for (View view : shut) ((ViewGroup) view).setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        if (back != null && back.isShown()) back.requestFocus();
+        scrim.animate().alpha(0f).setDuration(140L).start();
+        card.animate().cancel();
+        card.animate().alpha(0f).scaleX(0.94f).scaleY(0.94f).setInterpolator(null).setDuration(Flap.calm ? 1L : 130L).withEndAction(() -> root.removeView(this)).start();
+        if (closed != null) closed.run();
+    }
+
+    @Override
+    public boolean onGenericMotionEvent(MotionEvent event) {
+        super.onGenericMotionEvent(event);
+        return true;
+    }
+
+    static Popup top(FrameLayout root) {
+        for (int i = root.getChildCount() - 1; i >= 0; i--) {
+            View view = root.getChildAt(i);
+            if (view instanceof Popup && !((Popup) view).closing) return (Popup) view;
+        }
+        return null;
+    }
+
+    boolean key(KeyEvent event) {
+        return listener != null && listener.onKey(this, event.getKeyCode(), event);
+    }
+}
+
 final class ToastCard extends LinearLayout {
     static final int DONE = 0, OFF = 1, WARN = 2;
     private static final String[] TROUBLE = {"could not", "couldn't", "no app", "no browser", "no file", "too big", "is empty", "may not", "aren't", " first", "not a ", "won't"};
@@ -11351,44 +15182,23 @@ final class ToastCard extends LinearLayout {
         setTag(MARK);
         setOrientation(HORIZONTAL);
         setGravity(Gravity.CENTER_VERTICAL);
-        setMinimumHeight(dp(72));
-        Plate plate = new Plate(density, 26f, false);
-        plate.dress(kind(message));
-        setBackground(plate);
-        setPadding(dp(60), dp(20), dp(action == null ? 30 : 18), dp(20));
-        TextView text = new TextView(getContext());
-        text.setText(message);
-        text.setTextColor(0xFFE8ECF6);
-        text.setTextSize(14f);
-        text.setIncludeFontPadding(false);
-        text.setGravity(Gravity.CENTER_VERTICAL);
-        text.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        setMinimumHeight(dp(56));
+        setBackground(new Plate(getContext(), kind(message)));
+        setPadding(dp(52), dp(12), dp(action == null ? 20 : 10), dp(14));
+        TextView text = Flap.words(getContext(), message, 14.5f, Flap.INK, false);
         text.setMaxLines(4);
         int room = Math.min(root.getWidth() > 0 ? root.getWidth() : getResources().getDisplayMetrics().widthPixels, dp(520));
-        text.setMaxWidth(Math.max(dp(90), room - dp(60 + 30) - (action == null ? 0 : dp(34) + Math.round(action.length() * 9f * density))));
+        text.setMaxWidth(Math.max(dp(90), room - dp(52 + 44) - (action == null ? 0 : dp(50) + Math.round(action.length() * 10f * density))));
         addView(text, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         if (action != null) {
-            TextView button = new TextView(getContext());
-            button.setText(action);
-            button.setTextColor(0xFF2B2100);
-            button.setTextSize(14f);
-            button.setMaxLines(1);
-            button.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-            button.setGravity(Gravity.CENTER);
-            button.setPadding(dp(16), 0, dp(16), 0);
-            button.setIncludeFontPadding(false);
-            GradientDrawable gold = new GradientDrawable();
-            gold.setColor(0xFFFFD23F);
-            gold.setCornerRadius(dp(18));
-            button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33000000), gold, null));
-            button.setFocusable(true);
+            Flap.Key button = new Flap.Key(getContext(), action, null, Flap.MAIN);
             button.setOnClickListener(v -> {
                 if (leaving) return;
                 dismiss();
                 if (listener != null) listener.onClick(v);
             });
-            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(36));
-            place.setMarginStart(dp(14));
+            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(40));
+            place.setMarginStart(dp(12));
             addView(button, place);
         }
         setOnClickListener(v -> dismiss());
@@ -11402,15 +15212,14 @@ final class ToastCard extends LinearLayout {
         }
         ToastCard card = new ToastCard(root, message, action, listener);
         FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        place.bottomMargin = under;
+        place.bottomMargin = under + card.dp(14);
+        place.leftMargin = place.rightMargin = card.dp(12);
         root.addView(card, place);
-        card.setElevation(card.dp(12));
+        card.setElevation(card.dp(20));
         card.setAlpha(0f);
         card.setTranslationY(card.dp(46));
-        card.setScaleX(0.92f);
-        card.setScaleY(0.92f);
-        card.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setInterpolator(new OvershootInterpolator(1.3f)).setDuration(320L).start();
-        card.postDelayed(card.leave, action == null ? 2200L + message.length() * 18L : 5200L);
+        card.animate().alpha(1f).translationY(0f).setInterpolator(new OvershootInterpolator(1.6f)).setDuration(320L).start();
+        card.postDelayed(card.leave, action == null ? 2200L + message.length() * 22L : 5600L);
     }
 
     private static int kind(String message) {
@@ -11429,110 +15238,47 @@ final class ToastCard extends LinearLayout {
         leaving = true;
         removeCallbacks(leave);
         animate().cancel();
-        animate().alpha(0f).translationY(getTranslationY() + dp(26)).scaleX(0.95f).scaleY(0.95f).setInterpolator(null).setDuration(190L).withEndAction(() -> {
+        animate().alpha(0f).translationY(getTranslationY() + dp(26)).setInterpolator(null).setDuration(170L).withEndAction(() -> {
             if (getParent() instanceof ViewGroup) ((ViewGroup) getParent()).removeView(this);
         }).start();
     }
 
     static final class Plate extends Drawable {
-        private static final int SHADES = 6;
-        private static final int FACE = 0xFF253049;
-        private static final int[] BADGE = {0xFFFFD23F, 0xFF3A4766, 0xFFFF8A80}, GLYPH = {0xFF2B2100, 0xFFE8ECF6, 0xFF3A0D0A};
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF shape = new RectF(), tile = new RectF(), glow = new RectF();
-        private final Path glyph = new Path();
-        private final float density, round, pad;
-        private final boolean small;
-        private int kind, show = 255;
+        private static final int[] BADGE = {Flap.LEAF, Flap.FAINT, Flap.ORANGE};
+        private static final String[] GLYPH = {"tick", "minus", "warn"};
+        private final Paint paint = new Paint();
+        private final int px;
+        private final float dense;
+        private int kind;
 
-        Plate(float density, float round, boolean small) {
-            this.density = density;
-            this.round = round * density;
-            this.small = small;
-            pad = 10f * density;
+        Plate(Context context, int kind) {
+            px = Flap.px(context);
+            dense = Flap.dense(context);
+            this.kind = kind;
         }
 
         void dress(int kind) {
             if (this.kind == kind) return;
             this.kind = kind;
-            shade();
             invalidateSelf();
-        }
-
-        protected void onBoundsChange(Rect bounds) {
-            shade();
-        }
-
-        private void shade() {
-            Rect bounds = getBounds();
-            if (bounds.isEmpty()) return;
-            shape.set(bounds.left + pad, bounds.top + pad, bounds.right - pad, bounds.bottom - pad);
-            float side = (small ? 18f : 26f) * density, left = shape.left + (small ? 9f : 13f) * density;
-            tile.set(left, shape.centerY() - side / 2f, left + side, shape.centerY() + side / 2f);
-        }
-
-        private void fill(Canvas canvas, RectF at, float corner, int color) {
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(color);
-            paint.setAlpha(Color.alpha(color) * show / 255);
-            canvas.drawRoundRect(at, corner, corner, paint);
         }
 
         @Override
         public void draw(Canvas canvas) {
-            if (shape.right <= shape.left) return;
-            for (int i = SHADES; i > 0; i--) {
-                float out = pad * 0.8f * i / SHADES;
-                glow.set(shape.left - out * 0.7f, shape.top - out * 0.2f, shape.right + out * 0.7f, shape.bottom + out);
-                fill(canvas, glow, round + out * 0.7f, 0x0B000000);
-            }
-            fill(canvas, shape, round, FACE);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Math.max(1f, density));
-            paint.setColor(0x1FFFFFFF);
-            paint.setAlpha(0x1F * show / 255);
-            glow.set(shape);
-            glow.inset(density * 0.5f, density * 0.5f);
-            canvas.drawRoundRect(glow, round, round, paint);
-            fill(canvas, tile, tile.width() / 2f, BADGE[kind]);
-            drawGlyph(canvas, GLYPH[kind]);
-        }
-
-        private void drawGlyph(Canvas canvas, int color) {
-            float x = tile.centerX(), y = tile.centerY(), unit = tile.width() / 22f;
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeJoin(Paint.Join.ROUND);
-            paint.setStrokeWidth(2.4f * unit);
-            paint.setColor(color);
-            paint.setAlpha(Color.alpha(color) * show / 255);
-            glyph.reset();
-            if (kind == DONE) {
-                glyph.moveTo(x - 5f * unit, y + 0.4f * unit);
-                glyph.lineTo(x - 1.4f * unit, y + 4f * unit);
-                glyph.lineTo(x + 5.4f * unit, y - 4f * unit);
-            } else if (kind == OFF) {
-                glyph.moveTo(x - 5f * unit, y);
-                glyph.lineTo(x + 5f * unit, y);
-            } else {
-                glyph.moveTo(x, y - 5.6f * unit);
-                glyph.lineTo(x, y + 0.8f * unit);
-                glyph.moveTo(x, y + 5.4f * unit);
-                glyph.lineTo(x, y + 5.5f * unit);
-            }
-            canvas.drawPath(glyph, paint);
+            Rect at = getBounds();
+            Flap.plate(canvas, at.left, at.top, at.right, at.bottom, 4, px, Flap.INK, paint);
+            Flap.plate(canvas, at.left + px, at.top + px, at.right - px, at.bottom - 3f * px, 3, px, Flap.CARD, paint);
+            float side = 26f * dense, left = at.left + 13f * dense, y = at.top + (at.height() - 2f * px) / 2f;
+            Flap.framed(canvas, left, y - side / 2f, left + side, y + side / 2f, 3, px, Flap.INK, BADGE[kind], paint);
+            Flap.stamp(canvas, GLYPH[kind], Flap.WHITE, left + side / 2f, y, Math.round(dense * 1.4f), paint);
         }
 
         @Override
         public void setAlpha(int alpha) {
-            show = alpha;
-            invalidateSelf();
         }
 
         @Override
         public void setColorFilter(ColorFilter filter) {
-            paint.setColorFilter(filter);
-            invalidateSelf();
         }
 
         @Override

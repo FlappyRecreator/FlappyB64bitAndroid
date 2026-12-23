@@ -26,14 +26,11 @@ import android.animation.TimeInterpolator;
 import android.animation.ValueAnimator;
 import android.content.ContentResolver;
 import android.content.ContentValues;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.AssetFileDescriptor;
-import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -49,7 +46,6 @@ import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.media.AudioFormat;
 import android.media.Image;
 import android.media.MediaCodec;
@@ -81,7 +77,6 @@ import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.view.animation.PathInterpolator;
-import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -89,7 +84,6 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.Nullable;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.res.ResourcesCompat;
@@ -98,11 +92,6 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
-import com.google.android.material.button.MaterialButton;
-import com.google.android.material.card.MaterialCardView;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.google.android.material.materialswitch.MaterialSwitch;
-import com.google.android.material.slider.Slider;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -112,7 +101,6 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -125,19 +113,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class ReplayActivity extends AppCompatActivity implements Choreographer.FrameCallback {
 
-    static final int COLOR_BG = 0xFF0D1321;
-    static final int COLOR_ROW = 0xFF182134;
     static final int COLOR_HIGH = 0xFF253049;
     static final int COLOR_ON = 0xFFE8ECF6;
     static final int COLOR_ON_VARIANT = 0xFFA4AEC4;
     static final int COLOR_PRIMARY = 0xFFFFD23F;
     static final int COLOR_ON_PRIMARY = 0xFF2B2100;
-    static final int COLOR_PRIMARY_CONTAINER = 0xFF4A3D0A;
-    static final int COLOR_ON_PRIMARY_CONTAINER = 0xFFFFE38A;
-    static final int COLOR_TRACK_OFF = 0xFF2E3A57;
-    static final int COLOR_RIPPLE = 0x29FFFFFF;
-    static final int COLOR_PRIMARY_RIPPLE = 0x33FFD23F;
-    static final int COLOR_SKY = 0xFF63D2E0;
     static final int COLOR_SCRIM = 0xCC0D1321;
     static final float[] SPEEDS = {0.25f, 0.5f, 1f, 2f};
     static final int NORMAL_SPEED = 2;
@@ -154,7 +134,6 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
     private SharedPreferences prefs;
     private Typeface pixelFont;
     private Typeface pixelBold;
-    private Typeface mediumFont;
     private float density;
     private FrameLayout root;
     private LinearLayout listContent;
@@ -167,8 +146,8 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
     private ImageView playButton;
     private TextView speedButton;
     private ImageView soundButton;
-    private MaterialButton saveButton;
-    private Slider timeline;
+    private Flap.Key saveButton;
+    private Track timeline;
     private GameView player;
     private GameView.Film film;
     private File filmFile;
@@ -190,7 +169,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
     private boolean looping;
     private Insets bars = Insets.NONE;
     private Exporter exporter;
-    private AlertDialog exportDialog;
+    private Popup exportDialog;
     private TextView exportText;
     private View exportBar;
     private int playerToken;
@@ -238,7 +217,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         soundOn = flag(SettingsActivity.PREF_SOUND_ENABLED, true);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         root = new FrameLayout(this);
-        root.setBackgroundColor(COLOR_BG);
+        root.setBackgroundColor(Flap.SAND);
         setContentView(root);
         hideSystemBars();
         root.post(this::requestHighestRefreshRate);
@@ -250,7 +229,9 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (playerScreen != null) closePlayer();
+                Popup popup = Popup.top(root);
+                if (popup != null) popup.back();
+                else if (playerScreen != null) closePlayer();
                 else finish();
             }
         });
@@ -285,7 +266,6 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
             pixelBold = null;
         }
         if (pixelBold == null) pixelBold = pixelFont;
-        mediumFont = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     }
 
     private boolean flag(String key, boolean fallback) {
@@ -329,20 +309,11 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         return shape;
     }
 
-    private static Drawable rowBackground(float top, float bottom) {
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(COLOR_ROW);
-        shape.setCornerRadii(new float[] {top, top, top, top, bottom, bottom, bottom, bottom});
-        return new RippleDrawable(ColorStateList.valueOf(COLOR_RIPPLE), shape, null);
-    }
-
     private ImageView roundButton(int icon, int fill, int iconColor, int size, String description) {
         ImageView button = new ImageView(this);
-        GradientDrawable shape = new GradientDrawable();
-        shape.setShape(GradientDrawable.OVAL);
-        shape.setColor(fill);
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(fill == COLOR_PRIMARY ? 0x33000000 : COLOR_RIPPLE), shape, null));
+        button.setBackground(new Flap.Face(this, fill == COLOR_PRIMARY ? Flap.MAIN : Flap.PLAIN, 0));
         button.setScaleType(ImageView.ScaleType.CENTER);
+        button.setPadding(0, 0, 0, dp(3));
         button.setImageDrawable(new Icon(icon, dp(size * 0.5f), dp(2.5f), iconColor));
         button.setContentDescription(description);
         button.setClickable(true);
@@ -355,46 +326,43 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         button.setContentDescription(description);
     }
 
-    private AlertDialog showDialog(MaterialAlertDialogBuilder builder) {
-        AlertDialog dialog = builder.show();
-        int[] which = {DialogInterface.BUTTON_POSITIVE, DialogInterface.BUTTON_NEGATIVE, DialogInterface.BUTTON_NEUTRAL};
-        for (int type : which) {
-            Button button = dialog.getButton(type);
-            if (button == null) continue;
-            button.setTextColor(COLOR_PRIMARY);
-            if (button instanceof MaterialButton) ((MaterialButton) button).setRippleColor(ColorStateList.valueOf(COLOR_PRIMARY_RIPPLE));
-        }
-        return dialog;
-    }
-
     private void announce(String message, String actionLabel, View.OnClickListener action) {
         ToastCard.show(root, message, actionLabel, action, bars.bottom);
     }
 
+    private int side() {
+        return Math.max(dp(14), (getResources().getDisplayMetrics().widthPixels - dp(700)) / 2);
+    }
+
     private void applyInsets() {
-        if (listScreen != null) listScreen.setPadding(bars.left, bars.top, bars.right, 0);
-        if (listContent != null) listContent.setPadding(dp(16), dp(4), dp(16), dp(24) + bars.bottom);
+        if (listScreen != null) listScreen.setPadding(bars.left, 0, bars.right, 0);
+        if (listHead != null && listHead.getLayoutParams() != null) {
+            banner.inset = bars.top;
+            listHead.getLayoutParams().height = dp(62) + bars.top;
+            listHead.requestLayout();
+        }
+        if (listContent != null) listContent.setPadding(side(), dp(8), side(), dp(28) + bars.bottom);
         if (topBar != null) topBar.setPadding(dp(14) + bars.left, dp(8) + bars.top, dp(16) + bars.right, dp(24));
         if (controls != null) controls.setPadding(dp(16) + bars.left, dp(24), dp(16) + bars.right, dp(12) + bars.bottom);
         if (stage != null) fitStage();
     }
 
-    private LinearLayout header(String title, View.OnClickListener back) {
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView backButton = roundButton(Icon.BACK, COLOR_HIGH, COLOR_ON, 44, "Back");
+    private FrameLayout header(String title, View.OnClickListener back) {
+        FrameLayout header = new FrameLayout(this);
+        banner = new Flap.Banner(this, title);
+        header.addView(banner, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        Flap.Key backButton = new Flap.Key(this, null, "back", Flap.PLAIN);
+        backButton.setContentDescription("Back");
         backButton.setOnClickListener(back);
-        pressable(backButton);
-        header.addView(backButton, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        TextView label = text(title, 26, COLOR_PRIMARY, pixelBold);
-        label.setLetterSpacing(0.06f);
-        label.setMaxLines(1);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        params.setMarginStart(dp(14));
-        header.addView(label, params);
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.LEFT | Gravity.BOTTOM);
+        params.leftMargin = dp(12);
+        params.bottomMargin = dp(10);
+        header.addView(backButton, params);
         return header;
     }
+
+    private Flap.Banner banner;
+    private FrameLayout listHead;
 
     private void pressable(final View view) {
         view.setOnTouchListener((v, event) -> {
@@ -419,9 +387,9 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
     private void showList() {
         LinearLayout screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout head = header("REPLAYS", v -> finish());
-        head.setPadding(dp(14), 0, dp(16), 0);
-        screen.addView(head, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60)));
+        FrameLayout head = header("REPLAYS", v -> finish());
+        screen.addView(head, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(62)));
+        listHead = head;
         listScroll = new ScrollView(this);
         listScroll.setClipToPadding(false);
         listContent = new LinearLayout(this);
@@ -501,10 +469,10 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         thumbs().forget(all);
         if (shown == 0) {
             String message;
-            if (!recording()) message = "Replays are off\nTurn on Record replays in Settings";
+            if (!recording()) message = "Replays are off\nTurn on Record rounds in Settings > Replays";
             else if (bestFirst) message = "No best round yet\nPlay a round and it shows up here";
             else message = "No replays yet\nPlay a round and it shows up here";
-            TextView empty = text(message, 15, COLOR_ON_VARIANT, pixelFont);
+            TextView empty = text(message, 16, Flap.INK, pixelFont);
             empty.setGravity(Gravity.CENTER);
             empty.setLineSpacing(dp(6), 1f);
             empty.setPadding(dp(16), dp(56), dp(16), dp(40));
@@ -516,7 +484,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         if (!recording()) note = "Recording is off, so new rounds won't be saved.";
         else if (bestFirst) note = "Only your best round is kept. Beat it and the new one takes its place.";
         else note = "Your newest rounds are kept automatically.";
-        TextView hint = text(note + " Long-press a replay to delete it.", 13, COLOR_ON_VARIANT, null);
+        TextView hint = text(note + " Hold a replay to delete it.", 14, Flap.INK, pixelFont);
         hint.setPadding(dp(8), dp(16), dp(8), 0);
         listContent.addView(hint);
         enter(hint);
@@ -543,8 +511,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
             }
         }
         if (loaded.isEmpty()) return 0;
-        TextView label = text(title.toUpperCase(Locale.US), 12, COLOR_PRIMARY, pixelBold);
-        label.setLetterSpacing(0.12f);
+        TextView label = text(title.toUpperCase(Locale.US), 15, Flap.INK, pixelBold);
         LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         labelParams.setMarginStart(dp(8));
         labelParams.topMargin = dp(listContent.getChildCount() == 0 ? 6 : 24);
@@ -553,11 +520,9 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         enter(label);
         for (int i = 0; i < loaded.size(); i++) {
             View row = row(kept.get(i), loaded.get(i));
-            float top = i == 0 ? dp(24) : dp(6);
-            float bottom = i == loaded.size() - 1 ? dp(24) : dp(6);
-            row.setBackground(rowBackground(top, bottom));
+            row.setBackground(new Flap.Face(this, Flap.PLAIN, Flap.CARD));
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            params.topMargin = i == 0 ? 0 : dp(3);
+            params.topMargin = i == 0 ? 0 : dp(9);
             listContent.addView(row, params);
             enter(row);
         }
@@ -595,8 +560,8 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(100));
-        row.setPadding(dp(10), dp(10), dp(12), dp(10));
-        ThumbView thumb = new ThumbView(this, dp(12), clockText(loaded.seconds), pixelFont, density);
+        row.setPadding(dp(12), dp(12), dp(14), dp(17));
+        ThumbView thumb = new ThumbView(this, dp(3), clockText(loaded.seconds), pixelFont, density);
         thumb.setContentDescription("Snapshot of the round");
         row.addView(thumb, new LinearLayout.LayoutParams(dp(THUMB_WIDTH_DP), dp(THUMB_HEIGHT_DP)));
         thumbs().request(file, thumb);
@@ -606,26 +571,26 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         LinearLayout titleLine = new LinearLayout(this);
         titleLine.setOrientation(LinearLayout.HORIZONTAL);
         titleLine.setGravity(Gravity.CENTER_VERTICAL);
-        TextView score = text("SCORE " + loaded.score, 17, COLOR_PRIMARY, pixelBold);
+        TextView score = text("SCORE " + loaded.score, 17, Flap.INK, pixelBold);
         score.setLetterSpacing(0.04f);
         score.setMaxLines(1);
         titleLine.addView(score);
         if (loaded.score > loaded.bestBefore) {
-            TextView best = text("NEW BEST", 10, COLOR_ON_PRIMARY_CONTAINER, pixelBold);
-            best.setLetterSpacing(0.08f);
-            best.setBackground(rounded(COLOR_PRIMARY_CONTAINER, dp(8)));
-            best.setPadding(dp(8), dp(2), dp(8), dp(2));
+            TextView best = text("BEST", 11, Flap.GOLD_INK, pixelBold);
+            best.setMaxLines(1);
+            best.setBackground(new Flap.Sheet(this, 2, Flap.INK, Flap.GOLD));
+            best.setPadding(dp(7), dp(4), dp(7), dp(4));
             LinearLayout.LayoutParams bestParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             bestParams.setMarginStart(dp(8));
             titleLine.addView(best, bestParams);
         }
         info.addView(titleLine);
-        TextView date = text(when(loaded.savedAt), 15, COLOR_ON, mediumFont);
+        TextView date = text(when(loaded.savedAt), 15, Flap.INK, pixelFont);
         date.setMaxLines(1);
         LinearLayout.LayoutParams dateParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         dateParams.topMargin = dp(4);
         info.addView(date, dateParams);
-        TextView summary = text(describe(loaded), 13, COLOR_ON_VARIANT, null);
+        TextView summary = text(describe(loaded), 13, Flap.SOFT, pixelFont);
         summary.setMaxLines(1);
         LinearLayout.LayoutParams summaryParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         summaryParams.topMargin = dp(2);
@@ -650,11 +615,8 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
     }
 
     private void askDelete(final View row, final File file, final GameView.Film loaded) {
-        showDialog(new MaterialAlertDialogBuilder(this)
-                .setTitle("Delete this replay?")
-                .setMessage("Score " + loaded.score + " from " + when(loaded.savedAt) + ". This can't be undone.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Delete", (dialog, which) -> {
+        new Popup(root, "Delete this replay?").text("Score " + loaded.score + ", " + when(loaded.savedAt) + ". This can't be undone.")
+                .key("Cancel", Flap.PLAIN, null).key("Delete", Flap.BAD, () -> {
                     boolean gone = file.delete() || !file.exists();
                     thumbs().drop(file);
                     haptic(root, gone ? confirmHaptic() : rejectHaptic());
@@ -662,7 +624,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
                     collapse(row, () -> {
                         if (listContent != null) fillList(false);
                     });
-                }));
+                }).show();
     }
 
     private void collapse(final View row, final Runnable after) {
@@ -1392,7 +1354,6 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         player.filmLoad(film);
         if (!player.filmReady()) return;
         filmLoaded = true;
-        timeline.setValueFrom(0f);
         timeline.setValueTo((float) filmLength);
         timeline.setValue(0f);
         updateTime();
@@ -1442,7 +1403,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {COLOR_SCRIM, 0x000D1321}));
-        ImageView back = roundButton(Icon.BACK, COLOR_HIGH, COLOR_ON, 44, "Back");
+        ImageView back = roundButton(Icon.BACK, COLOR_HIGH, Flap.INK, 44, "Back");
         back.setOnClickListener(v -> closePlayer());
         pressable(back);
         topBar.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
@@ -1451,7 +1412,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         TextView score = text("SCORE " + film.score, 20, COLOR_PRIMARY, pixelBold);
         score.setLetterSpacing(0.06f);
         titles.addView(score);
-        TextView detail = text(when(film.savedAt) + "  ·  " + modeName(film), 13, COLOR_ON_VARIANT, null);
+        TextView detail = text(when(film.savedAt) + "  ·  " + modeName(film), 13, COLOR_ON_VARIANT, pixelFont);
         detail.setMaxLines(1);
         titles.addView(detail);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -1469,45 +1430,36 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         timeText.setPadding(dp(4), 0, 0, 0);
         timeRow.addView(timeText);
         controls.addView(timeRow);
-        timeline = new Slider(this);
-        timeline.setValueFrom(0f);
+        timeline = new Track(this);
         timeline.setValueTo(1f);
         timeline.setValue(0f);
-        timeline.setLabelBehavior(com.google.android.material.slider.LabelFormatter.LABEL_GONE);
-        timeline.setThumbTintList(ColorStateList.valueOf(COLOR_PRIMARY));
-        timeline.setTrackActiveTintList(ColorStateList.valueOf(COLOR_PRIMARY));
-        timeline.setTrackInactiveTintList(ColorStateList.valueOf(COLOR_TRACK_OFF));
-        timeline.setHaloTintList(ColorStateList.valueOf(0x33FFD23F));
         timeline.setContentDescription("Replay position");
-        timeline.addOnChangeListener((slider, value, fromUser) -> {
-            if (!fromUser || !filmLoaded) return;
-            requestSeek(value);
-            showControls();
-        });
-        timeline.addOnSliderTouchListener(new Slider.OnSliderTouchListener() {
+        timeline.watcher = new Track.Watcher() {
             @Override
-            public void onStartTrackingTouch(Slider slider) {
-                haptic(slider, HapticFeedbackConstants.CLOCK_TICK);
-                draggingTimeline = true;
-                resumeAfterDrag = playing;
-                if (playing) pause();
+            public void held(boolean down) {
+                draggingTimeline = down;
+                if (down) {
+                    haptic(timeline, HapticFeedbackConstants.CLOCK_TICK);
+                    resumeAfterDrag = playing;
+                    if (playing) pause();
+                } else {
+                    requestSeek(timeline.getValue());
+                    runSeek(true);
+                    updateTime();
+                    if (resumeAfterDrag && player != null && !player.filmEnded()) play();
+                    resumeAfterDrag = false;
+                }
                 showControls();
             }
 
             @Override
-            public void onStopTrackingTouch(Slider slider) {
-                draggingTimeline = false;
-                requestSeek(slider.getValue());
-                runSeek(true);
-                updateTime();
-                if (resumeAfterDrag && player != null && !player.filmEnded()) play();
-                resumeAfterDrag = false;
+            public void moved(float value) {
+                if (!filmLoaded) return;
+                requestSeek(value);
                 showControls();
             }
-        });
-        LinearLayout.LayoutParams sliderParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sliderParams.setMarginStart(dp(-8));
-        sliderParams.setMarginEnd(dp(-8));
+        };
+        LinearLayout.LayoutParams sliderParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
         controls.addView(timeline, sliderParams);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -1519,11 +1471,11 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         });
         pressable(playButton);
         row.addView(playButton, new LinearLayout.LayoutParams(dp(52), dp(52)));
-        speedButton = text(speedLabel(), 14, COLOR_ON, pixelFont);
+        speedButton = text(speedLabel(), 15, Flap.INK, pixelFont);
         speedButton.setGravity(Gravity.CENTER);
         speedButton.setMinWidth(dp(64));
-        speedButton.setPadding(dp(12), 0, dp(12), 0);
-        speedButton.setBackground(new RippleDrawable(ColorStateList.valueOf(COLOR_RIPPLE), rounded(COLOR_HIGH, dp(20)), null));
+        speedButton.setPadding(dp(12), 0, dp(12), dp(3));
+        speedButton.setBackground(new Flap.Face(this, Flap.PLAIN, 0));
         speedButton.setClickable(true);
         speedButton.setFocusable(true);
         speedButton.setContentDescription("Playback speed " + speedLabel());
@@ -1534,7 +1486,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         LinearLayout.LayoutParams speedParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
         speedParams.setMarginStart(dp(12));
         row.addView(speedButton, speedParams);
-        soundButton = roundButton(soundOn ? Icon.SOUND_ON : Icon.SOUND_OFF, COLOR_HIGH, COLOR_ON, 44, soundOn ? "Mute" : "Unmute");
+        soundButton = roundButton(soundOn ? Icon.SOUND_ON : Icon.SOUND_OFF, COLOR_HIGH, Flap.INK, 44, soundOn ? "Mute" : "Unmute");
         soundButton.setOnClickListener(v -> {
             haptic(v, HapticFeedbackConstants.CLOCK_TICK);
             toggleSound();
@@ -1544,17 +1496,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         soundParams.setMarginStart(dp(8));
         row.addView(soundButton, soundParams);
         row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
-        saveButton = new MaterialButton(this);
-        saveButton.setText("Save video");
-        saveButton.setAllCaps(false);
-        saveButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        saveButton.setTextColor(COLOR_ON_PRIMARY);
-        saveButton.setBackgroundTintList(ColorStateList.valueOf(COLOR_PRIMARY));
-        saveButton.setRippleColor(ColorStateList.valueOf(0x33000000));
-        saveButton.setCornerRadius(dp(24));
-        saveButton.setInsetTop(0);
-        saveButton.setInsetBottom(0);
-        if (pixelFont != null) saveButton.setTypeface(pixelFont);
+        saveButton = new Flap.Key(this, "Save video", null, Flap.MAIN);
         saveButton.setOnClickListener(v -> {
             haptic(v, HapticFeedbackConstants.VIRTUAL_KEY);
             askExport();
@@ -1593,7 +1535,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
 
     private void toggleSound() {
         soundOn = !soundOn;
-        setIcon(soundButton, soundOn ? Icon.SOUND_ON : Icon.SOUND_OFF, COLOR_ON, 44, soundOn ? "Mute" : "Unmute");
+        setIcon(soundButton, soundOn ? Icon.SOUND_ON : Icon.SOUND_OFF, Flap.INK, 44, soundOn ? "Mute" : "Unmute");
         pop(soundButton);
         if (player != null) player.filmSetAudible(soundOn && playing);
         if (!controlsVisible) showFlash(soundOn ? Icon.SOUND_ON : Icon.SOUND_OFF);
@@ -1920,7 +1862,14 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getAction() == KeyEvent.ACTION_DOWN && handleKey(event)) return true;
+        Popup popup = root == null ? null : Popup.top(root);
+        boolean shut = popup != null && (event.getKeyCode() == KeyEvent.KEYCODE_ESCAPE || event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_B);
+        if (shut && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+            consumedKey = event.getKeyCode();
+            popup.back();
+            return true;
+        }
+        if (popup == null && event.getAction() == KeyEvent.ACTION_DOWN && handleKey(event)) return true;
         if (event.getAction() == KeyEvent.ACTION_UP && consumedKey == event.getKeyCode()) {
             consumedKey = -1;
             return true;
@@ -2072,6 +2021,92 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         if (thumbs != null) thumbs.shutdown();
         if (loader != null) loader.shutdownNow();
         dropPending();
+    }
+
+    static final class Track extends View {
+        interface Watcher {
+            void held(boolean down);
+
+            void moved(float value);
+        }
+
+        private final Paint paint = new Paint();
+        private final int px;
+        private final float dense;
+        private float value, most = 1f, grown;
+        private boolean held;
+        private long lastDraw;
+        Watcher watcher;
+
+        Track(android.content.Context context) {
+            super(context);
+            px = Flap.px(context);
+            dense = Flap.dense(context);
+        }
+
+        float getValue() {
+            return value;
+        }
+
+        float getValueTo() {
+            return most;
+        }
+
+        void setValue(float next) {
+            value = Math.max(0f, Math.min(most, next));
+            invalidate();
+        }
+
+        void setValueTo(float next) {
+            most = Math.max(0.001f, next);
+            setValue(value);
+        }
+
+        private float half() {
+            return 9f * dense;
+        }
+
+        private void follow(float x) {
+            float room = getWidth() - 2f * half();
+            if (room <= 0f) return;
+            setValue(most * Math.max(0f, Math.min(1f, (x - half()) / room)));
+            if (watcher != null) watcher.moved(value);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                held = true;
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                if (watcher != null) watcher.held(true);
+                follow(event.getX());
+            } else if (action == MotionEvent.ACTION_MOVE && held) {
+                follow(event.getX());
+            } else if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) && held) {
+                held = false;
+                if (watcher != null) watcher.held(false);
+                invalidate();
+            }
+            return true;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            long now = SystemClock.uptimeMillis();
+            float step = Math.min(0.05f, (now - lastDraw) / 1000f), want = held ? 1f : 0f;
+            lastDraw = now;
+            grown += (want - grown) * Math.min(1f, step * 18f);
+            if (Math.abs(want - grown) < 0.01f) grown = want;
+            else postInvalidateOnAnimation();
+            float wide = getWidth(), middle = getHeight() / 2f, half = half(), at = half + (wide - 2f * half) * value / most, thick = 5f * dense;
+            Flap.plate(canvas, 0f, middle - thick, wide, middle + thick, 1, px, Flap.INK, paint);
+            Flap.bar(canvas, px, middle - thick + px, wide - px, middle + thick - px, 0xFFCFC28F, paint);
+            Flap.bar(canvas, px, middle - thick + px, at, middle + thick - px, 0xFF73BF2E, paint);
+            Flap.bar(canvas, px, middle - thick + px, at, middle - thick + 2f * px, 0xFF9CE659, paint);
+            float tall = (12f + 2.5f * grown) * dense, side = (8f + grown) * dense;
+            Flap.slab(canvas, at - side, middle - tall, at + side, middle + tall, 0f, Flap.MAIN, true, px, paint);
+        }
     }
 
     static final class Icon extends Drawable {
@@ -2294,49 +2329,18 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         if (!filmLoaded || exporter != null || film == null) return;
         pause();
         final VideoPlan plan = plan(film);
-        String summary = plan.width + " × " + plan.height + "  ·  " + plan.fps + " fps  ·  "
-                + String.format(Locale.US, "%.0f", plan.bitrate / 1_000_000.0) + " Mbps  ·  " + (plan.sound ? "with sound" : "no sound")
-                + "\n\nAbout " + clockText(filmLength) + " long. Every frame is drawn from the replay, so it's smoother and sharper than a screen recording."
-                + "\n\nChange the size, frame rate, quality and credit in Settings > System > Replays.";
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(24), dp(4), dp(24), 0);
-        body.addView(text(summary, 14, COLOR_ON_VARIANT, null), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout creditRow = new LinearLayout(this);
-        creditRow.setOrientation(LinearLayout.HORIZONTAL);
-        creditRow.setGravity(Gravity.CENTER_VERTICAL);
-        creditRow.setMinimumHeight(dp(48));
-        LinearLayout creditTexts = new LinearLayout(this);
-        creditTexts.setOrientation(LinearLayout.VERTICAL);
-        creditTexts.addView(text("Credit in the corner", 15, COLOR_ON, mediumFont));
-        String[] credit = SettingsActivity.videoCredit(this);
-        creditTexts.addView(text(credit[0] + " " + credit[1], 12, COLOR_ON_VARIANT, null));
-        creditRow.addView(creditTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        final MaterialSwitch creditSwitch = new MaterialSwitch(this);
-        creditSwitch.setSaveEnabled(false);
-        int[][] states = {{android.R.attr.state_checked}, {}};
-        creditSwitch.setThumbTintList(new ColorStateList(states, new int[] {COLOR_ON_PRIMARY, 0xFF8791A8}));
-        creditSwitch.setTrackTintList(new ColorStateList(states, new int[] {COLOR_PRIMARY, COLOR_TRACK_OFF}));
-        creditSwitch.setTrackDecorationTintList(new ColorStateList(states, new int[] {Color.TRANSPARENT, 0xFF8791A8}));
-        creditSwitch.setChecked(plan.credit);
-        LinearLayout.LayoutParams switchParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        switchParams.leftMargin = dp(12);
-        creditRow.addView(creditSwitch, switchParams);
-        creditRow.setOnClickListener(v -> creditSwitch.setChecked(!creditSwitch.isChecked()));
-        creditSwitch.setOnCheckedChangeListener((button, checked) -> {
-            plan.credit = checked;
-            prefs.edit().putBoolean(SettingsActivity.PREF_REPLAY_CREDIT, checked).apply();
+        String summary = plan.width + " x " + plan.height + ", " + plan.fps + " fps, "
+                + String.format(Locale.US, "%.0f", plan.bitrate / 1_000_000.0) + " Mbps, " + (plan.sound ? "with sound" : "no sound")
+                + "\n\nAbout " + clockText(filmLength) + " long. It's drawn again from the replay, so it looks better than a screen recording."
+                + "\n\nChange the size, frame rate, quality and credit in Settings > Replays.";
+        final Flap.Key creditKey = new Flap.Key(this, plan.credit ? "Credit in the corner: on" : "Credit in the corner: off", plan.credit ? "tick" : "minus", plan.credit ? Flap.GOOD : Flap.PLAIN);
+        creditKey.setOnClickListener(v -> {
+            plan.credit = !plan.credit;
+            creditKey.put(plan.credit ? "Credit in the corner: on" : "Credit in the corner: off", plan.credit ? "tick" : "minus", plan.credit ? Flap.GOOD : Flap.PLAIN);
+            creditKey.bounce();
+            prefs.edit().putBoolean(SettingsActivity.PREF_REPLAY_CREDIT, plan.credit).apply();
         });
-        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowParams.topMargin = dp(10);
-        body.addView(creditRow, rowParams);
-        ScrollView scroller = new ScrollView(this);
-        scroller.addView(body);
-        showDialog(new MaterialAlertDialogBuilder(this)
-                .setTitle("Save as a video?")
-                .setView(scroller)
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Save video", (dialog, which) -> startExport(plan)));
+        new Popup(root, "Save as a video?").text(summary).body(creditKey).key("Cancel", Flap.PLAIN, null).key("Save video", Flap.MAIN, () -> startExport(plan)).show();
     }
 
     private void startExport(VideoPlan plan) {
@@ -2348,30 +2352,26 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         }
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(24), dp(8), dp(24), 0);
-        exportText = text("Getting ready", 15, COLOR_ON, mediumFont);
+        exportText = text("Getting ready", 15, Flap.INK, pixelFont);
         body.addView(exportText);
         FrameLayout track = new FrameLayout(this);
-        track.setBackground(rounded(COLOR_TRACK_OFF, dp(4)));
+        track.setBackground(new Flap.Sheet(this, 2, Flap.INK, Flap.GROOVE));
+        track.setPadding(dp(2), dp(2), dp(2), dp(2));
         exportBar = new View(this);
-        exportBar.setBackground(rounded(COLOR_PRIMARY, dp(4)));
+        exportBar.setBackgroundColor(Flap.LEAF);
         exportBar.setPivotX(0f);
         exportBar.setScaleX(0.001f);
-        track.addView(exportBar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)));
-        LinearLayout.LayoutParams trackParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8));
+        track.addView(exportBar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout.LayoutParams trackParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(18));
         trackParams.topMargin = dp(14);
         body.addView(track, trackParams);
-        TextView note = text("You can leave this screen on while it works.", 13, COLOR_ON_VARIANT, null);
+        TextView note = text("You can leave this screen on while it works.", 13, Flap.SOFT, pixelFont);
         LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         noteParams.topMargin = dp(12);
         body.addView(note, noteParams);
-        exportDialog = showDialog(new MaterialAlertDialogBuilder(this)
-                .setTitle("Saving video")
-                .setView(body)
-                .setCancelable(false)
-                .setNegativeButton("Cancel", (dialog, which) -> {
-                    if (exporter != null) exporter.cancel();
-                }));
+        exportDialog = new Popup(root, "Saving video").body(body).stuck().key("Cancel", Flap.PLAIN, () -> {
+            if (exporter != null) exporter.cancel();
+        }).show();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         File cache = new File(getCacheDir(), "video");
         exporter = new Exporter(this, GameView.filmPlaybackPrefs(film, plan.sound, false), film, plan, cache, new Exporter.Listener() {
@@ -2401,10 +2401,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
             startExport(plan);
         } else {
             haptic(root, rejectHaptic());
-            showDialog(new MaterialAlertDialogBuilder(this)
-                    .setTitle("Can't save videos")
-                    .setMessage("Saving to your Movies folder needs storage access on this version of Android.")
-                    .setPositiveButton("OK", null));
+            new Popup(root, "Can't save videos").text("Saving to your Movies folder needs storage access on this version of Android.").key("OK", Flap.MAIN, null).show();
         }
     }
 
@@ -2418,7 +2415,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         if (percent == lastPercent && stage.equals(lastStage)) return;
         lastPercent = percent;
         lastStage = stage;
-        exportText.setText(stage + "  ·  " + percent + "%");
+        exportText.setText(stage + " " + percent + "%");
         exportBar.setPivotX(0f);
         exportBar.animate().cancel();
         exportBar.animate().scaleX(Math.max(0.001f, clamped)).setDuration(180).setInterpolator(STANDARD).start();
@@ -2434,7 +2431,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         }
         if (!playing) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         try {
-            if (exportDialog != null) exportDialog.dismiss();
+            if (exportDialog != null) exportDialog.close();
         } catch (RuntimeException ignored) {
         }
         exportDialog = null;
@@ -2443,10 +2440,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         if (video == null) {
             if (error != null) {
                 haptic(root, rejectHaptic());
-                showDialog(new MaterialAlertDialogBuilder(this)
-                        .setTitle("The video wasn't saved")
-                        .setMessage(error)
-                        .setPositiveButton("OK", null));
+                new Popup(root, "The video wasn't saved").text(error).key("OK", Flap.MAIN, null).show();
             }
             return;
         }
@@ -2480,10 +2474,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         }
         if (where == null) {
             haptic(root, rejectHaptic());
-            showDialog(new MaterialAlertDialogBuilder(this)
-                    .setTitle("The video wasn't saved")
-                    .setMessage("There wasn't room to save it, or storage isn't available right now.")
-                    .setPositiveButton("OK", null));
+            new Popup(root, "The video wasn't saved").text("There wasn't room to save it, or storage isn't available right now.").key("OK", Flap.MAIN, null).show();
             return;
         }
         haptic(root, confirmHaptic());
@@ -2916,6 +2907,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
     }
 
     static final int[] GAME_SOUNDS = {R.raw.wing, R.raw.point, R.raw.hit, R.raw.die, R.raw.swooshing, R.raw.thunder, R.raw.rain, R.raw.storm_backtrack};
+    private static final int EXTRA_SOUNDS = Sounds.TOTAL;
 
     static final class Sample {
         final byte[] data;
@@ -3272,6 +3264,10 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
             Map<Integer, Future<Pcm>> sounds = new HashMap<>();
             if (plan.sound) {
                 for (final int raw : GAME_SOUNDS) sounds.put(raw, pool.submit(() -> cachedDecode(context, raw)));
+                for (int kind = 0; kind < EXTRA_SOUNDS; kind++) {
+                    final int extra = kind;
+                    sounds.put(-kind - 1, pool.submit(() -> resample(Sounds.make(extra), 1, Sounds.RATE)));
+                }
             }
             report(0f, "Getting ready");
             renderer = new GameView(owner, new MemoryPrefs(values), false);
@@ -3604,8 +3600,9 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
 
 final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, WorldLight {
 
-    private static final int[] RAY_STEPS = {22, 14, 9};
-    private static final float[] SHARE = {1f, 1f, 0.75f};
+    private static final int[] RAY_STEPS = {42, 22, 14, 9};
+    private static final int HIGH = 1, LOW = 3;
+    private static final float[] SHARE = {1f, 1f, 1f, 0.75f};
     private static final float SHARP_SIDE = 1260f;
     private static final int CHECK_FRAMES = 150;
     private static final int IDLE_FRAMES = 3600;
@@ -3615,12 +3612,12 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
     private static final String[] SPRITE_PARTS = {"aUv", "aStep", "aBox", "aRim", "aTint"};
     private static final int[] SPRITE_SIZES = {2, 2, 4, 4, 4};
     private static int rememberedTier = -1, savedTier;
-    private static final String KEY_TIER = "lightTier", KEY_TIER_RUNS = "lightTierRuns";
+    private static final String KEY_TIER = "lightLevel", KEY_TIER_RUNS = "lightLevelRuns", KEY_TIER_REST = "lightLevelRest";
     private static final int CALM_CHECKS = 6;
 
     private static final int BACK = 0, GLOW = 1, GLOW_SWAP = 2, HAZE = 3, HAZE_SWAP = 4, WIDE = 5, WIDE_SWAP = 6, RAYS = 7, RAYS_SWAP = 8, VEIL = 9, VEIL_SWAP = 10, FRONT_PAGE = 11, SKY = 12, LAYER = 13;
     private static final int PAGES = 14;
-    private static final int[] SHRINK = {1, 4, 4, 8, 8, 16, 16, 8, 8, 4, 4, 1, 4, 1};
+    private static final int[] SHRINK = {1, 4, 4, 8, 8, 16, 16, 8, 8, 4, 4, 1, 4, 1}, FINE = {1, 4, 4, 8, 8, 16, 16, 4, 4, 4, 4, 1, 3, 1};
 
     private static final String PRECISE = "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
             + "precision highp float;\n"
@@ -4075,8 +4072,10 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "uniform float uGrain[PIPES];\n"
             + "uniform vec3 uField;\n"
             + "uniform float uLow;\n"
+            + "uniform sampler2D uBody;\n"
             + "const vec3 SPARK = vec3(0.74, 0.84, 1.0);\n"
             + "vec4 back(vec2 p) { return texture2D(uBack, vec2(p.x, 1.0 - p.y)); }\n"
+            + "float bodyAt(vec2 p) { return texture2D(uBody, vec2(p.x, 1.0 - p.y)).a; }\n"
             + "float light(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\n"
             + "float noise(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }\n"
             + "float cloth(vec2 p) {\n"
@@ -4156,11 +4155,12 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "#ifndef BARE\n"
             + "  if (f.a > 0.004) {\n"
             + "  vec3 near = f.rgb / max(f.a, 0.004);\n"
+            + "  float mine = bodyAt(s);\n"
             + "  vec2 sun = uSun * uSize;\n"
             + "  vec2 toSun = normalize(sun - p + 0.001);\n"
             + "  float unit = uUnit;\n"
             + "  float side = (p.y - uGround.x) * uGround.y;\n"
-            + "  float inGround = step(0.0, side) * step(0.5, f.a);\n"
+            + "  float inGround = step(0.0, side) * step(0.5, f.a) * (1.0 - step(0.5, mine));\n"
             + "  float deep = max(1.0, uGround.y > 0.0 ? uSize.y - uGround.x : uGround.x);\n"
             + "  float depth = clamp(side / deep, 0.0, 1.0);\n"
             + "  float tall = max(1.0, uGround.y > 0.0 ? uGround.x : uSize.y - uGround.x);\n"
@@ -4208,9 +4208,26 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "          float fresnel = pow(1.0 - normal.z, 2.5);\n"
             + "          vec2 mirror = vec2((pipe.x + sign(bend) * half_ * (1.0 + 5.0 * (1.0 - normal.z))) * one.x, s.y);\n"
             + "          body = mix(body, back(mirror).rgb * 1.08, fresnel * (0.42 + 0.30 * uWet) * uMix.w);\n"
+            + "#ifdef ULTRA\n"
+            + "          vec2 thrownTo = (sun - uBird.xy) / uSize.y * uBird.z * (1.1 + 0.6 * bend) * one;\n"
+            + "          vec2 wide_ = one * uBird.z * 0.16;\n"
+            + "          float hid = bodyAt(s + thrownTo) * 0.28 + (bodyAt(s + thrownTo + wide_) + bodyAt(s + thrownTo - wide_) + bodyAt(s + thrownTo + vec2(wide_.x, -wide_.y)) + bodyAt(s + thrownTo + vec2(-wide_.x, wide_.y))) * 0.18;\n"
+            + "          body *= 1.0 - 0.52 * hid * uMix.z * min(uPower, 1.0) * day;\n"
+            + "          vec2 room_ = vec2((pipe.x + sign(bend) * half_ * (1.0 + 7.0 * (1.0 - normal.z))) * one.x, s.y);\n"
+            + "          vec4 beside = front(room_);\n"
+            + "          vec3 seen_ = mix(back(room_).rgb * 1.10, beside.rgb / max(beside.a, 0.01) * (fill_ + key * 0.55), beside.a * 0.85);\n"
+            + "          body = mix(body, seen_, pow(1.0 - normal.z, 1.7) * (0.40 + 0.30 * uWet) * uMix.w);\n"
+            + "          float strip = exp(-pow((bend + 0.52 * sign(p.x - sun.x + 0.001)) * 7.5, 2.0));\n"
+            + "          shine += mix(uWarm, back(vec2(0.5, 0.18)).rgb * 1.3, 0.45) * strip * 0.17 * under * uMix.w * mix(1.0, 0.55, uNight);\n"
+            + "          float low_ = exp(-max(-side, 0.0) / (unit * 34.0));\n"
+            + "          vec4 floor_ = front(vec2(s.x, (uGround.x + unit * 5.0 * uGround.y) * one.y));\n"
+            + "          body += near * floor_.rgb * key * low_ * 0.34;\n"
+            + "#else\n"
             + "          vec2 gap = p - uBird.xy - (uBird.xy - sun) / uSize.y * uBird.z * 1.6;\n"
             + "          gap /= uBird.z * vec2(1.25, 1.05);\n"
-            + "          body *= 1.0 - 0.34 * exp(-dot(gap, gap) * 1.5) * uMix.z * uPower * day;\n"
+            + "          float hid = max(exp(-dot(gap, gap) * 1.5), 0.85 * bodyAt(s + (sun - uBird.xy) / uSize.y * uBird.z * 0.8 * one));\n"
+            + "          body *= 1.0 - 0.34 * hid * uMix.z * uPower * day;\n"
+            + "#endif\n"
             + "          float gloss = pow(max(dot(normal, halfway), 0.0), 60.0);\n"
             + "          shine += uWarm * gloss * (mix(0.26, 0.50, uGain) + 0.35 * uWet) * under * uPower * mix(day, 1.0, 0.3);\n"
             + "          shine += SPARK * pow(max(dot(normal, normalize(bolt + vec3(0.0, 0.0, 1.0))), 0.0), 26.0) * uFlash * 0.55;\n"
@@ -4251,13 +4268,22 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "  }\n"
             + "  vec2 fromBird = (p - uBird.xy) / max(uBird.z, 1.0);\n"
             + "  float reach = length(fromBird);\n"
-            + "  if (reach < 1.7 && inGround < 0.5 && onPipe < 0.5) {\n"
-            + "    vec2 flat_ = fromBird * 0.72;\n"
+            + "  float over = max(mine, (1.0 - onPipe) * fall(1.7, 1.2, reach));\n"
+            + "  if (over > 0.003 && inGround < 0.5) {\n"
+            + "    vec2 flat_ = fromBird * min(0.72, 0.80 / max(reach, 0.01)) * fall(4.2, 2.6, reach);\n"
             + "    vec3 normal = normalize(vec3(flat_, sqrt(max(0.10, 1.0 - dot(flat_, flat_)))));\n"
             + "    float wrap = max(dot(normal, lamp) * 0.72 + 0.28, 0.0);\n"
             + "    vec3 plump = near * (fill_ * (0.94 + 0.42 * uStorm + 0.18 * uNight) + key * wrap * mix(0.40, 0.82, uGain) + SPARK * uFlash * (0.3 + 1.2 * max(dot(normal, bolt), 0.0)));\n"
-            + "    float over = fall(1.7, 1.2, reach);\n"
+            + "#ifdef ULTRA\n"
+            + "    vec4 nearL = front(s - vec2(unit * 11.0, 0.0) * one), nearR = front(s + vec2(unit * 11.0, 0.0) * one);\n"
+            + "    float openL = nearL.a * (1.0 - bodyAt(s - vec2(unit * 11.0, 0.0) * one)), openR = nearR.a * (1.0 - bodyAt(s + vec2(unit * 11.0, 0.0) * one));\n"
+            + "    plump += near * (nearL.rgb * openL * max(0.0, 0.5 - normal.x) + nearR.rgb * openR * max(0.0, 0.5 + normal.x)) * (fill_ + key) * 0.55;\n"
+            + "    plump += near * vec3(0.55, 0.50, 0.30) * key * max(0.0, normal.y * uGround.y) * 0.45 * exp(-max(-side, 0.0) / (unit * 60.0));\n"
+            + "    vec3 sky_ = back(vec2(clamp(s.x + normal.x * 0.22, 0.01, 0.99), clamp(s.y + normal.y * 0.22, 0.01, 0.99))).rgb;\n"
+            + "    plump = mix(plump, sky_, pow(1.0 - normal.z, 3.0) * 0.30 * uMix.w);\n"
+            + "#endif\n"
             + "    body = mix(body, plump, over);\n"
+            + "    shine *= 1.0 - mine;\n"
             + "    shine += uWarm * pow(max(dot(normal, halfway), 0.0), 24.0) * mix(0.10, 0.26, uGain) * uPower * over;\n"
             + "  }\n"
             + "  if (inGround > 0.5) {\n"
@@ -4274,7 +4300,15 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "    float high = clamp(-(uBird.y - uGround.x) * uGround.y / tall, 0.0, 1.0);\n"
             + "    vec2 spot = vec2(p.x - uBird.x - (uBird.x - sun.x) / uSize.y * (high * tall * 0.30 + side), side - unit * 13.0);\n"
             + "    spot /= vec2(uBird.z * (1.05 + 1.2 * high), uBird.z * (0.30 + 0.30 * high));\n"
+            + "#ifdef ULTRA\n"
+            + "    vec2 from_ = uBird.xy + vec2(spot.x, (spot.y * 1.15 + 0.12) * -uGround.y) * uBird.z * 1.35;\n"
+            + "    vec2 blur_ = vec2(0.10 + 0.34 * high) * uBird.z * one;\n"
+            + "    from_ *= one;\n"
+            + "    float shape_ = bodyAt(from_) * 0.24 + (bodyAt(from_ + blur_) + bodyAt(from_ - blur_) + bodyAt(from_ + vec2(blur_.x, -blur_.y)) + bodyAt(from_ + vec2(-blur_.x, blur_.y))) * 0.19;\n"
+            + "    ground = max(ground, max(shape_, exp(-dot(spot, spot) * 1.6) * 0.55) * (1.0 - 0.70 * high) * mix(uPower * day, 1.0, 0.35));\n"
+            + "#else\n"
             + "    ground = max(ground, exp(-dot(spot, spot) * 1.2) * (0.95 - 0.72 * high) * mix(uPower * day, 1.0, 0.35));\n"
+            + "#endif\n"
             + "    body = mix(body, mix(body, vec3(light(body)) * vec3(0.965, 0.99, 1.045), 0.70) * 1.24, snowy);\n"
             + "    body *= 1.0 - mix(0.58, 0.44, snowy) * ground * uMix.z;\n"
             + "    body = mix(body, body * vec3(0.86, 0.92, 1.08), ground * 0.5 * uMix.z);\n"
@@ -4282,18 +4316,37 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "    float slow = p.y / unit;\n"
             + "    float wave = (sin(slow * 0.55 + uTime * 2.2) + 0.6 * sin(slow * 1.3 - uTime * 3.1 + p.x / unit * 0.05)) * unit * (0.3 + 1.6 * depth) * (0.12 + 0.88 * uWet);\n"
             + "    vec2 flip = vec2(s.x + wave * one.x, (uGround.x - side * 1.1 * uGround.y) * one.y);\n"
+            + "#ifdef ULTRA\n"
+            + "    float rough = 0.25 + 3.2 * depth;\n"
+            + "    float jit = noise(floor(p)) - 0.5;\n"
+            + "    vec4 other = vec4(0.0);\n"
+            + "    vec3 beyond = vec3(0.0);\n"
+            + "    for (int k = 0; k < 5; k++) {\n"
+            + "      float kk = float(k) - 2.0 + jit;\n"
+            + "      vec2 at_ = flip + vec2(kk * 0.55, kk) * rough * unit * one;\n"
+            + "      other += front(at_) * 0.2;\n"
+            + "      beyond += back(at_).rgb * 0.2;\n"
+            + "    }\n"
+            + "    vec3 seen = beyond * (1.0 - other.a) + other.rgb * (fill_ + key * 0.75 + SPARK * uFlash * 0.6);\n"
+            + "#else\n"
             + "    vec4 other = front(flip);\n"
             + "    vec3 seen = back(flip).rgb * (1.0 - other.a) + other.rgb * (fill_ + key * 0.5 + SPARK * uFlash * 0.6);\n"
+            + "#endif\n"
             + "    float puddle = smoothstep(0.35, 0.75, 0.5 + 0.5 * sin((p.x + uScroll) / uSize.y * 9.0) * sin((p.x + uScroll) / uSize.y * 23.0 + depth * 5.0));\n"
             + "    float gloss = (1.0 - snowy) * (0.055 + uWet * (0.335 + 0.34 * puddle)) * (1.0 - smoothstep(0.05, 0.95, depth)) * uMix.w;\n"
+            + "#ifdef ULTRA\n"
+            + "    gloss += (1.0 - snowy) * 0.29 * (1.0 - uWet) * (0.35 + 0.65 * other.a) * (1.0 - smoothstep(0.10, 1.0, depth)) * uMix.w;\n"
+            + "#endif\n"
             + "    body = mix(body, seen * 1.05, clamp(gloss, 0.0, 0.85));\n"
             + "    shine += uWarm * fall(unit * 2.0, 0.0, side) * 0.20 * uPower * day;\n"
             + "    float glare = exp(-pow((p.x - sun.x) / (uSize.x * 0.20), 2.0)) * (1.0 - depth);\n"
             + "    shine += uWarm * uPower * glare * (0.10 + 0.10 * uWet);\n"
             + "  }\n"
             + "  if (f.a > 0.02 && inGround < 0.5) {\n"
-            + "    float open = 1.0 - front(s + toSun * one * unit * 1.7).a;\n"
-            + "    float back_ = 1.0 - front(s + normalize(bolt.xy + 0.001) * one * unit * 1.9).a;\n"
+            + "    float own_ = step(0.5, mine);\n"
+            + "    vec2 edge_ = s + toSun * one * unit * 1.7, bolt_ = s + normalize(bolt.xy + 0.001) * one * unit * 1.9;\n"
+            + "    float open = 1.0 - (own_ > 0.5 ? bodyAt(edge_) : front(edge_).a);\n"
+            + "    float back_ = 1.0 - (own_ > 0.5 ? bodyAt(bolt_) : front(bolt_).a);\n"
             + "    float keep = smoothstep(0.24, 0.62, light(near)) * smoothstep(0.5, 0.95, f.a);\n"
             + "    shine += uWarm * open * mix(0.16, 0.40, uGain) * keep * uPower * day;\n"
             + "    shine += SPARK * back_ * uFlash * 0.95 * smoothstep(0.75, 1.0, f.a);\n"
@@ -4713,7 +4766,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
     private final int[] wide = new int[PAGES], tall = new int[PAGES];
     private final int[] buffers = new int[2];
     private Kit backdrop, twin, bright, smooth, beams, rain, splash, bolt, dust, blend, clouds, sprite;
-    private final Kit[] ends = new Kit[6];
+    private final Kit[] ends = new Kit[12];
     private int noiseTexture, plainTexture, spriteBuffer, spriteOrder;
     private final int[] artTextures = new int[2];
     private final int[] artShown = {Integer.MIN_VALUE, Integer.MIN_VALUE};
@@ -4770,18 +4823,41 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         setClickable(false);
     }
 
-    private static int firstTier(Context context) {
-        if (rememberedTier >= 0) return rememberedTier;
+    private int firstTier(Context context) {
         SharedPreferences store = context.getSharedPreferences(SettingsActivity.PREFS_NAME, Context.MODE_PRIVATE);
         Map<String, ?> all = store.getAll();
-        Object kept = all.get(KEY_TIER), runs = all.get(KEY_TIER_RUNS);
-        savedTier = kept instanceof Integer ? Math.max(0, Math.min(SHARE.length - 1, (Integer) kept)) : 0;
+        Object kept = all.get(KEY_TIER), runs = all.get(KEY_TIER_RUNS), waits = all.get(KEY_TIER_REST);
+        int rest = waits instanceof Integer ? (Integer) waits : 0;
+        long memory = 0L;
+        boolean small = false;
+        try {
+            android.app.ActivityManager manager = (android.app.ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+            if (manager != null) {
+                android.app.ActivityManager.MemoryInfo info = new android.app.ActivityManager.MemoryInfo();
+                manager.getMemoryInfo(info);
+                memory = info.totalMem;
+                small = manager.isLowRamDevice() || memory > 0L && memory < 2300000000L;
+            }
+        } catch (RuntimeException ignored) {
+        }
+        mighty = rest <= 0 && memory >= 5300000000L && Runtime.getRuntime().availableProcessors() >= 8 && Build.VERSION.SDK_INT >= 28;
+        if (rememberedTier >= 0) return rememberedTier;
+        Object gentle = all.get(KEY_SOFTER);
+        if (!softerRead && gentle instanceof Integer && (Integer) gentle > 0) {
+            softer = true;
+            store.edit().putInt(KEY_SOFTER, (Integer) gentle - 1).apply();
+        }
+        softerRead = true;
+        savedTier = kept instanceof Integer ? Math.max(0, Math.min(LOW, (Integer) kept)) : small ? HIGH + 1 : HIGH;
         rememberedTier = savedTier;
-        if (savedTier > 0) {
+        SharedPreferences.Editor editor = store.edit();
+        if (rest > 0) editor.putInt(KEY_TIER_REST, rest - 1);
+        if (savedTier > HIGH) {
             int turn = runs instanceof Integer ? ((Integer) runs + 1) % 5 : 1;
-            store.edit().putInt(KEY_TIER_RUNS, turn).apply();
+            editor.putInt(KEY_TIER_RUNS, turn);
             if (turn == 0) rememberedTier = savedTier - 1;
         }
+        editor.apply();
         return rememberedTier;
     }
 
@@ -4828,7 +4904,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         corners.put(new float[] {-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f}).position(0);
         courier.start();
         errands = new Handler(courier.getLooper());
-        tier = 0;
+        tier = HIGH;
     }
 
     @Override
@@ -4900,6 +4976,11 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
     }
 
     @Override
+    public void mark(boolean on) {
+        pen.mark(on);
+    }
+
+    @Override
     public void prepare(Bitmap art) {
         if (art != null && !broken && coming.size() < 64) coming.add(art);
     }
@@ -4909,7 +4990,8 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         if (broken || width <= 0 || height <= 0) return null;
         int now = quality();
         float share = SHARE[now];
-        if (filling.scene.quality != 1) share *= Math.min(1f, SHARP_SIDE / Math.min(width, height));
+        if (softer && filling.scene.quality <= 0) share *= SOFTER;
+        if (now > 0 && filling.scene.quality != 1) share *= Math.min(1f, SHARP_SIDE / Math.min(width, height));
         int wanted = share >= 1f ? -1 : Math.max(8, Math.round(width * share)) * 16384 + Math.max(8, Math.round(height * share));
         sizedTier = now;
         if (sizedFor != wanted && hook == null) {
@@ -4927,7 +5009,10 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         filling.scene.height = height;
         pen.close();
         synchronized (swap) {
-            if (fresh && shown) missed++;
+            if (fresh && shown) {
+                missed++;
+                lost++;
+            }
             LightSheet sheet = ready;
             ready = filling;
             filling = sheet;
@@ -4939,8 +5024,11 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
     }
 
     private int quality() {
-        int chosen = filling.scene.quality;
-        return chosen <= 0 ? tier : Math.min(SHARE.length - 1, chosen - 1);
+        return level(filling.scene.quality);
+    }
+
+    private int level(int chosen) {
+        return chosen <= 0 ? tier : chosen >= 4 ? 0 : Math.min(LOW, chosen);
     }
 
     private void judge(int chosen) {
@@ -4952,22 +5040,151 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         }
         if (settle > 0) {
             settle--;
-            asked = 0;
-            missed = 0;
+            asked = missed = lost = rough = 0;
             return;
         }
-        if (asked < CHECK_FRAMES) return;
-        if (chosen <= 0 && missed > CHECK_FRAMES * 3 / 10 && tier < SHARE.length - 1) {
-            tier++;
-            rememberedTier = tier;
-            settle = CHECK_FRAMES / 2;
-            calm = 0;
-            if (tier > savedTier) keepTier();
-        } else if (chosen <= 0 && ++calm == CALM_CHECKS) {
-            keepTier();
+        boolean auto = chosen <= 0;
+        if (asked % BLOCK == 0) {
+            if (lost >= 2) rough++;
+            lost = 0;
+            if (rough >= 3) {
+                struggle(auto);
+                return;
+            }
         }
-        asked = 0;
-        missed = 0;
+        if (asked < CHECK_FRAMES) return;
+        int late = missed;
+        asked = missed = rough = 0;
+        if (LightLook.stride > 0L) {
+            if (roomy) {
+                roomy = false;
+                patience = Math.min(64, patience * 2);
+                LightLook.stride = 0L;
+                change(tier);
+            } else if (late <= CHECK_FRAMES / 20 && ++calm >= patience) {
+                calm = 0;
+                probing = PROBES;
+            }
+            return;
+        }
+        if (!auto) return;
+        int strain = strain();
+        if (strain > 1 && tier < LOW && !eased) {
+            eased = true;
+            change(tier + 1);
+            return;
+        }
+        if (strain > 0 && tier == 0) {
+            change(HIGH);
+            return;
+        }
+        if (late > CHECK_FRAMES / 20) {
+            calm = 0;
+            return;
+        }
+        if (++calm == CALM_CHECKS) keepTier();
+        if (strain > 0) return;
+        if (tier > HIGH && calm == CALM_CHECKS * 3 && climbs == 0) {
+            climbs++;
+            change(tier - 1);
+        } else if (tier == HIGH && calm == 2 && mighty && !probed) {
+            probed = true;
+            probing = PROBES;
+        } else if (tier == HIGH && roomy) {
+            roomy = false;
+            change(0);
+        }
+    }
+
+    private void struggle(boolean auto) {
+        float rate = rate();
+        boolean quick = rate >= 100f && paced;
+        if (LightLook.stride > 0L && !paced) {
+            change(tier);
+        } else if (auto && tier == 0) {
+            rest(8);
+            change(HIGH);
+        } else if (auto && tier == HIGH && !softer) {
+            softer = true;
+            store().edit().putInt(KEY_SOFTER, 6).apply();
+            change(tier);
+        } else if (quick && LightLook.stride == 0L) {
+            LightLook.stride = (long) (1.5e9 / rate);
+            change(tier);
+        } else if (auto && tier < LOW) {
+            change(tier + 1);
+            if (tier > savedTier && strain() <= 1) keepTier();
+        } else {
+            change(tier);
+            return;
+        }
+        SettingsActivity.ActivityLog.add(getContext(), "GRAPHICS", "Too much to draw for " + Math.round(rate) + " Hz. Level " + tier + (softer ? ", softer" : "") + (LightLook.stride > 0L ? ", every second frame" : ""));
+    }
+
+    private float rate() {
+        android.view.Display display = getDisplay();
+        return display == null ? 60f : Math.max(30f, Math.min(240f, display.getRefreshRate()));
+    }
+
+    private static final int BLOCK = 30;
+    private static final float SOFTER = 0.8f;
+    private static final String KEY_SOFTER = "light_softer";
+    private static boolean softer, softerRead;
+    private static int patience = 4;
+    private final boolean paced = getContext() instanceof MainActivity;
+    private int lost, rough;
+    private static final int PROBES = 15;
+    private static boolean probed;
+    private boolean mighty, eased;
+    private int climbs;
+    private volatile int probing;
+    private volatile boolean roomy;
+    private final long[] probes = new long[PROBES];
+
+    private void change(int next) {
+        tier = next;
+        rememberedTier = next;
+        settle = CHECK_FRAMES / 2;
+        calm = 0;
+        asked = missed = lost = rough = 0;
+    }
+
+    private SharedPreferences store() {
+        return getContext().getSharedPreferences(SettingsActivity.PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    private void rest(int runs) {
+        roomy = false;
+        savedTier = HIGH;
+        store().edit().putInt(KEY_TIER_REST, runs).putInt(KEY_TIER, HIGH).apply();
+    }
+
+    private int strain() {
+        try {
+            android.os.PowerManager power = (android.os.PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+            if (power == null) return 0;
+            if (Build.VERSION.SDK_INT >= 29) {
+                int heat = power.getCurrentThermalStatus();
+                if (heat >= 3) return 2;
+                if (heat == 2) return 1;
+            }
+            return power.isPowerSaveMode() ? 1 : 0;
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
+    private void probe(long began) {
+        if (probing <= 0) return;
+        GLES20.glFinish();
+        int left = probing - 1;
+        probes[left] = System.nanoTime() - began;
+        if (left == 0) {
+            Arrays.sort(probes);
+            float rate = rate();
+            roomy = probes[PROBES * 2 / 3] < 1e9 / rate * (LightLook.stride > 0L ? 0.72 : 0.6);
+        }
+        probing = left;
     }
 
     @Override
@@ -5083,15 +5300,18 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             builtTier = now;
             if (beams == null) return false;
         }
+        int base = now == 0 ? 6 : 0;
         for (int i = 0; i < 6; i++) {
-            if (ends[i] != null || i > 2 && !lens) continue;
+            int at = base + i;
+            if (ends[at] != null || i > 2 && !lens) continue;
             compiled++;
-            String extra = (i > 2 ? "#define LENS\n" : "") + (i % 3 > 0 ? "#define CALM\n" : "") + (i % 3 == 2 ? "#define BARE\n" : "");
+            String extra = (now == 0 ? "#define ULTRA\n" : "") + (i > 2 ? "#define LENS\n" : "") + (i % 3 > 0 ? "#define CALM\n" : "") + (i % 3 == 2 ? "#define BARE\n" : "");
             String text = extra + FINISH.replace("PIPES", String.valueOf(SEEN));
-            ends[i] = kit(VERTEX, text);
-            if (ends[i] == null) ends[i] = kit(VERTEX, text.replace("if (float(i) >= uMany) break;", ""));
-            if (ends[i] == null && i > 2) ends[i] = ends[i - 3];
-            if (ends[i] == null) return false;
+            ends[at] = kit(VERTEX, text);
+            if (ends[at] == null) ends[at] = kit(VERTEX, text.replace("if (float(i) >= uMany) break;", ""));
+            if (ends[at] == null && i > 2) ends[at] = ends[at - 3];
+            if (ends[at] == null && base > 0) ends[at] = kit(VERTEX, text.replace("#define ULTRA\n", ""));
+            if (ends[at] == null) return false;
         }
         return true;
     }
@@ -5254,7 +5474,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         beat = 0;
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
         for (int i = 0; i < PAGES; i++) {
-            int shrink = i == BACK && now > 0 ? 2 : SHRINK[i];
+            int shrink = now == 0 ? FINE[i] : i == BACK && now > HIGH ? 2 : SHRINK[i];
             wide[i] = Math.max(4, outWide / shrink);
             tall[i] = Math.max(4, outTall / shrink);
             if (i == LAYER) continue;
@@ -5276,7 +5496,9 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
     @Override
     public void onDrawFrame(GL10 unused) {
         try {
+            long began = System.nanoTime();
             drawNow();
+            probe(began);
         } catch (RuntimeException | OutOfMemoryError e) {
             fail("draw", e);
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
@@ -5301,8 +5523,8 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
             return;
         }
-        int now = s.quality <= 0 ? tier : Math.min(2, s.quality - 1);
-        boolean lens = s.wet > 0.01f && s.lens && now < 2;
+        int now = level(s.quality);
+        boolean lens = s.wet > 0.01f && s.lens && now < LOW;
         if (!build(now, lens)) {
             broken = true;
             return;
@@ -5334,8 +5556,14 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
 
     private void drawSheet(LightSheet sheet) {
         turnNumber++;
+        if (sheet.quads == 0) {
+            readyLayer();
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, frames[LAYER]);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            use(sprite, FRONT_PAGE);
+            return;
+        }
         use(sprite, FRONT_PAGE);
-        if (sheet.quads == 0) return;
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, spriteBuffer);
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, spriteOrder);
         sheet.points.position(0);
@@ -5348,17 +5576,34 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         }
         GLES20.glEnable(GLES20.GL_BLEND);
         sprite.set("uSize", sheet.scene.width, sheet.scene.height);
+        drawCalls(sheet, 0, sheet.calls);
+        readyLayer();
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, frames[LAYER]);
+        GLES20.glViewport(0, 0, wide[LAYER], tall[LAYER]);
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        if (sheet.bodyTo > sheet.bodyFrom) drawCalls(sheet, sheet.bodyFrom, sheet.bodyTo);
+        for (int i = 0; i < SPRITE_SIZES.length; i++) GLES20.glDisableVertexAttribArray(i + 2);
+        GLES20.glDisable(GLES20.GL_BLEND);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
+        if (turnNumber % 240 == 0) forgetSkins();
+    }
+
+    private void readyLayer() {
+        if (wide[LAYER] != 0) return;
+        wide[LAYER] = outWide;
+        tall[LAYER] = outTall;
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+        makePage(LAYER);
+    }
+
+    private void drawCalls(LightSheet sheet, int begin, int stop) {
         float[] last = null;
         boolean first = true;
         int mode = -1;
-        for (int i = 0; i < sheet.calls; i++) {
+        for (int i = begin; i < stop; i++) {
             if (sheet.kind[i] == LightSheet.OPEN) {
-                if (wide[LAYER] == 0) {
-                    wide[LAYER] = outWide;
-                    tall[LAYER] = outTall;
-                    GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
-                    makePage(LAYER);
-                }
+                readyLayer();
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, frames[LAYER]);
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
                 continue;
@@ -5400,11 +5645,6 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             int end = i + 1 < sheet.calls ? sheet.from[i + 1] : sheet.quads;
             if (end > sheet.from[i]) GLES20.glDrawElements(GLES20.GL_TRIANGLES, (end - sheet.from[i]) * 6, GLES20.GL_UNSIGNED_SHORT, sheet.from[i] * 12);
         }
-        for (int i = 0; i < SPRITE_SIZES.length; i++) GLES20.glDisableVertexAttribArray(i + 2);
-        GLES20.glDisable(GLES20.GL_BLEND);
-        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
-        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
-        if (turnNumber % 240 == 0) forgetSkins();
     }
 
     private Skin skin(Bitmap picture) {
@@ -5856,7 +6096,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
                 drawArcs(s);
             }
             if (!falling && s.flurryCount > 0) drawPuffs(s, flash);
-            if (!falling && s.dust > 0.01f && builtTier < 2) {
+            if (!falling && s.dust > 0.01f && builtTier < LOW) {
                 drawDust(s);
                 GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, corners);
             }
@@ -5976,11 +6216,11 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         rain.set("uSnow", s.snow);
         rain.set("uRoll", s.groundScroll);
         rain.set("uBird", s.birdX, s.groundSide > 0f ? s.birdY : s.height - s.birdY, s.birdSize);
-        rain.set("uShow", s.snow > 0f ? 1f : Math.min(1f, s.wet * 1.4f));
+        rain.set("uShow", s.snow > 0f ? s.falling : Math.min(1f, s.wet * 1.4f));
         if (s.snow > 0f) rain.set("uTint", 0.96f - 0.22f * s.night, 0.98f - 0.16f * s.night, 1f);
         else tint(rain, s, flash, 1.12f);
         float broad = Math.max(1f, s.width / (float) s.height * 1.3f);
-        float share = (s.snow > 0f ? 0.62f : 0.44f + 0.28f * s.storm) * Math.min(1.35f, broad) * (near ? 0.62f : 0.85f) * s.rain * (s.heavy ? 1.3f : 1f) * (builtTier == 2 ? 0.65f : 1f);
+        float share = (s.snow > 0f ? 0.32f + 0.30f * s.falling : 0.44f + 0.28f * s.storm) * Math.min(1.35f, broad) * (near ? 0.62f : 0.85f) * s.rain * (s.heavy ? 1.3f : 1f) * (builtTier == LOW ? 0.65f : 1f);
         GLES20.glDrawElements(GLES20.GL_TRIANGLES, Math.min(DROPS, Math.round(DROPS * share)) * 6, GLES20.GL_UNSIGNED_SHORT, 0);
         endDrops();
     }
@@ -6078,13 +6318,14 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             span[at * 2] = from;
             span[at * 2 + 1] = to;
         }
-        dress(s, ends[(lens ? 3 : 0) + (s.bare ? 2 : 1)], flash);
+        int set = (builtTier == 0 ? 6 : 0) + (lens ? 3 : 0);
+        dress(s, ends[set + (s.bare ? 2 : 1)], flash);
         float done = 0f;
         for (int i = 0; i <= spans; i++) {
             part(s, done, i < spans ? span[i * 2] : s.width, top, bottom, width, height);
             if (i < spans) done = Math.max(done, span[i * 2 + 1]);
         }
-        dress(s, ends[lens ? 3 : 0], flash);
+        dress(s, ends[set], flash);
         done = 0f;
         for (int i = 0; i < spans; i++) {
             part(s, Math.max(done, span[i * 2]), span[i * 2 + 1], top, bottom, width, height);
@@ -6135,7 +6376,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         int x1 = Math.max(0, Math.round(left * width / s.width)), x2 = Math.min(width, Math.round(right * width / s.width));
         int y1 = Math.max(0, Math.round(top * height / s.height)), y2 = Math.min(height, Math.round(bottom * height / s.height));
         if (x2 <= x1 || y2 <= y1) return;
-        if (worn == ends[0] || worn == ends[3]) pack(s, left, right);
+        if (worn == ends[0] || worn == ends[3] || worn == ends[6] || worn == ends[9]) pack(s, left, right);
         GLES20.glScissor(x1, height - y2, x2 - x1, y2 - y1);
         fill();
     }
@@ -6145,6 +6386,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         bindFront(kit);
         kit.bind("uBack", 1, textures[BACK]);
         kit.bind("uGlow", 2, textures[GLOW_SWAP]);
+        kit.bind("uBody", 4, textures[LAYER]);
         kit.set("uSize", s.width, s.height);
         kit.set("uUnit", s.unit);
         kit.set("uSun", s.sunX, s.sunY);
@@ -6222,7 +6464,7 @@ final class LightSheet {
     final Bitmap[] art = new Bitmap[CALLS];
     final float[][] filter = new float[CALLS][];
     final int[] from = new int[CALLS], kind = new int[CALLS], mode = new int[CALLS];
-    int quads, calls;
+    int quads, calls, bodyFrom, bodyTo;
 }
 
 final class LightPen extends Canvas {
@@ -6234,7 +6476,7 @@ final class LightPen extends Canvas {
     private final float[] kept = new float[DEPTH * 6];
     private final int[] layers = new int[DEPTH];
     private int depth;
-    private boolean layered;
+    private boolean layered, apart;
     private final float[] spot = new float[LightSheet.STRIDE * 4];
     private final float[] values = new float[9];
 
@@ -6243,11 +6485,19 @@ final class LightPen extends Canvas {
         sheet.points.clear();
         sheet.quads = 0;
         sheet.calls = 0;
+        sheet.bodyFrom = sheet.bodyTo = 0;
+        apart = false;
         depth = 0;
         layered = false;
         steady = false;
         a = d = 1f;
         b = c = e = f = 0f;
+    }
+
+    void mark(boolean on) {
+        if (on) sheet.bodyFrom = sheet.calls;
+        sheet.bodyTo = sheet.calls;
+        apart = true;
     }
 
     void close() {
@@ -6376,9 +6626,10 @@ final class LightPen extends Canvas {
 
     private boolean call(Bitmap art, float[] filter, int mode, int kind) {
         int last = sheet.calls - 1;
-        if (kind == LightSheet.DRAW && last >= 0 && sheet.kind[last] == kind && sheet.art[last] == art && sheet.filter[last] == filter && sheet.mode[last] == mode) return true;
+        if (kind == LightSheet.DRAW && !apart && last >= 0 && sheet.kind[last] == kind && sheet.art[last] == art && sheet.filter[last] == filter && sheet.mode[last] == mode) return true;
         if (sheet.calls >= LightSheet.CALLS) return false;
         int at = sheet.calls++;
+        apart = false;
         sheet.art[at] = art;
         sheet.filter[at] = filter;
         sheet.mode[at] = mode;

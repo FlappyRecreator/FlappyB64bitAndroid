@@ -97,6 +97,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.security.MessageDigest;
+import org.json.JSONException;
+import org.json.JSONObject;
 import java.security.NoSuchAlgorithmException;
 import java.util.Set;
 import java.util.TreeMap;
@@ -134,6 +136,7 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
         super.onCreate(savedInstanceState);
         hideSystemBars();
         SettingsActivity.keepFirstChoices(setup());
+        Leaderboard.wake(this);
 
         setContentView(R.layout.main);
         FrameLayout gameContainer = findViewById(R.id.game_container);
@@ -164,7 +167,7 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
         boardBack = new OnBackPressedCallback(false) {
             @Override
             public void handleOnBackPressed() {
-                if (gameView != null) gameView.closeBoardIfOpen();
+                if (gameView != null && !gameView.arena.back() && !gameView.studio.back()) gameView.closeBoardIfOpen();
             }
         };
         getOnBackPressedDispatcher().addCallback(this, boardBack);
@@ -245,7 +248,8 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
         final GameView.Setup setup = gameView.setup;
         GameView.Page page = new GameView.Page(GameView.ASK_NAME, taken ? "NEW NAME" : "WELCOME", taken ? "That name can't be used. Pick another one" : "What should we call you?");
         final Runnable skip = taken ? null : () -> callback.named(null);
-        page.note = "Your name, scores, device, Android version and last played time show on the online leaderboard. Fair rounds post automatically. Change any of that in Settings > Leaderboard.";
+        setupLit = asksGraphics();
+        page.note = "Your name, scores, device, Android version and last played time show on the online leaderboard. Fair rounds post automatically. Change any of that in Settings > Profile.";
         page.at(1, taken || setup().getBoolean("nameLater", false) ? 1 : setupTotal());
         setup.name(page, current, new NamePanel.Listener() {
             @Override
@@ -306,16 +310,72 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
         }, skip);
     }
 
+    @Override
+    public void askHandle(boolean fresh, final GameView.NameCallback callback) {
+        if (isFinishing() || gameView == null || gameView.setup.asking() || namePanel != null && namePanel.isOpen()) return;
+        final GameView.Setup setup = gameView.setup;
+        final String name = SettingsActivity.Leaderboard.name(setup());
+        GameView.Page page = new GameView.Page(GameView.ASK_NAME, "YOUR HANDLE", "Pick your own @handle");
+        page.handle = true;
+        page.owner = name;
+        page.note = (fresh ? "" : "Everyone gets one now. ") + "Your name is what people see. Your handle is only yours, and friends type it to find you.";
+        page.at(fresh ? 2 : 1, fresh ? setupTotal() : 1);
+        setup.name(page, "", new NamePanel.Listener() {
+            private boolean another;
+
+            @Override
+            public void submit(final String handle) {
+                final boolean[] done = {false};
+                SettingsActivity.Leaderboard.setHandle(MainActivity.this, handle, MainActivity.this::runOnUiThread, (status, error) -> {
+                    if (error == null && gameView != null) gameView.handleKept();
+                    if (done[0] || gameView == null || !setup.naming()) return;
+                    done[0] = true;
+                    if (error != null) {
+                        setup.refuse(error);
+                        return;
+                    }
+                    setup.leave();
+                    callback.named(status);
+                });
+                gameView.postDelayed(() -> {
+                    if (done[0] || gameView == null || !setup.naming()) return;
+                    done[0] = true;
+                    setup.refuse(SettingsActivity.Leaderboard.trouble());
+                }, 2L * NAME_WAIT_MS);
+            }
+
+            @Override
+            public void cancel() {
+            }
+
+            @Override
+            public void roll() {
+                final boolean[] done = {false};
+                final SettingsActivity.Leaderboard.Callback<String> give = (idea, error) -> {
+                    if (done[0] || gameView == null) return;
+                    done[0] = true;
+                    setup.rolled(idea, error == null);
+                };
+                SettingsActivity.Leaderboard.freeHandle(name, another, MainActivity.this::runOnUiThread, give);
+                another = true;
+                gameView.postDelayed(() -> give.done(SettingsActivity.Leaderboard.handleIdea(name, 5), "slow"), setup.offline() ? 150L : ROLL_WAIT_MS);
+            }
+        }, () -> callback.named(null));
+        setup.act(GameView.Setup.ROLL);
+    }
+
     private boolean asksGraphics() {
         return !setup().getBoolean(KEY_GRAPHICS_ASKED, false) && SettingsActivity.lightsFit(this) && !SettingsActivity.lightsOn(this);
     }
 
+    private boolean setupLit;
+
     private int setupTotal() {
-        return (SettingsActivity.Leaderboard.configured() ? 5 : 4) + (asksGraphics() ? 1 : 0);
+        return (SettingsActivity.Leaderboard.configured() ? 2 : 0) + 5 + (setupLit ? 1 : 0);
     }
 
     private GameView.Page at(GameView.Page page, int step) {
-        int total = setupTotal(), before = SettingsActivity.Leaderboard.configured() ? 1 : 0;
+        int total = setupTotal(), before = SettingsActivity.Leaderboard.configured() ? 2 : 0;
         return page.at(before + step, total);
     }
 
@@ -380,6 +440,32 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
         });
     }
 
+    @Override
+    public void askTyped(final boolean room, final GameView.NameCallback callback) {
+        openTyping(room ? NamePanel.ROOM : NamePanel.FRIEND, "", new NamePanel.Listener() {
+            @Override
+            public void submit(final String text) {
+                if (room && !SettingsActivity.Leaderboard.roomCode(text)) {
+                    namePanel.postDelayed(() -> {
+                        if (namePanel != null && namePanel.isOpen()) namePanel.showError("ROOM CODES HAVE 5 LETTERS AND NUMBERS");
+                    }, 200);
+                    return;
+                }
+                closeNamePanel();
+                callback.named(text);
+            }
+
+            @Override
+            public void cancel() {
+                closeNamePanel();
+            }
+
+            @Override
+            public void roll() {
+            }
+        });
+    }
+
     private void openTyping(int kind, String current, NamePanel.Listener listener) {
         if (isFinishing() || namePanel == null) return;
         if (gameView != null) gameView.setNameOverlay(true);
@@ -409,15 +495,38 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
         }
     }
 
+    private static final String KEY_SCENE_ASKED = "sceneAsked";
+
+    private void askScene() {
+        SharedPreferences store = setup();
+        if (store.getBoolean(KEY_SCENE_ASKED, false)) return;
+        if (Boolean.TRUE.equals(store.getAll().get(FIRST_ORIGINAL)) || store.getAll().containsKey(PREF_SCENERY)) {
+            store.edit().putBoolean(KEY_SCENE_ASKED, true).apply();
+            return;
+        }
+        if (gameView.arena.open() || gameView.reveal.open()) return;
+        GameView.Page page = new GameView.Page(GameView.ASK_SCENE, "SKY AND WEATHER", "What should the sky do?")
+                .choices("CHANGING", "Rain, snow, storms and new maps while you play", "CLASSIC", "Only day or night, like the 2013 game").foot("Only looks change. Your scores count the same either way");
+        page.next = "START FLYING";
+        if (gameView.setup.open()) at(page, setupLit ? 6 : 5);
+        gameView.setup.choose(page, same -> {
+            setup().edit().putBoolean(KEY_SCENE_ASKED, true).putBoolean(PREF_SCENERY, !same).putBoolean(PREF_SCENERY_MAPS, !same).putBoolean(FIRST_SCENE, !same).apply();
+            if (gameView != null) gameView.sceneChosen();
+        });
+    }
+
     private void askGraphics() {
-        if (setup().getBoolean(KEY_GRAPHICS_ASKED, false)) return;
+        if (setup().getBoolean(KEY_GRAPHICS_ASKED, false)) {
+            askScene();
+            return;
+        }
         if (!SettingsActivity.lightsFit(this) || SettingsActivity.lightsOn(this)) {
             setup().edit().putBoolean(KEY_GRAPHICS_ASKED, true).apply();
+            askScene();
             return;
         }
         GameView.Page page = new GameView.Page(GameView.ASK_GRAPHICS, "GRAPHICS", "How should the game look?")
-                .choices("ENHANCED", "Sunlight, shadows, 3D skies and real storms", "REGULAR", "The classic flat look. Easiest on your battery").foot("You can change this in Settings > Graphics");
-        page.next = "START FLYING";
+                .choices("ENHANCED", "Lighting, shadows and better weather", "REGULAR", "The normal look. Uses less battery").foot("You can change this in Settings > Graphics");
         if (gameView.setup.open()) at(page, 5);
         gameView.setup.choose(page, regular -> {
             boolean enhanced = !regular;
@@ -426,6 +535,7 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
             choice.putBoolean(FIRST_LIGHTS, enhanced).apply();
             SettingsActivity.ActivityLog.add(this, "SETTINGS", enhanced ? "Chose Enhanced graphics" : "Chose Regular graphics");
             syncLight();
+            nextSetup();
         });
     }
 
@@ -439,11 +549,11 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
 
     private void askStyle() {
         gameView.setup.choose(at(new GameView.Page(GameView.ASK_STYLE, "GAME STYLE", "How do you want to play?")
-                .choices("FULL GAME", "Flight Coins, a big shop and daily challenges", "ORIGINAL", "No extras. Looks and feels like 2013").foot("You can change this in Settings > Leaderboard"), 1), original -> {
+                .choices("FULL GAME", "Coins, the shop, challenges and online matches", "ORIGINAL", "Just the 2013 game. Only day and night, no extras").foot("You can change this in Settings > Online"), 1), original -> {
             SharedPreferences.Editor editor = setup().edit();
             if (original) {
                 SettingsActivity.writeClassicFeel(editor);
-                editor.putBoolean(PREF_SHOW_COINS, false).putBoolean(PREF_BOARD_STYLES, false).putBoolean(KEY_PHYSICS_CHOSEN, true);
+                editor.putBoolean(PREF_EXTRA_SOUNDS, false).putBoolean(PREF_SHOW_COINS, false).putBoolean(PREF_SHOW_VERSUS, false).putBoolean(PREF_BOARD_STYLES, false).putBoolean(KEY_PHYSICS_CHOSEN, true);
             }
             editor.putBoolean(FIRST_KEPT, true).putBoolean(FIRST_ORIGINAL, original).putBoolean(FIRST_CLASSIC, original);
             editor.putInt(KEY_SETUP_STEP, original ? SETUP_BLUR : SETUP_PHYSICS).apply();
@@ -454,7 +564,7 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
 
     private void askFeel() {
         gameView.setup.choose(at(new GameView.Page(GameView.ASK_PHYSICS, "BIRD PHYSICS", "How should the bird fly?")
-                .choices("CLASSIC", "Quick, heavy flaps like the 2013 original", "DEFAULT", "Softer flaps that feel smooth and modern").foot("You can change this in Settings > Classic"), 2), modern -> {
+                .choices("CLASSIC", "Plays like the 2013 game", "DEFAULT", "Smoother, a bit easier to control").foot("You can change this in Settings > Game feel"), 2), modern -> {
             SharedPreferences.Editor editor = setup().edit();
             if (!modern) SettingsActivity.writeClassicFeel(editor);
             editor.putBoolean(KEY_PHYSICS_CHOSEN, true).putBoolean(FIRST_KEPT, true).putBoolean(FIRST_CLASSIC, !modern).putInt(KEY_SETUP_STEP, SETUP_BLUR).apply();
@@ -465,7 +575,7 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
 
     private void askBlur() {
         gameView.setup.choose(at(new GameView.Page(GameView.ASK_BLUR, "MENU LOOK", "What should be behind menus?")
-                .choices("BLUR", "The game softly blurs behind every menu", "SHADE", "A simple dark shade, like the original").foot("You can change this in Settings > Screen"), 3), plain -> {
+                .choices("BLUR", "Blurs the game behind menus", "SHADE", "Darkens the game behind menus").foot("You can change this in Settings > Screen"), 3), plain -> {
             setup().edit().putBoolean(PREF_MENU_BLUR, !plain).putBoolean(FIRST_BLUR, !plain).putInt(KEY_SETUP_STEP, SETUP_ICON).apply();
             if (gameView != null) gameView.previewBlur(!plain);
             nextSetup();
@@ -474,8 +584,7 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
 
     private void askIcon() {
         GameView.Page page = at(new GameView.Page(GameView.ASK_ICON, "SETTINGS BUTTON", "Show the settings button?")
-                .choices("SHOW IT", "Settings are always one tap away", "HIDE IT", "Clean like 2013. Tap that corner to open settings").foot("You can change this in Settings > Screen"), 4);
-        if (!asksGraphics()) page.next = "START FLYING";
+                .choices("SHOW IT", "Settings are always one tap away", "HIDE IT", "Hidden. Tapping that corner still opens settings").foot("You can change this in Settings > Screen"), 4);
         gameView.setup.choose(page, hide -> {
             setup().edit().putBoolean(PREF_HIDE_SETTINGS_ICON, hide).putBoolean(FIRST_NO_ICON, hide).putInt(KEY_SETUP_STEP, 0).apply();
             if (gameView != null) gameView.previewIcon(!hide);
@@ -484,16 +593,90 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
     }
 
     @Override
-    public boolean askUpdate(String version) {
-        if (isFinishing() || gameView == null || gameView.setup.open() || gameView.reveal.open() || (namePanel != null && namePanel.isOpen())) return false;
+    public boolean askUpdate(String version, boolean needed) {
+        if (isFinishing() || gameView == null || gameView.setup.open() || gameView.reveal.open() || gameView.arena.open() || gameView.arena.flying() || (namePanel != null && namePanel.isOpen())) return false;
         GameView.Page page = new GameView.Page(GameView.ASK_UPDATE, "UPDATE TIME", version == null ? "A new version is out!" : "Version " + version + " is out!");
-        page.note = "Get it to keep using the leaderboard, daily challenges and the shop. You keep everything you have.";
+        page.note = needed ? "You need it for the leaderboard, challenges and shop. You won't lose anything." : "Get it from the releases page. Your scores, coins and items stay.";
         page.next = "UPDATE";
         page.later = "LATER";
-        gameView.setup.choose(page.foot("Later lets you keep playing offline"), later -> {
+        gameView.setup.choose(page.foot(needed ? "You can still play offline" : "You can also check in Settings"), later -> {
             if (!later && gameView != null) gameView.openReleasesPage();
         });
         return true;
+    }
+
+    private static final int PICK_PICTURE = 7101, KEEP_PICTURE = 7102;
+    private GameView.PictureCallback pictureDone;
+    private Bitmap pictureKept;
+
+    @Override
+    public void pickPicture(GameView.PictureCallback callback) {
+        pictureDone = callback;
+        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        launchPicture(intent, PICK_PICTURE);
+    }
+
+    @Override
+    public void keepPicture(Bitmap picture, String name, GameView.PictureCallback callback) {
+        pictureDone = callback;
+        pictureKept = picture;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/png");
+        intent.putExtra(Intent.EXTRA_TITLE, name);
+        launchPicture(intent, KEEP_PICTURE);
+    }
+
+    private void launchPicture(Intent intent, int code) {
+        try {
+            startActivityForResult(intent, code);
+        } catch (RuntimeException e) {
+            GameView.PictureCallback done = pictureDone;
+            pictureDone = null;
+            if (done != null) done.picked(null);
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != PICK_PICTURE && requestCode != KEEP_PICTURE) return;
+        final GameView.PictureCallback done = pictureDone;
+        final Bitmap kept = pictureKept;
+        pictureDone = null;
+        pictureKept = null;
+        final Uri place = resultCode == RESULT_OK && data != null ? data.getData() : null;
+        if (done == null || place == null || gameView == null) return;
+        final GameView view = gameView;
+        new Thread(() -> {
+            Bitmap result = null;
+            try {
+                if (requestCode == KEEP_PICTURE) {
+                    try (java.io.OutputStream out = getContentResolver().openOutputStream(place)) {
+                        if (out != null && kept != null && kept.compress(Bitmap.CompressFormat.PNG, 100, out)) result = kept;
+                    }
+                } else {
+                    BitmapFactory.Options size = new BitmapFactory.Options();
+                    size.inJustDecodeBounds = true;
+                    try (java.io.InputStream in = getContentResolver().openInputStream(place)) {
+                        BitmapFactory.decodeStream(in, null, size);
+                    }
+                    BitmapFactory.Options small = new BitmapFactory.Options();
+                    small.inScaled = false;
+                    small.inSampleSize = 1;
+                    while (Math.max(size.outWidth, size.outHeight) / small.inSampleSize > 1600) small.inSampleSize *= 2;
+                    try (java.io.InputStream in = getContentResolver().openInputStream(place)) {
+                        result = BitmapFactory.decodeStream(in, null, small);
+                    }
+                }
+            } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                result = null;
+            }
+            final Bitmap found = result;
+            view.post(() -> done.picked(found));
+        }, "picture").start();
     }
 
     private void closeNamePanel() {
@@ -624,6 +807,8 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (gameView != null && gameView.setup.key(event)) return true;
         if (gameView != null && gameView.reveal.key(event)) return true;
+        if (gameView != null && (namePanel == null || !namePanel.isOpen()) && gameView.arena.key(event)) return true;
+        if (gameView != null && (namePanel == null || !namePanel.isOpen()) && gameView.studio.key(event)) return true;
         return super.dispatchKeyEvent(event);
     }
 
@@ -666,6 +851,8 @@ interface WorldLight {
 
     void steady(boolean on);
 
+    void mark(boolean on);
+
     void prepare(Bitmap art);
 
     Canvas begin(int width, int height);
@@ -676,6 +863,7 @@ interface WorldLight {
 final class LightLook {
     private static final float[][] GRADES = {{1.10f, 0.20f, 0f, 0.28f}, {1.32f, 0.34f, 0.1f, 0.24f}, {0.92f, 0.52f, 0.55f, 0.50f}, {1.12f, 0.12f, 1.3f, 0.26f}, {1.02f, 0.26f, -0.9f, 0.34f}, {0.10f, 0.42f, 0.15f, 0.46f}};
     static final int STYLES = GRADES.length;
+    static volatile long stride;
 
     int quality, color;
     float power = 1f, sun = 1f, sunSize = 1f, rays = 1f, glow = 1f, shadows = 1f, depth = 1f, reflect = 1f, flash = 1f, clouds = 1f, dust = 1f, rain = 1f;
@@ -695,7 +883,7 @@ final class LightLook {
     }
 
     void read(Map<String, ?> stored) {
-        quality = Math.round(read(stored, PREF_LIGHT_QUALITY, 0f, 3f, 0f));
+        quality = Math.round(read(stored, PREF_LIGHT_QUALITY, 0f, 4f, 0f));
         color = Math.round(read(stored, PREF_LIGHT_COLOR, 0f, STYLES - 1, 0f));
         power = read(stored, PREF_LIGHT_POWER, 0.2f, 1.8f, 1f);
         sun = read(stored, PREF_LIGHT_SUN, 0f, 2f, 1f);
@@ -1214,7 +1402,7 @@ final class LightScene {
     final float[] band = {1f, 0.45f, 0.2f, 0f};
     Bitmap plainOther;
     Bitmap plainNext;
-    float artMix, low, stars, bandX = 0.8f;
+    float artMix, low, stars, bandX = 0.8f, falling = 1f;
     float boost, sunny = 1f, sunSize = 1f, haze = 1f, rain = 1f, puffs = 1f, drift, pile, hitX, hitY, hitAge = 99f, hitPower;
 
     void copy(LightScene from) {
@@ -1291,6 +1479,7 @@ final class LightScene {
         sunSize = from.sunSize;
         haze = from.haze;
         rain = from.rain;
+        falling = from.falling;
         puffs = from.puffs;
         drift = from.drift;
         pile = from.pile;
@@ -1541,9 +1730,13 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         void askFirstName(String current, boolean taken, NameCallback callback);
 
+        void askHandle(boolean fresh, NameCallback callback);
+
         void askBio(String current, NameCallback callback);
 
         void askCode(NameCallback callback);
+
+        void askTyped(boolean room, NameCallback callback);
 
         int namePanelHeight(float unit);
 
@@ -1553,16 +1746,19 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         void askSetup();
 
+        void pickPicture(PictureCallback callback);
+
+        void keepPicture(Bitmap picture, String name, PictureCallback callback);
+
         void setupBack(boolean on);
 
-        boolean askUpdate(String version);
+        boolean askUpdate(String version, boolean needed);
     }
 
     private static final int BOARD_ROWS = 10;
     private static final float BOARD_ROW_HEIGHT = 24f;
 
     private static final int STATUS_PILL = 0xCC0D1321;
-    private static final String BOARD_OFFLINE_NOTE = "No internet connection";
     private static final float BOARD_RETRY_SEC = 5f;
 
     private static final float STATUS_FADE_IN_SEC = 0.18f;
@@ -1598,10 +1794,14 @@ class GameView extends View implements Choreographer.FrameCallback {
     private static final String BOARD_SHOW_ALL_KEY = "boardShowUnverified";
     private static final int BOARD_DIM = 0x99000000;
     private static final int BLUR_DIM = 0x40000000;
-    static final int BOARD_MIN_SCORE = 5;
+    static final int BOARD_MIN_SCORE = 10;
     private static final long BOARD_VERIFY_FRESH_MS = 30000L;
     private static final long BOARD_VERIFY_WATCH_MS = 300000L;
-    private static final String BOARD_MEMORY_FILE = "board_seen.bin";
+    static void forgetServer() {
+        boardMemory = null;
+    }
+
+    static final String BOARD_MEMORY_FILE = "board_seen.bin";
     private static final Object BOARD_MEMORY_LOCK = new Object();
     private static final float BOARD_MOTION_DELAY = 0.12f;
     private static final float BOARD_MOTION_START = 0.85f;
@@ -2000,7 +2200,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     static final int MARK_PAUSE = 2;
     static final int MARK_RESUME = 3;
     static final int MARK_END = 4;
-    static final float HEARTBEAT_SEC = 3f;
+    static final float HEARTBEAT_SEC = 7f, SESSION_AFTER_SEC = 3.2f;
     static final int REPLAY_FLAP = 0xFFFFFFFF;
     static final int REPLAY_MAX_EVENTS = 4000000;
     static final int MARK_HOLD_ON = 5;
@@ -2037,6 +2237,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     private long roundRealStart, roundUptimeStart, roundPausedMs, pausedSince = -1L;
     private boolean settingBoardAutoPost = true;
     private boolean settingDailyChallenges = true;
+    private boolean settingShowVersus = true;
     private boolean settingShowCoins = true;
     private boolean settingBoardStyles = true;
     private int challengeTwist = -1;
@@ -2045,6 +2246,48 @@ class GameView extends View implements Choreographer.FrameCallback {
     private boolean roundChallenge;
     private Leaderboard.Wallet wallet;
     private boolean walletLoading, walletOffline, walletTried;
+    private boolean awayNow, serversOut;
+    private float linkSec = 9f;
+
+    private void stepLink(float dt) {
+        if (!boardOpen && !coinOpen && !arena.open()) {
+            linkSec = 9f;
+            return;
+        }
+        linkSec += dt;
+        if (linkSec < 2.5f) return;
+        linkSec = 0f;
+        boolean was = awayNow;
+        awayNow = !Leaderboard.online(getContext());
+        if (awayNow) serversOut = false;
+        if (was && !awayNow) arena.reconnected();
+    }
+
+    private void heardFrom(boolean good, String error) {
+        if (good) serversOut = false;
+        else if (Leaderboard.troubled(error)) {
+            awayNow = !Leaderboard.online(getContext());
+            serversOut = !awayNow;
+        }
+    }
+
+    private String awayLine() {
+        String last = boardEntries().isEmpty() ? "" : ". Showing what you saw last";
+        return (awayNow ? "You're offline" : "Servers aren't answering") + last;
+    }
+
+    private String awayHead() {
+        return awayNow ? "YOU'RE OFFLINE" : "SERVERS ARE DOWN";
+    }
+
+    private void awayPanel(Canvas canvas, float x, float middle, float unit, float room, String need, String calm) {
+        styledHatLift = 0f;
+        drawStyledBird(canvas, wornSkin, wornHat, x, middle - 30f * unit + demoSway(coinTime) * 2.5f * unit, Math.max(1f, Math.round(2f * unit)), demoWing(coinTime), demoTilt(coinTime), 1f, coinTime);
+        boardText(canvas, awayHead(), x, middle + 2f * unit, 13f * unit, BOARD_ORANGE, Paint.Align.CENTER, room);
+        boardText(canvas, awayNow ? need : "It's not you! We'll be back soon", x, middle + 15f * unit, 7.8f * unit, BOARD_DARK, Paint.Align.CENTER, room);
+        boardText(canvas, calm, x, middle + 26f * unit, 7f * unit, 0xFF7E6C58, Paint.Align.CENTER, room);
+    }
+
     private int pendingMask;
     private long pendingSince, pendingServerTime;
     private float walletPollSec;
@@ -2088,6 +2331,15 @@ class GameView extends View implements Choreographer.FrameCallback {
     private String coinNote = "";
     private float coinNoteAge = 99f;
     private final Rect coinButtonRect = new Rect();
+    private final Rect versusRect = new Rect(), overHomeRect = new Rect();
+    private boolean settingHomeButton;
+    private boolean settingShowBest, settingShowClock, settingRivalNames = true, settingRivalChat = true;
+    private float settingScoreSize = 1f, settingPauseSize = 1f, resumeLeft;
+    private int settingScoreHeight = 15, settingScoreOpacity = 100, settingPauseSide = 1, settingResumeCount, settingRivalFade = 100, settingFlapVolume = 100, settingPointVolume = 100, settingCrashVolume = 100, settingExtraVolume = 100;
+    private final Paint scorePaint = new Paint();
+    private String clockText = "";
+    private long clockAt;
+    private float versusProgress, versusTarget;
     private float coinBtnProgress, coinBtnTarget;
     private final Rect twistChipRect = new Rect();
     private Paint lookPaint;
@@ -2105,6 +2357,105 @@ class GameView extends View implements Choreographer.FrameCallback {
     private String boardStatusSeen;
     private float boardStatusAge, boardStatusAlpha;
     private boolean returningHome;
+    private boolean settingScenery, settingSceneryMaps, sceneFixed, scenePlayed;
+    private long sceneSeed = System.nanoTime() ^ 0x5DEECE66DL;
+    private double sceneClock;
+    private int skyWeather;
+    private float skyShow = 1f, sceneDark;
+    private String sceneMap = "";
+    private static final float SCENE_PART_SEC = 38f, SCENE_CYCLE_SEC = 320f;
+    private static final String KEY_MAP_TURN = "mapTurn", KEY_OWN_MAPS = "ownMaps";
+
+    private boolean changing() {
+        return settingScenery && settingWeatherEffect == 0;
+    }
+
+    private boolean cycling() {
+        return !sceneFixed && (settingDynamicDayNightEnabled || settingScenery);
+    }
+
+    private int plannedWeather() {
+        if (settingWeatherEffect > 0 || !settingScenery) return settingWeatherEffect;
+        int part = (int) (sceneClock / SCENE_PART_SEC);
+        if (part % 2 == 0 || lookHash(part + (int) (sceneSeed & 0xFFFF), 171) < 0.22f) return 0;
+        int map = wornSky == null ? -1 : wornSky.effect;
+        if (map >= 0 && Skies.DRY.indexOf(',' + String.valueOf(map) + ',') >= 0) return 0;
+        float pick = lookHash(part * 7 + (int) (sceneSeed >>> 16 & 0xFFFF), 172);
+        int kind = pick < 0.4f ? WEATHER_RAIN : pick < 0.72f ? WEATHER_SNOW : WEATHER_STORM;
+        return kind == WEATHER_SNOW && map >= 0 && Skies.WARM.indexOf(',' + String.valueOf(map) + ',') >= 0 ? WEATHER_RAIN : kind;
+    }
+
+    private void dressSky(boolean now) {
+        int planned = plannedWeather();
+        if (!changing() || now && planned == 0 && skyWeather == 0) {
+            skyShow = 1f;
+            if (now || skyWeather != planned) setSky(planned);
+        }
+    }
+
+    private void setSky(int kind) {
+        skyWeather = kind;
+        weatherSystem.setWeatherType(kind);
+        weatherSystem.setHeavyRain(false);
+        updateWeatherSounds();
+    }
+
+    private void stepScenery(float dt) {
+        sceneClock += dt;
+        if (changing()) {
+            int planned = plannedWeather();
+            if (planned != skyWeather) {
+                skyShow = skyWeather == 0 ? 0f : Math.max(0f, skyShow - dt / 3.2f);
+                if (skyShow <= 0f) {
+                    setSky(planned);
+                    if (planned != 0) playExtra(Sounds.WIND, 0.5f);
+                }
+            } else {
+                skyShow = Math.min(1f, skyShow + dt / 4.5f);
+            }
+            if (skyWeather == WEATHER_STORM && skyShow > 0.8f && fxRandom.nextFloat() < LIGHTNING_PER_SEC * 0.45f * dt && gameState != GameState.GAME_OVER) distantLightning();
+        } else {
+            skyShow = 1f;
+        }
+        weatherSystem.show = skyShow;
+        if (cycling() && !settingDynamicDayNightEnabled) dayNightCycleProgress = (float) (((sceneSeed & 1L) == 0L ? 0.0 : 0.5) + sceneClock / SCENE_CYCLE_SEC) % 1f;
+        sceneDark = cycling() && wornSky == null ? (float) (1.0 - Math.cos(dayNightCycleProgress * 2.0 * Math.PI)) / 2f : 0f;
+    }
+
+    private void distantLightning() {
+        weatherSystem.triggerLightning(screenWidth, getPlayableHeight() + systemBarTop);
+        playThunder(0.3f + 0.3f * (float) Math.random(), 0.8f + 0.2f * (float) Math.random());
+    }
+
+    private void nextMap() {
+        if (!scenePlayed || !settingSceneryMaps) return;
+        scenePlayed = false;
+        prefs.edit().putInt(KEY_MAP_TURN, (prefs.getInt(KEY_MAP_TURN, 0) + 1) % 100000).apply();
+    }
+
+    private Shop.Item sceneSky(Shop.Item own) {
+        if (filmMode) return sceneMap.isEmpty() ? own : sceneMap.equals("-") ? null : Shop.item(sceneMap);
+        if (arena.flying()) {
+            String map = arena.map();
+            if (map != null) return map.isEmpty() ? null : Shop.item(map);
+        }
+        if (!settingSceneryMaps || !settingShowCoins) return own;
+        String[] maps = prefs.getString(KEY_OWN_MAPS, "").split(",");
+        int many = maps.length == 1 && maps[0].isEmpty() ? 0 : maps.length;
+        if (many == 0) return own;
+        int turn = prefs.getInt(KEY_MAP_TURN, 0), lap = turn / (many + 1), at = turn % (many + 1);
+        if (at == 0) return null;
+        Shop.Item found = Shop.item(maps[(at - 1 + lap) % many]);
+        return found == null ? own : found;
+    }
+
+    private void keepMaps() {
+        if (wallet == null) return;
+        StringBuilder maps = new StringBuilder();
+        for (Shop.Item item : Shop.of(Shop.SKY)) if (wallet.owned.contains(item.id)) maps.append(maps.length() > 0 ? "," : "").append(item.id);
+        if (!maps.toString().equals(prefs.getString(KEY_OWN_MAPS, ""))) prefs.edit().putString(KEY_OWN_MAPS, maps.toString()).apply();
+    }
+
     private boolean motionValid;
     private GameState motionState;
     private float pastBirdX, pastBirdY, pastGroundX, pastBackgroundX;
@@ -2174,7 +2525,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             Leaderboard.MODES + Challenges.REVERSE, Leaderboard.MODES + Challenges.RAMP, Leaderboard.MODES + Challenges.FAST,
             Leaderboard.MODES + Challenges.SHRINK, Leaderboard.MODES + Challenges.TIGHT, Leaderboard.MODES + Challenges.CLOSE,
             Leaderboard.MODES + Challenges.WIDE, Leaderboard.MODES + Challenges.GIANT, Leaderboard.MODES + Challenges.TINY,
-            Leaderboard.MODES + Challenges.MOON};
+            Leaderboard.MODES + Challenges.MOON, Leaderboard.WINS};
     private static final String[] MODE_NAMES = new String[Challenges.TWIST_NAMES.length];
     private static final String[] MAIN_BOARDS = {"EVERYONE", "NORMAL", "CLASSIC", "ON A TV"};
 
@@ -2184,6 +2535,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (MODE_NAMES[twist] == null) MODE_NAMES[twist] = Challenges.TWIST_NAMES[twist].toUpperCase(Locale.US);
             return MODE_NAMES[twist];
         }
+        if (category == Leaderboard.WINS) return "MATCHES WON";
         return MAIN_BOARDS[Math.max(0, Math.min(MAIN_BOARDS.length - 1, category))];
     }
 
@@ -2295,10 +2647,16 @@ class GameView extends View implements Choreographer.FrameCallback {
     private float smokeEmission = 0f, burntSparkEmission = 0f, apocalypseSparkEmission = 0f;
     private final WeatherSystem weatherSystem;
 
-    private SoundPool soundPool;
+    private SoundPool[] soundPools;
     private float rainLevel, rainGoal, stormLevel, stormGoal;
     private int weatherPlace = -1;
-    private int soundWing, soundPoint, soundHit, soundDie, soundSwooshing, soundThunder;
+    private static final int soundWing = 1, soundPoint = 2, soundHit = 3, soundDie = 4, soundSwooshing = 5, soundThunder = 6;
+    private static final int[] RAW_SOUNDS = {0, R.raw.wing, R.raw.point, R.raw.hit, R.raw.die, R.raw.swooshing, R.raw.thunder};
+    private static final int[] SOUND_POOLS = {0, 0, 1, 0, 0, 0, 2}, POOL_STREAMS = {5, 3, 2, 6};
+    private final int[] rawVoices = new int[RAW_SOUNDS.length];
+    private final java.util.concurrent.atomic.AtomicIntegerArray extraVoices = new java.util.concurrent.atomic.AtomicIntegerArray(Sounds.TOTAL);
+    private boolean settingExtraSounds;
+    private long tickSoundAt;
     private ExecutorService soundExecutor;
     private WeatherSound weatherSound;
     private final Vibrator vibrator;
@@ -2320,7 +2678,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     private boolean lightFirst = true;
     private final HashMap<Integer, ColorFilter> uiTints = new HashMap<>();
     private boolean inkLit;
-    private float litFade, lookSpeed, slipX, slipY, slipTurn, shownLeadX, shownLeadY, shownLeadTurn;
+    private float litFade, plainFade, lookSpeed, slipX, slipY, slipTurn, shownLeadX, shownLeadY, shownLeadTurn;
     private long lightSince, fpsSince;
     private int drawnFrames, fpsLightStart;
     private Shop.Item skyFor;
@@ -2429,19 +2787,14 @@ class GameView extends View implements Choreographer.FrameCallback {
             preloadBoardMemory();
         }
         createPaints();
+        CustomSkins.put("", prefs.getString(CustomSkins.KEY, ""));
+        for (String owner : prefs.getString(CustomSkins.KEY_HIDDEN, "").split(",")) CustomSkins.hide(owner);
         createParticlePools();
         extractBitmapsFromAtlas();
         sparkleBitmap = createSparkleBitmap();
         smokeBitmap = createSmokeBitmap();
         if (filmSounds) {
             loadSounds();
-        } else if (filmMode) {
-            soundWing = 1;
-            soundPoint = 2;
-            soundHit = 3;
-            soundDie = 4;
-            soundSwooshing = 5;
-            soundThunder = 6;
         }
         if (!filmMode) listenForWindowInsets();
     }
@@ -2585,6 +2938,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         settingBirdColor = intPref(stored, PREF_BIRD_COLOR, DEFAULT_BIRD_COLOR);
         settingBackground = intPref(stored, PREF_BACKGROUND, DEFAULT_BACKGROUND);
         settingSoundEnabled = flagPref(stored, PREF_SOUND_ENABLED, DEFAULT_SOUND_ENABLED);
+        settingExtraSounds = flagPref(stored, PREF_EXTRA_SOUNDS, true);
         settingWingAnimationEnabled = flagPref(stored, PREF_WING_ANIMATION_ENABLED, DEFAULT_WING_ANIMATION_ENABLED);
         settingPipeColor = intPref(stored, PREF_PIPE_COLOR, DEFAULT_PIPE_COLOR);
         settingHideSettingsIcon = flagPref(stored, PREF_HIDE_SETTINGS_ICON, DEFAULT_HIDE_SETTINGS_ICON);
@@ -2635,6 +2989,11 @@ class GameView extends View implements Choreographer.FrameCallback {
         settingDrunkModeEnabled = flagPref(stored, PREF_DRUNK_MODE_ENABLED, DEFAULT_DRUNK_MODE_ENABLED);
         settingDrunkModeStrength = floatPref(stored, PREF_DRUNK_MODE_STRENGTH, DEFAULT_DRUNK_MODE_STRENGTH);
         settingWeatherEffect = intPref(stored, PREF_WEATHER_EFFECT, DEFAULT_WEATHER_EFFECT);
+        myHandle = Leaderboard.handle(prefs);
+        myUid = Leaderboard.uid(prefs);
+        settingCustomSkins = flagPref(stored, PREF_CUSTOM_SKINS, true);
+        settingScenery = flagPref(stored, PREF_SCENERY, false);
+        settingSceneryMaps = flagPref(stored, PREF_SCENERY_MAPS, false);
         settingDynamicDayNightEnabled = flagPref(stored, PREF_DYNAMIC_DAY_NIGHT_ENABLED, DEFAULT_DYNAMIC_DAY_NIGHT_ENABLED);
         settingScreenShakeEnabled = flagPref(stored, PREF_SCREEN_SHAKE_ENABLED, DEFAULT_SCREEN_SHAKE_ENABLED);
         settingScreenShakeStrength = floatPref(stored, PREF_SCREEN_SHAKE_STRENGTH, DEFAULT_SCREEN_SHAKE_STRENGTH);
@@ -2695,6 +3054,23 @@ class GameView extends View implements Choreographer.FrameCallback {
         currentFairMode = fairBlocker == null ? fairPlayMode(stored) : FAIR_NONE;
         settingBoardAutoPost = flagPref(stored, PREF_BOARD_AUTO_POST, DEFAULT_BOARD_AUTO_POST);
         settingDailyChallenges = flagPref(stored, PREF_DAILY_CHALLENGES, DEFAULT_DAILY_CHALLENGES);
+        settingShowVersus = flagPref(stored, PREF_SHOW_VERSUS, true);
+        settingHomeButton = flagPref(stored, PREF_HOME_BUTTON, false);
+        settingShowBest = flagPref(stored, PREF_SHOW_BEST, false);
+        settingShowClock = flagPref(stored, PREF_SHOW_CLOCK, false);
+        settingScoreSize = Math.max(0.3f, Math.min(4f, floatPref(stored, PREF_SCORE_SIZE, 1f)));
+        settingScoreHeight = Math.max(2, Math.min(70, intPref(stored, PREF_SCORE_HEIGHT, 15)));
+        settingScoreOpacity = Math.max(5, Math.min(100, intPref(stored, PREF_SCORE_OPACITY, 100)));
+        settingPauseSide = intPref(stored, PREF_PAUSE_SIDE, 1);
+        settingPauseSize = Math.max(0.5f, Math.min(3f, floatPref(stored, PREF_PAUSE_SIZE, 1f)));
+        settingResumeCount = Math.max(0, Math.min(3, intPref(stored, PREF_RESUME_COUNT, 0)));
+        settingRivalNames = flagPref(stored, PREF_RIVAL_NAMES, true);
+        settingRivalFade = Math.max(0, Math.min(100, intPref(stored, PREF_RIVAL_FADE, 100)));
+        settingRivalChat = flagPref(stored, PREF_RIVAL_CHAT, true);
+        settingFlapVolume = intPref(stored, PREF_FLAP_VOLUME, 100);
+        settingPointVolume = intPref(stored, PREF_POINT_VOLUME, 100);
+        settingCrashVolume = intPref(stored, PREF_CRASH_VOLUME, 100);
+        settingExtraVolume = intPref(stored, PREF_EXTRA_VOLUME, 100);
         settingShowCoins = flagPref(filmMode ? getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getAll() : stored, PREF_SHOW_COINS, DEFAULT_SHOW_COINS);
         if (!settingShowCoins && toastQueue != null) {
             toastQueue.clear();
@@ -2960,7 +3336,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        if (soundPool == null && filmSounds) loadSounds();
+        if (soundPools == null && filmSounds) loadSounds();
         ViewCompat.requestApplyInsets(this);
     }
 
@@ -3144,11 +3520,13 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private void resetGame() {
         loadSettings();
+        nextMap();
+        sceneFixed = !filmMode && arena.flying() && arena.place.startsWith("@");
         loadBirdLook();
         clearBirdPath();
 
         updateWeatherSounds();
-        weatherSystem.setWeatherType(settingWeatherEffect);
+        dressSky(!changing() || filmMode);
         weatherSystem.setHeavyRain(false);
 
         speedVariation = 1.0f + (random.nextFloat() - 0.5f) * 2 * settingPipeSpeedVariation;
@@ -3174,7 +3552,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         panelFinishedSlidingTime = -1;
         rainbowHue = 0f;
         drunkModePhase = 0f;
-        if (filmMode || !settingDynamicDayNightEnabled || light == null) dayNightCycleProgress = 0f;
+        if (!settingScenery && (filmMode || !settingDynamicDayNightEnabled || light == null)) dayNightCycleProgress = 0f;
         shakeTimer = 0f;
         flashAlpha = 0f;
 
@@ -3207,11 +3585,12 @@ class GameView extends View implements Choreographer.FrameCallback {
         okBtnProgress = 0;
         gameOverSettingsBtnProgress = 0;
 
-        if (!settingDynamicDayNightEnabled) {
+        if (!cycling()) {
             if (settingBackground == 0) nightBackground = false;
             else if (settingBackground == 1) nightBackground = true;
             else nightBackground = random.nextBoolean();
         }
+        if (sceneFixed) nightBackground = "@night".equals(arena.place);
 
         currentBirdColor = (settingBirdColor >= 0 && settingBirdColor <= 2) ? settingBirdColor : random.nextInt(3);
         assignBirdBitmaps();
@@ -3280,6 +3659,11 @@ class GameView extends View implements Choreographer.FrameCallback {
     }
 
     private void spawnPipes() {
+        pipeKit.even = arena.flying();
+        if (pipeKit.even) {
+            spawnPipes(arena.seed());
+            return;
+        }
         spawnPipes(seedSource.nextLong() ^ System.nanoTime());
     }
 
@@ -3342,8 +3726,22 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private void update(float realDeltaTime) {
         if (isPaused) {
-            pauseFade = Math.min(1f, pauseFade + realDeltaTime / PAUSE_FADE_SEC);
             pauseClock += realDeltaTime;
+            if (resumeLeft <= 0f) {
+                pauseFade = Math.min(1f, pauseFade + realDeltaTime / PAUSE_FADE_SEC);
+                return;
+            }
+            pauseFade = Math.max(0f, pauseFade - realDeltaTime / PAUSE_FADE_SEC);
+            float before = resumeLeft;
+            resumeLeft -= realDeltaTime;
+            if (resumeLeft > 0f && Math.ceil(before) != Math.ceil(resumeLeft)) {
+                feel(Feel.TICK);
+                playExtra(Sounds.COUNT, 0.6f);
+            }
+            if (resumeLeft <= 0f) {
+                resumeLeft = 0f;
+                resumeFromPause();
+            }
             return;
         }
         clock += realDeltaTime;
@@ -3391,7 +3789,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
 
         updateBirdRect();
-        if (settingWeatherEffect > 0) {
+        stepScenery(realDeltaTime);
+        if (skyWeather > 0) {
             weatherSystem.update(gameDeltaTime, pipeSpeedPerSec * 0.1f, birdRect);
         }
 
@@ -3954,6 +4353,10 @@ class GameView extends View implements Choreographer.FrameCallback {
             }
         }
 
+        if (arena.flying()) {
+            arena.landed();
+            return;
+        }
         if (clock - birdHitGroundTime > PANEL_SLIDE_DELAY_SEC) {
             gameOverElementsTargetY = computeGameOverPanelTargetY();
             gameOverElementsY = screenHeight;
@@ -4048,6 +4451,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         panelFelt = true;
         if (isNewBest) feel(Feel.BEST);
         else if (currentMedal != MEDAL_NONE) feel(Feel.MEDAL);
+        if (isNewBest && score > 0) playExtra(Sounds.BEST, 0.75f);
+        else if (currentMedal != MEDAL_NONE) playExtra(Sounds.MEDAL, 0.7f);
     }
 
     private void updateScoreCountUp() {
@@ -4115,6 +4520,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                     roundGoldenPoints += settingGoldenPipeBonus;
                 }
                 playSound(soundPoint);
+                if (pipe.isGolden) playExtra(Sounds.GOLD, 0.6f);
                 feel(pipe.isGolden ? Feel.GOLDEN : Feel.SCORE);
             }
 
@@ -4401,12 +4807,20 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         startCrashFlash(1f);
         stopWeatherSounds();
+        if (wornCrash != null) playExtra(Sounds.crash(wornCrash.effect), 0.7f);
+        else if (hatLoose && wornHat != null && wornHat.effect != HatArt.ROCKET) playExtra(Sounds.BOING, 0.45f);
         playSound(soundHit);
         feel(Feel.CRASH);
         triggerShake(5.0f, 0.4f);
         if (filmMode) filmDieIn = 0.3f;
         else postDelayed(playDieSound, 300);
 
+        if (arena.flying()) {
+            isNewBest = false;
+            currentMedal = MEDAL_NONE;
+            arena.crashed();
+            return;
+        }
         previousBest = highScore;
         isNewBest = score > highScore;
         if (isNewBest) {
@@ -4582,7 +4996,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     private static final int HIT_GROUP = 8;
     private static final int HIT_MINE = 9;
     private static final int HIT_SHUFFLE = 10;
-    private static final int HIT_OUTFIT = 11, HIT_WEAR = 12, HIT_WEAR_ALL = 13, HIT_OUTFIT_CLOSE = 14;
+    private static final int HIT_OUTFIT = 11, HIT_WEAR = 12, HIT_WEAR_ALL = 13, HIT_OUTFIT_CLOSE = 14, HIT_PAINT = 15, HIT_RETRY = 16;
     private static final String KEY_OUTFIT = "outfitKept";
 
     private int walletTurn;
@@ -4621,6 +5035,7 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private Map<String, ?> playPrefs() {
         Map<String, ?> all = prefs.getAll();
+        if (!filmMode && arena.flying()) return arena.rules(all);
         if (filmMode || challengeTwist <= Challenges.ANY) return all;
         Map<String, Object> merged = new HashMap<>(all);
         merged.putAll(Challenges.overlay(challengeTwist));
@@ -4685,7 +5100,41 @@ class GameView extends View implements Choreographer.FrameCallback {
         return false;
     }
 
+    private void openRound(int weekBest) {
+        if (filmMode) return;
+        checkSeals();
+        boolean clean = !roundTampered && score == roundPipes && roundLivesUsed == 0 && roundGoldenPoints == 0 && score >= 1;
+        if (!clean || arena.flying() || Leaderboard.name(prefs).isEmpty()) return;
+        Map<String, ?> current = playPrefs();
+        int twist = Challenges.twistOf(current), mode = twist < 0 ? FAIR_NONE : Challenges.modeOf(twist, current);
+        if (mode == FAIR_NONE) return;
+        Challenges.Goal[] goals = todayGoals(today());
+        boolean[] fits = new boolean[Challenges.TIERS];
+        boolean coins = coinsOn();
+        for (int i = 0; i < fits.length; i++) fits[i] = settingDailyChallenges && Challenges.fits(goals[i], current);
+        final int category = twist > Challenges.CLASSIC ? Leaderboard.MODES + twist : mode == FAIR_CLASSIC ? Leaderboard.CLASSIC_ONLY : Leaderboard.NORMAL_ONLY;
+        final int points = score;
+        final boolean ranked = twist > Challenges.CLASSIC && points >= BOARD_MIN_SCORE && settingBoardAutoPost && Leaderboard.wantsMode(prefs, category, points);
+        if (twist == Challenges.ANY) Leaderboard.noteCoinWeekBest(prefs, points);
+        Leaderboard.openRound(getContext(), points, roundActiveSeconds + 0.5, roundFlaps, category, fits, weekBest, twist == Challenges.ANY, coins, this::post, (status, error) -> {
+            if (error != null) {
+                if (ranked) boardStatusText = "Not posted: " + error.substring(0, 1).toLowerCase(Locale.US) + error.substring(1);
+                return;
+            }
+            if (coins) loadWallet();
+            if (!ranked) return;
+            Leaderboard.noteMode(prefs, category, points);
+            boardStatusText = Challenges.TWIST_NAMES[category - Leaderboard.MODES] + " score posted!";
+            staleBoards();
+        });
+    }
+
     private void claimRound(Leaderboard.Replay replay, int weekBest) {
+        if (Leaderboard.open()) {
+            roundChallenge = false;
+            openRound(weekBest);
+            return;
+        }
         boolean wanted = roundChallenge;
         roundChallenge = false;
         if (!wanted || filmMode) return;
@@ -4773,9 +5222,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         int weather = settingWeatherEffect;
         loadSettings();
         if (gameState != GameState.PLAYING && weather != settingWeatherEffect) {
-            updateWeatherSounds();
-            weatherSystem.setWeatherType(settingWeatherEffect);
-            weatherSystem.setHeavyRain(false);
+            skyShow = 1f;
+            setSky(settingWeatherEffect);
         }
     }
 
@@ -4813,6 +5261,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         final int mark = walletMark;
         Leaderboard.fetchWallet(getContext(), this::post, (fresh, error) -> {
             walletLoading = false;
+            heardFrom(fresh != null, error);
             if (fresh == null) {
                 walletOffline = true;
                 return;
@@ -4833,6 +5282,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         if (old != null && styleDirty) fresh.style = old.style.clone();
         wallet = fresh;
         Leaderboard.keepBirdLook(getContext(), fresh.style);
+        keepMaps();
+        studio.tidy();
         loadBirdLook();
         Map<String, ?> all = prefs.getAll();
         int knownEarned = all.get(KEY_COIN_EARNED) instanceof Integer ? (Integer) all.get(KEY_COIN_EARNED) : -1;
@@ -4852,7 +5303,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                     && (old == null || (old.doneMask & Challenges.MAIN) != Challenges.MAIN || old.day != fresh.day);
             showToast("+" + gained + " FLIGHT COINS", all3 ? "All three done! " + fresh.streakFor(Challenges.streakDay(today())) + " day streak"
                     : fresh.newsMask == 0 && fresh.newsTime > (old == null ? 0L : old.newsTime) ? "Pay for the pipes you passed" : "Challenge complete!", true);
-            playSound(soundPoint);
+            playExtra(all3 ? Sounds.UNLOCK : Sounds.COINS, 0.7f, soundPoint);
             feel(Feel.BEST);
         } else if (!fresh.newsOk && fresh.newsTime >= pendingServerTime - 60000L && fresh.newsTime > 0 && (old == null || old.newsTime != fresh.newsTime)) {
             showToast("RUN NOT COUNTED", fresh.newsWhy.isEmpty() ? "The checker couldn't confirm it" : "The checker said " + fresh.newsWhy, false);
@@ -4864,7 +5315,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (fresh.newsCode) {
                 walletWatchSec = 0f;
                 showToast(fresh.newsGain > 0 ? "+" + fresh.newsGain + " FLIGHT COINS" : "ALREADY USED TODAY", fresh.newsGain > 0 ? "The code worked!" : "That code works again tomorrow", fresh.newsGain > 0);
-                playSound(soundPoint);
+                playExtra(Sounds.COINS, 0.7f, soundPoint);
                 feel(Feel.BEST);
             }
             if (!fresh.unlocked.isEmpty()) {
@@ -4877,7 +5328,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                         continue;
                     }
                     showToast("UNLOCKED " + item.name.toUpperCase(Locale.US), "Earned for " + item.goal().toLowerCase(Locale.US), true);
-                    playSound(soundPoint);
+                    playExtra(Sounds.UNLOCK, 0.7f, soundPoint);
                     feel(Feel.BEST);
                 }
             }
@@ -4885,7 +5336,9 @@ class GameView extends View implements Choreographer.FrameCallback {
         for (Shop.Drop drop : Shop.DROPS) {
             Shop.Item hat = Shop.item(drop.hat);
             if (hat != null && fresh.owned.contains(drop.hat)) {
-                if (!prefs.getBoolean(KEY_DROP_SHOWN + drop.hat, false)) reveal.queue(hat);
+                if (prefs.getBoolean(KEY_DROP_SHOWN + drop.hat, false)) continue;
+                if (drop.hat.equals(fresh.style[Shop.HAT]) || wornHat != null && wornHat.id.equals(drop.hat)) prefs.edit().putBoolean(KEY_DROP_SHOWN + drop.hat, true).apply();
+                else reveal.queue(hat);
             } else if (dropsAwaited && !Leaderboard.dropLeft(prefs, drop)) {
                 prefs.edit().putBoolean(KEY_DROP_MISSED + drop.hat, true).apply();
             }
@@ -4990,7 +5443,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             orderBusy = false;
             walletMark++;
             if (error != null) {
-                if (Leaderboard.NO_CONNECTION.equals(error) && orderTries < ORDER_RETRIES) {
+                if (Leaderboard.troubled(error) && orderTries < ORDER_RETRIES) {
                     orderTries++;
                     orderWait = 2.5f * orderTries;
                     return;
@@ -5146,24 +5599,34 @@ class GameView extends View implements Choreographer.FrameCallback {
         if (coinNoteAge < COIN_NOTE_SEC) coinNoteAge += step;
         float press = coinBtnTarget > coinBtnProgress ? 14f : 10f;
         coinBtnProgress += (coinBtnTarget - coinBtnProgress) * Math.min(1f, step * press);
+        versusProgress += (versusTarget - versusProgress) * Math.min(1f, step * (versusTarget > versusProgress ? 14f : 10f));
         updateBtnProgress += (updateBtnTarget - updateBtnProgress) * Math.min(1f, step * (updateBtnTarget > updateBtnProgress ? 14f : 10f));
         updateAge = updateLabel == null || gameState != GameState.HOME ? 0f : Math.min(9f, updateAge + step);
         stepMenuFocus(step);
-        if (!configAsked && !filmMode && gameState == GameState.HOME) {
-            configAsked = true;
-            refreshUpdateState();
+        if (!filmMode && gameState == GameState.HOME && SystemClock.elapsedRealtime() - configTried > (configAsked ? 45000L : -1L)) {
+            configTried = SystemClock.elapsedRealtime();
             Leaderboard.fetchConfig(getContext(), this::post, () -> {
                 refreshUpdateState();
                 askFirst();
                 awaitDrops();
             });
+            checkHandle();
+        }
+        if (!configAsked && !filmMode && gameState == GameState.HOME) {
+            configAsked = true;
+            refreshUpdateState();
             askFirst();
             sharedAt = SystemClock.elapsedRealtime();
             postDelayed(this::shareProfile, 4000);
         }
         if (appOutdated && !updateAsked && !filmMode && boardHost != null && gameState == GameState.HOME && !nameOverlayOpen && !boardOpen && !coinOpen
-                && !physicsPending() && boardHost.askUpdate(updateName)) {
+                && !physicsPending() && boardHost.askUpdate(updateName, true)) {
             updateAsked = true;
+        }
+        if (!appOutdated && updateName != null && !updateAsked && !filmMode && boardHost != null && gameState == GameState.HOME && !nameOverlayOpen && !boardOpen && !coinOpen
+                && !physicsPending() && transitionAlpha <= 0f && updateAge > 1f && !updateName.equals(prefs.getString(KEY_UPDATE_SHOWN, "")) && boardHost.askUpdate(updateName, false)) {
+            updateAsked = true;
+            prefs.edit().putString(KEY_UPDATE_SHOWN, updateName).apply();
         }
         long now = SystemClock.uptimeMillis();
         if (pendingMask != 0 && now - pendingSince > PENDING_MAX_MS) pendingMask = 0;
@@ -5197,7 +5660,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                     coinClosing = false;
                     coinAnim = 0f;
                     coinPressAction = 0;
-                    if (boardHost != null && !boardOpen) boardHost.boardVisible(false);
+                    if (boardHost != null && !boardOpen && !arena.open()) boardHost.boardVisible(false);
                 }
             } else if (coinAnim < 1f) {
                 coinAnim = Math.min(1f, coinAnim + step / COIN_OPEN_SEC);
@@ -5215,7 +5678,15 @@ class GameView extends View implements Choreographer.FrameCallback {
         for (Shop.Drop drop : Shop.DROPS) {
             if (dropsAsked.contains(drop.claim) || !Leaderboard.dropOpen(getContext(), drop)) continue;
             dropsAsked.add(drop.claim);
-            Leaderboard.askDrop(getContext(), drop, this::post, (status, error) -> watchWalletFor(300f));
+            Leaderboard.askDrop(getContext(), drop, this::post, (status, error) -> {
+                if (error != null) {
+                    dropsAsked.remove(drop.claim);
+                    return;
+                }
+                walletMark++;
+                watchWalletFor(20f);
+                if (coinsOn() && !walletLoading) loadWallet();
+            });
         }
         if (firstAsked || !Leaderboard.firstOpen(getContext())) return;
         firstAsked = true;
@@ -5233,6 +5704,9 @@ class GameView extends View implements Choreographer.FrameCallback {
     }
 
     private boolean dropsAwaited;
+    private long configTried, skinsAsked;
+    private boolean settingCustomSkins;
+    private static final String KEY_UPDATE_SHOWN = "updateShown";
 
     private void watchWalletFor(float seconds) {
         walletWatchSec = seconds;
@@ -5242,13 +5716,13 @@ class GameView extends View implements Choreographer.FrameCallback {
     private void shareProfile() {
         if (filmMode || Leaderboard.name(prefs).isEmpty()) return;
         boolean told = prefs.getBoolean(KEY_PROFILE_TOLD, false);
-        if (!told && (gameState != GameState.HOME || boardOpen || coinOpen || nameOverlayOpen)) {
+        if (!told && (gameState != GameState.HOME || boardOpen || coinOpen || nameOverlayOpen || arena.open())) {
             if (shareTries++ < 20) postDelayed(this::shareProfile, 8000);
             return;
         }
         if (!told) {
             prefs.edit().putBoolean(KEY_PROFILE_TOLD, true).apply();
-            showToast("PROFILES ARE HERE", "You can hide your device in Settings > Leaderboard", false);
+            showToast("ABOUT YOUR PROFILE", "Others can see your device. Hide it in Settings > Profile", false);
         }
         Leaderboard.syncProfile(getContext(), false, this::post, null);
     }
@@ -5358,6 +5832,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         coinFocusArg = -1;
         coinKeyFocus = false;
         coinPressOutside = false;
+        coinKeysNext = menuKeys || bigDisplay;
         coinSample = sampleEntry();
         stall.enter();
         loadWallet();
@@ -6009,9 +6484,10 @@ class GameView extends View implements Choreographer.FrameCallback {
         float contentTop = rowBottom + 5f * unit;
         if (wallet == null && walletOffline) {
             float middle = (contentTop + top + height) / 2f - 8f * unit;
-            boardText(canvas, "NO INTERNET", left + width / 2f, middle, 13f * unit, BOARD_ORANGE, Paint.Align.CENTER, width - 30f * unit);
-            boardText(canvas, "Flight Coins need a connection", left + width / 2f, middle + 14f * unit, 7.5f * unit, BOARD_DARK,
-                    Paint.Align.CENTER, width - 30f * unit);
+            awayPanel(canvas, left + width / 2f, middle, unit, width - 30f * unit, "Connect to see your challenges and the shop", "Your coins and items are safe");
+            float half = 44f * unit, keyTop = middle + 36f * unit;
+            pixelKey(canvas, left + width / 2f - half, keyTop, left + width / 2f + half, keyTop + 22f * unit, walletLoading ? "CHECKING..." : "TRY AGAIN", unit * 1.05f, pressedHit(HIT_RETRY, 0), hoverHit(HIT_RETRY, 0), Color.WHITE, BOARD_ORANGE);
+            coinHit(left + width / 2f - half, keyTop, left + width / 2f + half, keyTop + 24f * unit, HIT_RETRY, 0);
             if (!walletLoading && coinTime % 5f < 0.05f) loadWallet();
         } else if (coinSwitchAge < COIN_SWITCH_SEC && coinSwitchFrom != coinTab) {
             float x = 1f - coinSwitchAge / COIN_SWITCH_SEC;
@@ -6072,7 +6548,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             coinFooterKey = key;
             coinFooterText = "Next set in " + (hours > 0 ? hours + "h " : "") + minutes + "m";
         }
-        return coinTime % 12f > 8f ? "Every checked run also pays 1 coin a pipe" : coinFooterText;
+        return coinTime % 12f > 8f ? Leaderboard.open() ? "Every fair round also pays 1 coin a pipe" : "Every checked run also pays 1 coin a pipe" : coinFooterText;
     }
 
     private void drawDaily(Canvas canvas, float left, float width, float contentTop, float bottom, float unit) {
@@ -6318,6 +6794,15 @@ class GameView extends View implements Choreographer.FrameCallback {
             case HIT_SHUFFLE:
                 stall.shuffle();
                 break;
+            case HIT_RETRY:
+                feel(Feel.BUTTON);
+                linkSec = 9f;
+                loadWallet();
+                break;
+            case HIT_PAINT:
+                feel(Feel.BUTTON);
+                studio.enter();
+                break;
             case HIT_OUTFIT:
                 feel(Feel.BUTTON);
                 stall.openOutfit();
@@ -6364,7 +6849,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         coinOpen = false;
         coinClosing = false;
         coinAnim = 0f;
-        if (boardHost != null && !boardOpen) boardHost.boardVisible(false);
+        if (boardHost != null && !boardOpen && !arena.open()) boardHost.boardVisible(false);
         if (gameState == GameState.HOME) {
             gameState = GameState.TRANSITION_TO_WAITING;
             isFadingOut = true;
@@ -6401,7 +6886,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         if (select) {
             if (repeat) return true;
             if (coinKeyFocus && coinTab == 1 && coinFocusAction == HIT_ITEM) {
-                stall.act();
+                if (stall.makes()) studio.enter();
+                else stall.act();
                 return true;
             }
             float[] focus = coinKeyFocus ? coinFocusHit() : null;
@@ -6435,6 +6921,8 @@ class GameView extends View implements Choreographer.FrameCallback {
                 return true;
         }
     }
+
+    private boolean coinKeysNext;
 
     private void showCoinFocus() {
         coinKeyFocus = true;
@@ -6487,12 +6975,29 @@ class GameView extends View implements Choreographer.FrameCallback {
             showCoinFocus();
             return;
         }
-        if (coinTab == 1 && ((coinFocusAction == HIT_KIND && dy > 0) || (coinFocusAction == HIT_ACTION && (stall.wide ? dx > 0 : coinShape == SHAPE_PHONE && dy < 0)))) {
+        if (coinTab == 1 && coinFocusAction == HIT_ACTION && dx > 0) {
+            for (int i = 0; i < coinHitCount; i++) {
+                if (coinHits.get(i)[4] != HIT_PAINT) continue;
+                focusCoinHit(HIT_PAINT, 0);
+                return;
+            }
+        }
+        if (coinTab == 1 && ((coinFocusAction == HIT_KIND && dy > 0) || ((coinFocusAction == HIT_ACTION || coinFocusAction == HIT_PAINT) && (stall.wide ? dx > 0 : coinShape == SHAPE_PHONE && dy < 0)))) {
             coinFocusAction = HIT_ITEM;
             coinFocusArg = stall.selected;
             stall.reveal(stall.selected);
             feel(Feel.TICK);
             return;
+        }
+        if (dx != 0 && (coinFocusAction == HIT_GROUP || coinFocusAction == HIT_KIND)) {
+            int[] row = coinFocusAction == HIT_GROUP ? new int[] {0, 1, 2} : Shop.GROUPS[Shop.group(coinKind)];
+            int at = -1;
+            for (int i = 0; i < row.length; i++) if (row[i] == coinFocusArg) at = i;
+            if (at >= 0 && at + dx >= 0 && at + dx < row.length) {
+                focusCoinHit(coinFocusAction, row[at + dx]);
+                return;
+            }
+            if (dx > 0) return;
         }
         float fromX = (from[0] + from[2]) / 2f;
         float fromY = (from[1] + from[3]) / 2f;
@@ -6501,6 +7006,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         for (int i = 0; i < coinHitCount; i++) {
             float[] hit = coinHits.get(i);
             if (hit == from || hit[4] == HIT_ITEM) continue;
+            if (dx != 0 && Math.min(hit[3], from[3]) - Math.max(hit[1], from[1]) < 0.35f * Math.min(hit[3] - hit[1], from[3] - from[1])) continue;
             float toX = (hit[0] + hit[2]) / 2f;
             float toY = (hit[1] + hit[3]) / 2f;
             float along = dx != 0 ? (toX - fromX) * dx : (toY - fromY) * dy;
@@ -7076,6 +7582,10 @@ class GameView extends View implements Choreographer.FrameCallback {
             return moved;
         }
 
+        boolean makes() {
+            return wallet != null && !items().isEmpty() && item().id.equals(CustomSkins.ID) && !owned(item());
+        }
+
         void act() {
             if (items().isEmpty()) {
                 toggleMine();
@@ -7094,7 +7604,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             }
             if (owned(item)) {
                 feel(Feel.CONFIRM);
-                playSound(soundSwooshing);
+                playExtra(Sounds.WEAR, 0.8f, soundSwooshing);
                 style[item.kind] = item.id;
                 equipStyle(style);
                 wearAge = 0f;
@@ -7110,7 +7620,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                 pickAge = 0f;
                 return;
             }
-            if (item.price >= Shop.VIP_PRICE && !item.id.equals(confirming)) {
+            if ((item.price >= Shop.VIP_PRICE || coinKeyFocus || item.id.equals(CustomSkins.ID)) && !item.id.equals(confirming)) {
                 feel(Feel.TICK);
                 confirming = item.id;
                 confirmAge = 0f;
@@ -7122,7 +7632,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             flipAge = 0f;
             mineKind = -1;
             feel(Feel.BEST);
-            playSound(soundPoint);
+            playExtra(Sounds.BUY, 0.8f, soundPoint);
             placeOrder(item);
         }
 
@@ -7903,7 +8413,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             canvas.drawRect(left + 3f * px, top + px, right - 3f * px, top + 2f * px, boardPaint);
             polish(canvas, left + px, top + 6f * unit, right - px, bottom - px, 0.6f);
 
-            float buttonWidth = tall ? right - left - 16f * unit : 74f * unit;
+            boolean custom = item.id.equals(CustomSkins.ID) && wallet != null;
+            float buttonWidth = tall ? right - left - 16f * unit : (custom ? 118f : 74f) * unit;
             float buttonHeight = tall ? 28f * unit : 24f * unit;
             float buttonLeft = tall ? left + 8f * unit : right - 7f * unit - buttonWidth;
             float buttonTop = tall ? bottom - 9f * unit - buttonHeight : top + 13f * unit;
@@ -7995,6 +8506,13 @@ class GameView extends View implements Choreographer.FrameCallback {
                 canvas.scale(show, show, middle, stand);
                 drawProduct(canvas, item, middle, stand - 2f * unit - (0.5f + 0.5f * (float) Math.sin(coinTime * 3.4f)) * 2f * unit, 118f * unit, unit * 1.8f, -1);
                 canvas.restore();
+            }
+            if (custom) {
+                float brush = buttonWidth * (owned(item) ? 0.52f : 0.44f), from = buttonLeft + buttonWidth - brush;
+                pixelKey(canvas, from, buttonTop, buttonLeft + buttonWidth, buttonTop + buttonHeight, owned(item) ? "EDIT SKIN" : "TRY IT", unit * 1.05f,
+                        pressedHit(HIT_PAINT, 0), hoverHit(HIT_PAINT, 0), 0xFF3C9CF0, Color.WHITE);
+                coinHit(from, buttonTop - 3f * unit, buttonLeft + buttonWidth + 3f * unit, buttonTop + buttonHeight + 4f * unit, HIT_PAINT, 0);
+                buttonWidth -= brush + 4f * unit;
             }
             float beat = item.id.equals(confirming) ? 1f + 0.03f * (float) Math.sin(coinTime * 10f) : 1f;
             canvas.save();
@@ -8107,7 +8625,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         float y = systemBarTop + cornerMargin;
         if (gameState == GameState.HOME && !coinButtonRect.isEmpty()) {
             x = coinButtonRect.left;
-            y = coinButtonRect.bottom + 8f * unit;
+            y = (versusRect.isEmpty() ? coinButtonRect.bottom : versusRect.bottom) + 8f * unit;
         }
         lift(canvas, x, y, x + width, y + height, 6f * unit, 0.6f);
         boardShape.set(x, y, x + width, y + height);
@@ -8139,7 +8657,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     }
 
     private void drawToast(Canvas canvas) {
-        if (toastTitle == null || toastAge >= TOAST_SEC || !settingShowCoins) return;
+        if (toastTitle == null || toastAge >= TOAST_SEC || !settingShowCoins && !settingShowVersus) return;
         if ((gameState == GameState.PLAYING && !isPaused) || gameState == GameState.WAITING) return;
         ensureBoardPaints();
         float keep = boardAlpha;
@@ -8252,7 +8770,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     private Shop.Item[] lookOf(Leaderboard.Entry entry) {
         if (entry == null || entry.look == null) return null;
         if (!settingBoardStyles && entry != coinSample) return null;
-        if (!(entry.lookCache instanceof Shop.Item[])) entry.lookCache = Shop.look(entry.look);
+        if (!(entry.lookCache instanceof Shop.Item[])) entry.lookCache = CustomSkins.dress(Shop.look(entry.look), entry.uid == null || entry.uid.equals(Leaderboard.uid(prefs)) ? "" : entry.uid);
         return (Shop.Item[]) entry.lookCache;
     }
 
@@ -10111,7 +10629,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             startReplay();
             return;
         }
-        roundChallenge = challengeRoundPossible() || modeRoundPossible();
+        roundChallenge = !arena.flying() && (challengeRoundPossible() || modeRoundPossible());
         roundTampered = false;
         roundPipes = 0;
         pipesCheck = scoreKey;
@@ -10123,8 +10641,19 @@ class GameView extends View implements Choreographer.FrameCallback {
         boardStatusText = null;
         trackPause();
         startReplay();
-        if (roundChallenge) Leaderboard.startSession(getContext(), replaySeed, true);
-        else if (roundFairMode != FAIR_NONE && settingBoardAutoPost) Leaderboard.startSession(getContext(), replaySeed);
+        sessionKind = roundChallenge ? 2 : roundFairMode != FAIR_NONE && settingBoardAutoPost ? 1 : 0;
+        if (arena.flying()) {
+            sessionKind = arena.counts() ? 2 : 0;
+            beginSession();
+        }
+    }
+
+    private int sessionKind;
+
+    private void beginSession() {
+        if (sessionKind == 0) return;
+        Leaderboard.startSession(getContext(), replaySeed, sessionKind == 2);
+        sessionKind = 0;
     }
 
     static Map<String, Object> replayPrefs(Map<String, ?> all) {
@@ -10181,8 +10710,9 @@ class GameView extends View implements Choreographer.FrameCallback {
         random.setSeed(roundRandomSeed);
         fxRandom.setSeed(roundRandomSeed ^ 0x2545F4914F6CDD1DL);
         if (filmMode) return;
-        boolean forBoard = (roundFairMode != FAIR_NONE && settingBoardAutoPost && Leaderboard.configured()) || roundChallenge;
-        if (!forBoard && !settingReplayEnabled) return;
+        boolean match = arena.flying(), keepFilm = settingReplayEnabled && !match;
+        boolean forBoard = match ? arena.counts() : (roundFairMode != FAIR_NONE && settingBoardAutoPost && Leaderboard.configured()) || roundChallenge;
+        if (!forBoard && !keepFilm) return;
         try {
             headerBytes.reset();
             DataOutputStream out = headerOut;
@@ -10241,14 +10771,14 @@ class GameView extends View implements Choreographer.FrameCallback {
                 if (replayDigest == null) replayDigest = MessageDigest.getInstance("SHA-256");
                 chainStart(replayDigest, replayHeader, replayChain);
             }
-            if (settingReplayEnabled) {
+            if (keepFilm) {
                 filmExtras = filmExtras();
                 filmBestBefore = highScore;
             }
             int[] spare = SPARE_EVENTS.poll();
             replayEvents = spare != null ? spare : new int[16384];
             replayForBoard = forBoard;
-            filmRecording = settingReplayEnabled;
+            filmRecording = keepFilm;
             replayLive = true;
         } catch (IOException | NoSuchAlgorithmException | RuntimeException e) {
             replayLive = false;
@@ -10290,6 +10820,13 @@ class GameView extends View implements Choreographer.FrameCallback {
     private void commitMark(int kind) {
         if (!replayLive || !replayForBoard || replayDigest == null) return;
         if (kind == MARK_PLAY && Leaderboard.heartbeatBusy()) return;
+        if (sessionKind != 0) {
+            if (kind == MARK_END) {
+                replayForBoard = false;
+                return;
+            }
+            beginSession();
+        }
         heartbeatTimer = 0f;
         recordEvent(REPLAY_MARK | kind);
         if (!replayLive) return;
@@ -10427,6 +10964,12 @@ class GameView extends View implements Choreographer.FrameCallback {
         out.writeInt(trailCount);
         for (int i = 0; i < trailCount; i++) birdTrail[(trailStart + i) % MAX_TRAIL_PARTICLES].save(out);
         weatherSystem.save(out);
+        out.writeInt(1);
+        out.writeLong(sceneSeed);
+        out.writeDouble(sceneClock);
+        out.writeInt(skyWeather);
+        out.writeFloat(skyShow);
+        out.writeUTF(wornSky == null ? "-" : wornSky.id);
         out.flush();
         return extrasBytes.toByteArray();
     }
@@ -11428,6 +11971,21 @@ class GameView extends View implements Choreographer.FrameCallback {
             for (int i = 0; i < count; i++) birdTrail[i].load(in);
             trailCount = count;
             weatherSystem.load(in);
+            if (in.available() < 30 || in.readInt() != 1) return;
+            long seed = in.readLong();
+            double at = in.readDouble();
+            int kind = in.readInt();
+            float show = in.readFloat();
+            String map = in.readUTF();
+            if (Double.isNaN(at) || at < 0.0 || kind < 0 || kind > 3) return;
+            sceneSeed = seed;
+            sceneClock = at;
+            if (kind != skyWeather) setSky(kind);
+            skyShow = Math.max(0f, Math.min(1f, show));
+            if (!map.equals(sceneMap)) {
+                sceneMap = map;
+                loadBirdLook();
+            }
         } catch (IOException | RuntimeException ignored) {
         }
     }
@@ -11662,7 +12220,8 @@ class GameView extends View implements Choreographer.FrameCallback {
                     if (boardOpen) refreshBoard();
                     else if (settingBoardOpenOnBest) postDelayed(this::openBoardAfterBest, 900);
                 } else if (error != null) {
-                    boardStatusText = "Not posted: " + error.substring(0, 1).toLowerCase(Locale.US) + error.substring(1);
+                    if (Leaderboard.troubled(error)) boardStatusText = Leaderboard.online(getContext()) ? "Not posted: our servers aren't answering" : "Not posted: you're offline";
+                    else boardStatusText = "Not posted: " + error.substring(0, 1).toLowerCase(Locale.US) + error.substring(1);
                 } else {
                     boardStatusText = null;
                 }
@@ -11683,7 +12242,41 @@ class GameView extends View implements Choreographer.FrameCallback {
     private boolean nameReached;
     private int nameTries;
 
+    private boolean handleWanted;
+    private long handleTried;
+    private String myHandle = "", myUid = "";
+
+    void handleKept() {
+        handleWanted = false;
+        myHandle = Leaderboard.handle(prefs);
+        myUid = Leaderboard.uid(prefs);
+        invalidate();
+    }
+
+    private void checkHandle() {
+        if (filmMode || !Leaderboard.configured() || Leaderboard.name(prefs).isEmpty() || Leaderboard.nameTaken(prefs)) return;
+        long now = SystemClock.elapsedRealtime();
+        if (handleTried > 0L && now - handleTried < (Leaderboard.needsHandle(prefs) ? 40000L : 3600000L)) return;
+        handleTried = now;
+        Leaderboard.checkIn(getContext(), this::post, (needs, error) -> {
+            myHandle = Leaderboard.handle(prefs);
+            myUid = Leaderboard.uid(prefs);
+            if (Boolean.TRUE.equals(needs)) handleWanted = true;
+        });
+    }
+
+    private void askLateHandle() {
+        if (!Leaderboard.needsHandle(prefs)) {
+            handleWanted = false;
+            return;
+        }
+        if (boardHost == null || filmMode || gameState != GameState.HOME || boardOpen || coinOpen || nameOverlayOpen || setup.open() || reveal.open() || arena.open() || studio.open()) return;
+        handleWanted = false;
+        boardHost.askHandle(false, handle -> handleTried = SystemClock.elapsedRealtime());
+    }
+
     private void askLateName() {
+        if (arena.open()) return;
         if (!nameReached || filmMode || gameState != GameState.HOME || boardOpen || coinOpen || nameOverlayOpen || setup.open() || reveal.open()) return;
         if (Leaderboard.name(prefs).isEmpty()) askFirstName();
         nameReached = false;
@@ -11719,10 +12312,27 @@ class GameView extends View implements Choreographer.FrameCallback {
             }
             nameReached = false;
             if (fresh) prefs.edit().putInt(KEY_SETUP_STEP, SETUP_STYLE).apply();
+            final boolean handle = name != null && Leaderboard.needsHandle(prefs) && !Leaderboard.uid(prefs).isEmpty();
             postDelayed(() -> {
-                if (boardHost != null && !filmMode) boardHost.askSetup();
+                if (boardHost == null || filmMode) return;
+                if (!handle) {
+                    boardHost.askSetup();
+                    return;
+                }
+                handleWanted = false;
+                boardHost.askHandle(fresh, given -> postDelayed(() -> {
+                    if (boardHost != null) boardHost.askSetup();
+                }, 220));
             }, 220);
         });
+    }
+
+    void sceneChosen() {
+        loadSettings();
+        loadBirdLook();
+        dressSky(true);
+        SettingsActivity.ActivityLog.add(getContext(), "SETTINGS", settingScenery ? "Chose changing skies" : "Chose classic skies");
+        invalidate();
     }
 
     void physicsChosen(boolean classic) {
@@ -11755,11 +12365,12 @@ class GameView extends View implements Choreographer.FrameCallback {
         invalidate();
     }
 
-    static final int ASK_NAME = 0, ASK_STYLE = 1, ASK_PHYSICS = 2, ASK_BLUR = 3, ASK_ICON = 4, ASK_GRAPHICS = 5, ASK_UPDATE = 6;
+    static final int ASK_NAME = 0, ASK_STYLE = 1, ASK_PHYSICS = 2, ASK_BLUR = 3, ASK_ICON = 4, ASK_GRAPHICS = 5, ASK_UPDATE = 6, ASK_SCENE = 7;
 
     static final class Page {
         final int kind;
-        String title = "", question = "", note = "", foot = "", next = "CONTINUE", later = "";
+        String title = "", question = "", note = "", foot = "", next = "CONTINUE", later = "", owner = "";
+        boolean handle;
         final String[] names = {"", ""}, notes = {"", ""};
         int place, total;
 
@@ -11834,8 +12445,8 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     final class Setup {
         private static final float LEAVE_SEC = 0.17f, WAIT_SEC = 0.5f;
-        private static final int CARD = 1, NEXT = 3, ROLL = 4, LATER = 5, FIELD = 6;
-        private static final String FREE_NAME = "Nobody has this name yet";
+        static final int CARD = 1, NEXT = 3, ROLL = 4, LATER = 5, FIELD = 6;
+        private static final String FREE_NAME = "Nobody has this name yet", FREE_HANDLE = "This handle is free";
         private Page page;
         private Picked done;
         private NamePanel.Listener namer;
@@ -11893,7 +12504,13 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (typeBox != null) typeBox.close();
         }
 
-        private static final String OFFLINE_NOTE = "You're offline. You can play right now and pick a name later. The leaderboard, challenges and shop need internet.";
+
+        private String awayNote() {
+            String thing = page.handle ? "handle" : "name";
+            return Leaderboard.online(getContext()) ? "Our servers aren't answering right now. It's not you! You can play and pick a " + thing + " later."
+                    : "You're offline. You can play right now and pick a " + thing + " later. The leaderboard, challenges and shop need internet.";
+        }
+
         private Runnable skip;
         private String onlineNote = "";
         private boolean offline, probing;
@@ -11904,13 +12521,14 @@ class GameView extends View implements Choreographer.FrameCallback {
             this.namer = namer;
             this.skip = skip;
             onlineNote = fresh.note;
-            fresh.later = "PLAY OFFLINE";
+            fresh.later = fresh.handle ? "LATER" : "PLAY OFFLINE";
             offline = false;
             probing = false;
             probe();
             done = null;
             if (typeBox == null) return;
             filling = true;
+            typeBox.shape(fresh.handle);
             typeBox.open(current == null ? "" : current, () -> {
                 if (filling || busy) return;
                 rolling = false;
@@ -11929,7 +12547,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                 probeAge = 0f;
                 if (!naming() || skip == null || offline != there) return;
                 offline = !there;
-                page.note = offline ? OFFLINE_NOTE : onlineNote;
+                page.note = offline ? awayNote() : onlineNote;
                 if (focus == LATER) focus = NEXT;
                 later.set(0f, 0f, 0f, 0f);
                 invalidate();
@@ -11945,7 +12563,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
 
         private String typed() {
-            return typeBox == null ? "" : Leaderboard.cleanName(typeBox.text());
+            return typeBox == null ? "" : page != null && page.handle ? Leaderboard.cleanHandle(typeBox.text()) : Leaderboard.cleanName(typeBox.text());
         }
 
         private void tell(String note) {
@@ -11955,9 +12573,9 @@ class GameView extends View implements Choreographer.FrameCallback {
                 note = "Use at least one letter or number";
                 tone = 1;
             } else if (note != null) {
-                tone = note.equals(FREE_NAME) ? 2 : note.endsWith("...") ? 0 : 1;
+                tone = note.equals(FREE_NAME) || note.equals(FREE_HANDLE) ? 2 : note.endsWith("...") ? 0 : 1;
             }
-            String said = note == null ? "Letters, numbers, spaces and _" : note;
+            String said = note != null ? note : page != null && page.handle ? "Small letters, numbers and _" : "Letters, numbers, spaces and _";
             if (!said.equals(status)) statusAge = 0f;
             status = said;
             statusTone = tone;
@@ -11973,7 +12591,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             filling = true;
             if (typeBox != null) typeBox.put(name);
             filling = false;
-            tell(checked ? FREE_NAME : null);
+            tell(!checked ? null : page.handle ? FREE_HANDLE : FREE_NAME);
             pickAge = 0f;
             feel(Feel.TICK);
             if (keyed) focus = NEXT;
@@ -12002,10 +12620,17 @@ class GameView extends View implements Choreographer.FrameCallback {
             String name = typed();
             if (name.isEmpty()) {
                 if (typeBox != null && typeBox.text().isEmpty()) {
-                    tell("Type a name or tap Random name");
+                    tell(page.handle ? "Type a handle or tap New idea" : "Type a name or tap Random name");
                 } else {
                     tell("Use at least one letter or number");
                 }
+                nudge = 1f;
+                feel(Feel.REJECT);
+                return;
+            }
+            String problem = page.handle ? Leaderboard.handleProblem(name) : null;
+            if (problem != null) {
+                tell(problem);
                 nudge = 1f;
                 feel(Feel.REJECT);
                 return;
@@ -12037,7 +12662,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                 rolling = true;
                 feel(Feel.BUTTON);
                 if (typeBox != null) typeBox.rest();
-                tell("Finding a free name...");
+                tell(page.handle ? "Finding a free handle..." : "Finding a free name...");
                 namer.roll();
                 return;
             }
@@ -12425,8 +13050,9 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         private void naming(Canvas canvas, float u, float px) {
             if (showRow && row.width() > 0f && !cramped) {
-                String name = typed();
+                String name = page.handle ? page.owner : typed();
                 sample.name = name.isEmpty() ? "Your name" : name;
+                sample.handle = page.handle ? typed().isEmpty() ? "yourhandle" : typed() : "";
                 sample.uid = "";
                 sample.score = 100;
                 sample.verified = true;
@@ -12444,13 +13070,14 @@ class GameView extends View implements Choreographer.FrameCallback {
             slab(canvas, l + rim, t + rim, r - rim, b - rim, px, 0xFFFFFBE6);
             boardPaint.setColor(faded(0x1A543847));
             canvas.drawRect(l + rim + px, t + rim, r - rim - px, t + rim + 1.6f * u, boardPaint);
+            if (page.handle) boardText(canvas, "@", l + 11f * u, (t + b) / 2f + 4.6f * u, 13f * u, BOARD_ORANGE, Paint.Align.CENTER, 0f);
             int tone = statusTone == 1 ? 0xFFC8341C : statusTone == 2 ? 0xFF3F7F30 : 0xCC543847;
             float hop = statusAge < 0.24f && statusTone == 1 ? (float) Math.sin(statusAge * 60f) * (0.24f - statusAge) * 10f * u : 0f;
             boardText(canvas, status, l + 2f * u + hop, b + 10f * u, 8f * u, tone, Paint.Align.LEFT, r - l - 34f * u);
-            boardText(canvas, (typeBox == null ? 0 : typeBox.text().length()) + "/" + Leaderboard.NAME_MAX, r - 2f * u, b + 10f * u, 8f * u, 0x99543847, Paint.Align.RIGHT, 0f);
+            boardText(canvas, (typeBox == null ? 0 : typeBox.text().length()) + "/" + (page.handle ? Leaderboard.HANDLE_MAX : Leaderboard.NAME_MAX), r - 2f * u, b + 10f * u, 8f * u, 0x99543847, Paint.Align.RIGHT, 0f);
             pixelKey(canvas, roll.left, roll.top, roll.right, roll.bottom - 2f * px, "", u * 1.45f, press == ROLL || rolling, false, Color.WHITE, BOARD_ORANGE);
             float drop = press == ROLL || rolling ? 2f * pixelOf(u * 1.45f) : 0f, size = Math.min(11.5f * u, (roll.height() - 2f * px) * 0.42f);
-            String label = rolling ? "ROLLING" : typing ? "RANDOM" : "RANDOM NAME";
+            String label = page.handle ? rolling ? "LOOKING" : "NEW IDEA" : rolling ? "ROLLING" : typing ? "RANDOM" : "RANDOM NAME";
             boardTextPaint.setTextSize(size);
             float room = roll.width() - 34f * u, words = Math.min(room, boardTextPaint.measureText(label)), from = roll.centerX() - (words + 17f * u) / 2f, y = roll.centerY() - 2f * px + drop;
             dice(canvas, from + 6f * u, y, u, rolling);
@@ -12593,6 +13220,36 @@ class GameView extends View implements Choreographer.FrameCallback {
             }
         }
 
+        private void skies(Canvas canvas, float l, float t, float r, float b, float ground, float p, float run, boolean first) {
+            float x = (l + r) / 2f, drift = time * 26f * p, part = first ? run / 2.6f % 4f : 0f;
+            int now = (int) part;
+            mini(canvas, l, t, r, b, p, drift);
+            float turn = clamp01((part - now) / 0.22f), half = run / 3.4f % 2f, night = !first ? half < 1f ? 1f - clamp01(half / 0.1f) * (run > 3.4f ? 1f : 0f) - (run > 3.4f ? 0f : 1f) : clamp01((half - 1f) / 0.1f) : now == 3 ? turn : now == 0 && run > 2.6f ? 1f - turn : 0f, wet = first && (now == 1 || now == 3) ? turn : 0f, cold = first && now == 2 ? turn : 0f;
+            if (night > 0f || wet > 0f) {
+                boardPaint.setColor(scaleAlpha(0xFF0A1238, 0.62f * night + 0.2f * wet * (1f - night)));
+                canvas.drawRect(l, t, r, ground, boardPaint);
+            }
+            pipes(canvas, l, t, r, ground, p, drift);
+            float every = 52f * p, along = (drift + (x - l) + 13f * p) / every;
+            int gate = (int) Math.floor(along);
+            float between = along - gate, ease = between * between * (3f - 2f * between), from = 0.38f + 0.24f * lookHash(gate, 97), to = 0.38f + 0.24f * lookHash(gate + 1, 97);
+            drawStyledBird(canvas, null, null, x, t + (ground - t) * (from + (to - from) * ease) + demoSway(run) * 2f * p, p, demoWing(run), demoTilt(run), 1f, time);
+            if (wet > 0f || cold > 0f) for (int k = 0; k < 46; k++) {
+                float speed = cold > 0f ? 0.32f + 0.2f * lookHash(k, 181) : 1.5f + 0.5f * lookHash(k, 181), fall = (time * speed + lookHash(k, 182)) % 1f;
+                float dx = l + ((lookHash(k, 183) + 1f - fall * 0.18f) % 1f) * (r - l) + (cold > 0f ? (float) Math.sin(time * 2f + k) * 2f * p : 0f), dy = t + fall * (ground - t);
+                if (dx < l + p || dx > r - p) continue;
+                if (cold > 0f) block(canvas, dx, dy, (0.9f + lookHash(k, 184)) * p, 0xFFFFFFFF, 0.95f * cold);
+                else {
+                    boardPaint.setColor(scaleAlpha(0xFFD8EEFF, 0.75f * wet));
+                    canvas.drawRect(dx, dy, dx + Math.max(1f, p * 0.6f), Math.min(ground, dy + 5f * p), boardPaint);
+                }
+            }
+            if (first && now == 3 && part - now > 0.45f && part - now < 0.5f) {
+                boardPaint.setColor(faded(0x88FFFFFF));
+                canvas.drawRect(l, t, r, ground, boardPaint);
+            }
+        }
+
         private void preview(Canvas canvas, int which, float l, float t, float r, float b, float u) {
             float p = Math.max(1f, Math.round(Math.min(b - t, (r - l) * 1.1f) / 62f)), ground = b - 8f * p, x = (l + r) / 2f, y = t + (ground - t) * 0.5f;
             boolean first = which == 0;
@@ -12663,6 +13320,10 @@ class GameView extends View implements Choreographer.FrameCallback {
                         slab(canvas, x - 14f * p, y - 3f * p + k * 10f * p, x + 14f * p, y + 5f * p + k * 10f * p, p, BOARD_DARK);
                         slab(canvas, x - 13f * p, y - 2f * p + k * 10f * p, x + 13f * p, y + 3f * p + k * 10f * p, p, k == 0 ? 0xFF6CC04A : Color.WHITE);
                     }
+                    break;
+                }
+                case ASK_SCENE: {
+                    skies(canvas, l, t, r, b, ground, p, run, first);
                     break;
                 }
                 case ASK_ICON: {
@@ -12873,6 +13534,2565 @@ class GameView extends View implements Choreographer.FrameCallback {
         canvas.drawPath(rayPath, boardPaint);
     }
 
+    final class Arena {
+        private static final int OFF = 0, HUB = 1, BUSY = 2, LOBBY = 3, FLY = 4, DONE = 5;
+        private final String[] tips = {"Everyone gets the same pipes", "Other birds can't bump into you", "Crashed early? You can watch the rest", "Each win gives you 20 coins", "Say something with the buttons after a match", "Your skin and hat show up for everyone"};
+        private static final int A_CLOSE = 1, A_TAB = 2, A_DUEL = 3, A_ROYALE = 4, A_MAKE = 5, A_CODE = 6, A_CPU = 7, A_JOIN = 8, A_ADD = 9, A_YES = 10, A_NO = 11, A_INVITE = 12, A_DROP = 13,
+                A_LEAVE = 14, A_START = 15, A_MODE = 16, A_CALL = 17, A_STAY = 18, A_AGAIN = 19, A_SAY = 20, A_SHARE = 21, A_ROW = 22, A_MAP = 23, A_RETRY = 24;
+        private static final int BLUE = 0xFF3F7FD8, LEAF = 0xFF5DBB4A, WHITE = 0xFFFFFFFF, INK = 0xFF543847, PALE = 0xFF8A7560;
+        private final String[] SAYS = {"GG", "NICE!", "WOW", "SO CLOSE", "AGAIN?"};
+        private static final long DUEL_WAIT_MS = 4000L, ROYALE_WAIT_MS = 18000L, LONELY_MS = 180000L;
+        private static final int HITS = 80;
+
+        private final class Ghost {
+            Leaderboard.Seat seat;
+            String name = "";
+            Shop.Item skin, hat;
+            float y, vy, aim, dx, beat, fallen, say = 9f, tilt, sinceFlap = 1f;
+            boolean out, cpu, placed;
+            int score, said, line, cpuPipes;
+            long lasted, heard;
+            float shownX = -1f, shownY;
+        }
+
+        private int phase = OFF, tab, hits, press = -1, focus = -1, stage;
+        private float shown, age, time, noteAge = 9f, pollSec, scroll, scrollMax, dragFrom, dragY, inviteSec, homeAge, calm;
+        private boolean closing, polling, dragging, keyed, crewBusy, inviting;
+        private String note = "", busyText = "";
+        private int turn;
+        private final float[][] boxes = new float[HITS][4];
+        private final int[] acts = new int[HITS], args = new int[HITS];
+        private Leaderboard.Room room;
+        private Leaderboard.Crew crew;
+        private Leaderboard.Friend dropping;
+        private boolean duel, cpu, open;
+        private long lonelySince;
+        private Runnable afterName;
+
+        private final List<Ghost> ghosts = new ArrayList<>(), order = new ArrayList<>();
+        private boolean flying, launched, alive, finished, leaving, ended;
+        private long begins, seed, myTime;
+        private int twist, best, myRank, said, saidCount, birdsAtStart, claimed, searches;
+        private Leaderboard.Replay heldRun;
+        private String trouble;
+        private float beatSec, endSec, feedAge = 9f, fallSec, sayAge = 9f, doneAge, prize;
+        private int sayLine;
+        private String feed = "", claimNote = "";
+        private final Set<String> invited = new HashSet<>();
+
+        boolean open() {
+            return phase != OFF && phase != FLY || phase == FLY && ended || shown > 0f && phase == OFF;
+        }
+
+        boolean flying() {
+            return flying;
+        }
+
+        boolean counts() {
+            return flying && !cpu;
+        }
+
+        boolean covers() {
+            return shown >= 1f && !closing && phase != FLY;
+        }
+
+        long seed() {
+            return seed;
+        }
+
+        private boolean attack() {
+            return room != null && room.mode == Leaderboard.TIME_ATTACK;
+        }
+
+        boolean holdsTap() {
+            return flying && (gameState == GameState.WAITING && (!launched || !attack()) && !letting || finished);
+        }
+
+        private boolean letting;
+
+        private String place = "=";
+
+        String map() {
+            return place.equals("=") ? null : place.startsWith("@") ? "" : place;
+        }
+
+        Map<String, ?> rules(Map<String, ?> all) {
+            Map<String, Object> merged = new HashMap<>(all);
+            SettingsActivity.useStandardRules(merged);
+            merged.putAll(Challenges.overlay(twist));
+            return merged;
+        }
+
+        private boolean offered() {
+            return settingShowVersus && !filmMode && !appOutdated && Leaderboard.configured();
+        }
+
+        private int waitingCount() {
+            return crew == null ? 0 : crew.asking.size() + crew.invites.size();
+        }
+
+        void drawButton(Canvas canvas) {
+            if (!offered()) {
+                versusRect.setEmpty();
+                return;
+            }
+            float height = settingsButtonBitmap != null ? settingsButtonBitmap.getHeight() : 28f * scale;
+            float x = safeInsetLeft + cornerMargin, y = coinButtonRect.isEmpty() ? systemBarTop + cornerMargin : coinButtonRect.bottom + height * 0.22f;
+            ensureBoardPaints();
+            boardTextPaint.setTextSize(height * 0.5f);
+            String label = "ONLINE";
+            float lead = height * 1.62f, width = lead + boardTextPaint.measureText(label) + height * 0.42f;
+            versusRect.set((int) x, (int) y, (int) (x + width), (int) (y + height));
+            float keep = boardAlpha, unit = height / 28f, drop = versusProgress * 2f * unit;
+            boardAlpha = 1f;
+            drawPill(canvas, versusRect.left, versusRect.top, versusRect.right, versusRect.bottom, unit, drop);
+            float pixel = Math.max(1f, (float) Math.floor(height * 0.036f * 1.1f)), middle = versusRect.exactCenterY() + drop;
+            plainBird = 1;
+            drawStyledBird(canvas, null, null, x + height * 1.12f, middle - (float) Math.sin(coinTime * 5f) * unit, pixel, demoWing(coinTime + 0.3f), 0f, 1f, coinTime);
+            plainBird = 0;
+            drawStyledBird(canvas, null, null, x + height * 0.62f, middle + (float) Math.sin(coinTime * 5f) * unit, pixel, demoWing(coinTime), 0f, 1f, coinTime);
+            plainBird = -1;
+            boardText(canvas, label, versusRect.left + lead, middle + height * 0.17f, height * 0.5f, BOARD_ORANGE, Paint.Align.LEFT, 0f);
+            if (waitingCount() > 0) {
+                float pulse = 0.5f + 0.5f * (float) Math.sin(coinTime * 4f);
+                boardPaint.setColor(BOARD_DARK);
+                canvas.drawCircle(versusRect.right - unit * 2f, versusRect.top + unit * 3f + drop, unit * (5.2f + pulse * 0.6f), boardPaint);
+                boardPaint.setColor(BOARD_DROP);
+                canvas.drawCircle(versusRect.right - unit * 2f, versusRect.top + unit * 2.6f + drop, unit * (4f + pulse * 0.6f), boardPaint);
+            }
+            boardAlpha = keep;
+        }
+
+        void enter() {
+            if (!offered() || phase != OFF || boardHost == null) return;
+            if (Leaderboard.name(prefs).isEmpty() || Leaderboard.nameTaken(prefs)) {
+                boardHost.askName(Leaderboard.name(prefs), false, name -> enter());
+                return;
+            }
+            if (Leaderboard.needsHandle(prefs)) {
+                boardHost.askHandle(false, handle -> {
+                    if (handle != null) postDelayed(this::enter, 260);
+                    else showToast("NOT YET", "You need a handle to play online", false);
+                });
+                return;
+            }
+            closing = false;
+            shown = Math.max(shown, 0.001f);
+            boardHost.boardVisible(true);
+            keyed = menuKeys || bigDisplay;
+            go(HUB);
+            tab = crew != null && crew.invites.isEmpty() && !crew.asking.isEmpty() ? 1 : 0;
+            loadCrew();
+        }
+
+        private void go(int next) {
+            phase = next;
+            age = 0f;
+            press = -1;
+            focus = -1;
+            scroll = 0f;
+            pollSec = 0f;
+            polling = false;
+            dropping = null;
+            inviting = false;
+            turn++;
+            invalidate();
+        }
+
+        private void tell(String text) {
+            note = text == null ? "" : text;
+            noteAge = 0f;
+        }
+
+        void reconnected() {
+            if (phase == HUB) loadCrew();
+        }
+
+        private boolean blocked(int what) {
+            return awayNow && (what == A_DUEL || what == A_ROYALE || what == A_MAKE || what == A_CODE || what == A_JOIN || what == A_ADD || what == A_INVITE || what == A_YES || what == A_NO || what == A_DROP);
+        }
+
+        private void loadCrew() {
+            if (crewBusy) return;
+            crewBusy = true;
+            Leaderboard.crewLoad(getContext(), GameView.this::post, (fresh, error) -> {
+                crewBusy = false;
+                heardFrom(fresh != null, error);
+                if (fresh != null) {
+                    crew = fresh;
+                    Leaderboard.crewShare(getContext(), fresh.friends);
+                } else if (phase == HUB && tab == 1) {
+                    tell(error);
+                }
+                invalidate();
+            });
+        }
+
+        void close() {
+            if (phase == OFF || closing) return;
+            closing = true;
+            phase = OFF;
+            room = null;
+            if (boardHost != null) boardHost.boardVisible(false);
+            playSound(soundSwooshing);
+            invalidate();
+        }
+
+        boolean back() {
+            if (phase == OFF) return false;
+            if (phase == FLY) {
+                if (leaving) leaving = false;
+                else askLeave();
+                return true;
+            }
+            if (dropping != null) dropping = null;
+            else if (inviting) inviting = false;
+            else if (phase == HUB) close();
+            else leaveRoom(null);
+            invalidate();
+            return true;
+        }
+
+        void askLeave() {
+            if (!flying || finished) return;
+            leaving = true;
+            feel(Feel.PAUSE);
+            invalidate();
+        }
+
+        void away() {
+            if (phase == FLY || phase == LOBBY || phase == BUSY) leaveRoom(phase == FLY && !finished ? "You left the match" : null);
+        }
+
+        private void leaveRoom(String why) {
+            turn++;
+            if (room != null && !cpu && phase != DONE && !(phase == FLY && (finished || !alive))) {
+                Leaderboard.roomLeave(getContext(), room, Math.max(best, phase == FLY && gameState == GameState.PLAYING ? score : 0), room.start > 0L ? Math.max(0L, clockMs()) : 0L);
+            }
+            land();
+            room = null;
+            cpu = false;
+            go(HUB);
+            if (why != null) tell(why);
+        }
+
+        private void land() {
+            if (!flying) return;
+            flying = false;
+            finished = false;
+            ended = false;
+            launched = false;
+            leaving = false;
+            ghosts.clear();
+            order.clear();
+            if (gameState == GameState.PLAYING) takeReplay();
+            stopWeatherSounds();
+            isPaused = false;
+            resetGame();
+            gameState = GameState.HOME;
+            transitionAlpha = 0f;
+            isFadingOut = false;
+        }
+
+        private void find(boolean two) {
+            duel = two;
+            open = true;
+            cpu = false;
+            busyText = two ? "FINDING SOMEONE" : "FINDING A ROYALE";
+            go(BUSY);
+            final int mine = turn;
+            Leaderboard.roomFind(getContext(), two, GameView.this::post, (found, error) -> joined(mine, found, error));
+        }
+
+        private void closed(String why) {
+            if (!open || searches >= 4) {
+                searches = 0;
+                leaveRoom(why);
+                return;
+            }
+            searches++;
+            boolean two = duel;
+            leaveRoom(null);
+            find(two);
+        }
+
+        private void joined(int mine, Leaderboard.Room found, String error) {
+            if (mine != turn || phase != BUSY) {
+                if (found != null) Leaderboard.roomLeave(getContext(), found, 0, 0L);
+                return;
+            }
+            if (found == null) {
+                go(HUB);
+                tell(error);
+                feel(Feel.REJECT);
+                return;
+            }
+            room = found;
+            invited.clear();
+            lonelySince = SystemClock.elapsedRealtime();
+            go(LOBBY);
+            feel(Feel.CONFIRM);
+        }
+
+        private void makeRoom(final Leaderboard.Friend first) {
+            open = false;
+            duel = false;
+            cpu = false;
+            busyText = "MAKING A ROOM";
+            go(BUSY);
+            final int mine = turn;
+            Leaderboard.roomMake(getContext(), Leaderboard.LAST_BIRD, GameView.this::post, (found, error) -> {
+                joined(mine, found, error);
+                if (found != null && first != null && room == found) invite(first);
+            });
+        }
+
+        private void joinCode(String code) {
+            open = false;
+            duel = false;
+            cpu = false;
+            busyText = "JOINING";
+            go(BUSY);
+            final int mine = turn;
+            Leaderboard.roomJoin(getContext(), code, GameView.this::post, (found, error) -> joined(mine, found, error));
+        }
+
+        private void invite(final Leaderboard.Friend friend) {
+            if (room == null || friend == null || !invited.add(friend.uid)) return;
+            Leaderboard.friendInvite(getContext(), friend, room, GameView.this::post, (status, error) -> {
+                if (error != null) invited.remove(friend.uid);
+                tell(error != null ? error : friend.name + " was invited");
+            });
+        }
+
+        private void solo() {
+            if (room != null && !cpu) Leaderboard.roomLeave(getContext(), room, 0, 0L);
+            Leaderboard.Room made = new Leaderboard.Room();
+            made.code = "CPU";
+            made.seats = 8;
+            made.mode = seedSource.nextInt(Leaderboard.MATCH_NAMES.length);
+            made.start = Leaderboard.matchNow();
+            cpu = true;
+            open = false;
+            room = made;
+            begin();
+        }
+
+        private void begin() {
+            seed = cpu ? seedSource.nextLong() : Leaderboard.matchSeed(room.code, room.start);
+            twist = Leaderboard.matchTwist(room.mode, seed);
+            place = Leaderboard.matchMap(room.map, seed);
+            sceneSeed = seed;
+            sceneClock = 14.0;
+            if (map() != null && !map().isEmpty()) Skies.trim(Shop.item(map()).effect);
+            begins = room.start + (cpu ? 3600L : Leaderboard.COUNTDOWN_MS);
+            ghosts.clear();
+            order.clear();
+            String own = Leaderboard.uid(prefs);
+            if (cpu) {
+                for (int i = 0; i < 6; i++) {
+                    Ghost ghost = new Ghost();
+                    ghost.cpu = true;
+                    ghost.name = "CPU " + (i + 1);
+                    ghost.cpuPipes = 2 + (int) (-Math.log(1.0 - seedSource.nextDouble() * 0.985) * (attack() ? 17 : 15));
+                    ghost.skin = null;
+                    ghosts.add(ghost);
+                }
+            } else {
+                for (Leaderboard.Seat seat : room.players) {
+                    if (seat.uid.equals(own) || room.start - seat.at > Leaderboard.SEAT_LOST_MS) continue;
+                    Ghost ghost = new Ghost();
+                    ghost.seat = seat;
+                    ghost.name = seat.name;
+                    if (seat.look != null) {
+                        ghost.skin = CustomSkins.dress(Shop.look(seat.look), seat.uid)[Shop.SKIN];
+                        ghost.hat = Shop.item(seat.look[Shop.HAT]);
+                    }
+                    ghosts.add(ghost);
+                }
+            }
+            for (int i = 0; i < ghosts.size(); i++) {
+                Ghost ghost = ghosts.get(i);
+                ghost.dx = ghosts.size() == 1 ? -0.9f : (lookHash(i, 71) - 0.62f) * 2.6f;
+                ghost.beat = lookHash(i, 72) * 3f;
+                ghost.aim = (lookHash(i, 73) - 0.5f) * 0.5f;
+                ghost.heard = SystemClock.elapsedRealtime();
+            }
+            birdsAtStart = ghosts.size() + 1;
+            best = 0;
+            myTime = 0L;
+            myRank = 0;
+            said = 0;
+            saidCount = 0;
+            claimed = 0;
+            heldRun = null;
+            searches = 0;
+            claimNote = "";
+            feed = "";
+            feedAge = 9f;
+            launched = false;
+            alive = true;
+            finished = false;
+            ended = false;
+            leaving = false;
+            beatSec = 0f;
+            endSec = 0f;
+            fallSec = 0f;
+            sealed = -1L;
+            stage = -1;
+            flying = true;
+            go(FLY);
+            ready();
+        }
+
+        private void ready() {
+            cancelButtonPress();
+            removeCallbacks(playDieSound);
+            resetGame();
+            gameState = GameState.TRANSITION_TO_WAITING;
+            isFadingOut = false;
+            transitionAlpha = 255f;
+            fallSec = 0f;
+        }
+
+        private long clockMs() {
+            return Leaderboard.matchNow() - begins;
+        }
+
+        private int flyingBirds() {
+            int count = 0;
+            for (Ghost ghost : ghosts) if (!ghost.out) count++;
+            return count;
+        }
+
+        private long sealed = -1L;
+
+        private long seal() {
+            if (sealed < 0L) sealed = Math.max(0L, alive ? clockMs() : myTime);
+            return sealed;
+        }
+
+        private JSONObject state(boolean out) {
+            try {
+                float gap = Math.max(1f, pipeGap);
+                Pipe next = gameState == GameState.PLAYING ? nextPipeAhead(0f, hitboxHalfWidth(), birdX) : null;
+                float centre = next == null ? playAreaCenterY() : gapTopOf(next) + gap / 2f;
+                JSONObject state = new JSONObject().put("s", Math.max(best, score > 0 && !attack() ? score : attack() && gameState == GameState.PLAYING ? score : 0));
+                state.put("y", Math.round(Math.max(-3f, Math.min(3f, (birdY - centre) / gap)) * 1000f)).put("k", out ? seal() : Math.max(0L, clockMs()));
+                if (out) state.put("x", true);
+                if (saidCount > 0) state.put("e", saidCount * 10 + said);
+                return state;
+            } catch (JSONException e) {
+                return null;
+            }
+        }
+
+        private void beat(boolean send) {
+            if (cpu || room == null) return;
+            if (polling && !finished) {
+                if (send && !alive) owed = true;
+                return;
+            }
+            polling = true;
+            owed = false;
+            final int mine = turn;
+            Leaderboard.roomBeat(getContext(), room, send ? state(!alive || finished) : null, true, GameView.this::post, (heard, error) -> {
+                if (mine != turn) return;
+                polling = false;
+                if (heard != null) hear(heard);
+                if (owed && flying && !finished) beat(true);
+            });
+        }
+
+        private boolean owed;
+        private long heardAt;
+        private boolean cut;
+
+        private void hear(Map<String, Leaderboard.Seat> heard) {
+            long now = SystemClock.elapsedRealtime();
+            heardAt = now;
+            for (Ghost ghost : ghosts) {
+                Leaderboard.Seat seat = ghost.seat == null ? null : heard.get(ghost.seat.uid);
+                if (seat == null) continue;
+                if (seat.lasted != ghost.lasted || seat.out) ghost.heard = now;
+                ghost.lasted = seat.lasted;
+                ghost.score = Math.max(ghost.score, seat.score);
+                ghost.aim += (Math.max(-0.42f, Math.min(0.42f, seat.y / 1000f)) - ghost.aim) * 0.6f;
+                if (settingRivalChat && seat.emote / 10 > ghost.said) {
+                    ghost.said = seat.emote / 10;
+                    ghost.line = Math.min(SAYS.length - 1, seat.emote % 10);
+                    ghost.say = 0f;
+                    feel(Feel.TICK);
+                    playExtra(Sounds.MESSAGE, 0.6f);
+                }
+                if (seat.out && !ghost.out) fell(ghost);
+            }
+        }
+
+        private void fell(Ghost ghost) {
+            ghost.out = true;
+            ghost.fallen = 0f;
+            if (finished) return;
+            feed = ghost.name + (ghost.score == 0 ? " IS OUT" : " IS OUT AT " + ghost.score);
+            feedAge = 0f;
+            playExtra(Sounds.OUT, 0.55f, soundHit);
+        }
+
+        void crashed() {
+            long now = Math.max(0L, clockMs());
+            Leaderboard.Replay replay = takeReplay();
+            replayLive = false;
+            if (!flying || finished) return;
+            inspect(replay);
+            if (attack()) {
+                if (score > best) {
+                    best = score;
+                    myTime = now;
+                    if (counts()) send(score, replay, false);
+                }
+                beatSec = 0f;
+                return;
+            }
+            alive = false;
+            best = score;
+            myTime = now;
+            if (counts()) {
+                beat(true);
+                if (flyingBirds() <= 1) send(score, replay, true);
+                else heldRun = replay;
+            }
+        }
+
+        private void inspect(Leaderboard.Replay replay) {
+            trouble = replay == null ? "the round wasn't recorded" : roundTampered ? "the round was changed" : clockProblem();
+        }
+
+        private void send(final int points, Leaderboard.Replay replay, final boolean last) {
+            if (points < 1) return;
+            if (trouble != null) {
+                claimNote = "Can't count this: " + trouble;
+                return;
+            }
+            claimed = points;
+            heldRun = null;
+            Leaderboard.matchClaim(getContext(), room.code, points, last, replay, GameView.this::post, (status, error) -> {
+                if (error != null) claimNote = error;
+            });
+        }
+
+        void landed() {
+            if (!flying || finished) return;
+            fallSec += 1f / 60f;
+        }
+
+        private void finish() {
+            if (finished) return;
+            long now = Math.max(0L, clockMs());
+            if (gameState == GameState.PLAYING) {
+                commitMark(MARK_END);
+                Leaderboard.Replay replay = takeReplay();
+                inspect(replay);
+                if (score > best || !attack()) {
+                    best = Math.max(best, score);
+                    myTime = now;
+                    if (counts()) send(best, replay, true);
+                }
+            }
+            finished = true;
+            leaving = false;
+            if (gameState == GameState.PLAYING) settingAutopilotEnabled = true;
+            endSec = 0f;
+            if (counts()) {
+                polling = false;
+                beat(true);
+            }
+        }
+
+        private void results() {
+            order.clear();
+            order.addAll(ghosts);
+            java.util.Collections.sort(order, (a, b) -> a.score != b.score ? Integer.compare(b.score, a.score) : Long.compare(b.lasted, a.lasted));
+            myRank = 1;
+            for (Ghost ghost : ghosts) if (ghost.score > best || ghost.score == best && ghost.lasted > myTime) myRank++;
+            if (counts() && claimed == 0 && heldRun != null && myRank <= 2) send(best, heldRun, true);
+            else if (counts() && attack() && claimed > 0 && myRank <= 2) Leaderboard.matchPing(getContext());
+            heldRun = null;
+            cut = counts() && heardAt > 0L && SystemClock.elapsedRealtime() - heardAt > 8000L;
+            boolean win = myRank == 1 && best > 0 && !cut;
+            if (win && counts()) {
+                if (Leaderboard.open()) Leaderboard.openWin(getContext(), birdsAtStart, GameView.this::post, (status, error) -> {
+                    if (error == null) loadWallet();
+                });
+                else watchWalletFor(240f);
+                prefs.edit().putInt(KEY_MATCH_WINS, prefs.getInt(KEY_MATCH_WINS, 0) + 1).apply();
+            }
+            List<Ghost> kept = new ArrayList<>(order);
+            boolean robots = cpu;
+            Leaderboard.Room was = room;
+            ended = true;
+            flying = false;
+            finished = false;
+            stopWeatherSounds();
+            isPaused = false;
+            resetGame();
+            gameState = GameState.HOME;
+            transitionAlpha = 0f;
+            isFadingOut = false;
+            ended = false;
+            room = was;
+            cpu = robots;
+            order.clear();
+            order.addAll(kept);
+            for (Ghost ghost : order) ghost.say = 9f;
+            go(DONE);
+            doneAge = 0f;
+            shown = Math.max(shown, 0.001f);
+            feel(win ? Feel.BEST : Feel.MEDAL);
+            playExtra(win ? Sounds.WIN : Sounds.LOSE, 0.8f, win ? soundPoint : soundSwooshing);
+        }
+
+        void step(float dt) {
+            time += dt;
+            age += dt;
+            for (int i = 0; i < 2; i++) slideAge[i] = Math.min(9f, slideAge[i] + dt);
+            if (phase == LOBBY && room != null) {
+                for (Leaderboard.Seat seat : room.players) {
+                    Float known = seatAge.get(seat.uid);
+                    seatAge.put(seat.uid, known == null ? 0f : Math.min(9f, known + dt));
+                }
+                if (seatAge.size() > room.players.size()) {
+                    Set<String> here = new HashSet<>();
+                    for (Leaderboard.Seat seat : room.players) here.add(seat.uid);
+                    seatAge.keySet().retainAll(here);
+                }
+            } else if (!seatAge.isEmpty()) {
+                seatAge.clear();
+            }
+            noteAge = Math.min(9f, noteAge + dt);
+            feedAge = Math.min(9f, feedAge + dt);
+            sayAge = Math.min(9f, sayAge + dt);
+            if (filmMode) return;
+            boolean cover = phase != OFF && phase != FLY;
+            if (cover && !closing) shown = Math.min(1f, shown + dt / 0.26f);
+            else if (shown > 0f) {
+                shown = Math.max(0f, shown - dt / 0.2f);
+                if (shown <= 0f) closing = false;
+            }
+            if (phase == OFF) {
+                watchInvites(dt);
+                return;
+            }
+            if (phase == LOBBY) stepLobby(dt);
+            else if (phase == FLY) stepFlight(dt);
+            else if (phase == DONE) {
+                doneAge += dt;
+                for (Ghost ghost : order) ghost.say = Math.min(9f, ghost.say + dt);
+                pollSec += dt;
+                if (!cpu && doneAge < 14f && pollSec > 3.4f && room != null) {
+                    pollSec = 0f;
+                    beat(false);
+                }
+            }
+        }
+
+        private void watchInvites(float dt) {
+            boolean calmHome = gameState == GameState.HOME && !boardOpen && !coinOpen && !nameOverlayOpen && !setup.open() && !reveal.open() && offered() && !Leaderboard.name(prefs).isEmpty();
+            homeAge = calmHome ? homeAge + dt : 0f;
+            if (!calmHome || homeAge < 1.5f) return;
+            if (crew == null) {
+                if (homeAge < 3f || crewBusy || !Leaderboard.friendly(prefs) && crewTried) return;
+                crewTried = true;
+                loadCrew();
+                return;
+            }
+            if (crew.friends.isEmpty()) return;
+            inviteSec += dt;
+            if (inviteSec < (homeAge < 100f ? 25f : homeAge < 600f ? 60f : 180f)) return;
+            inviteSec = 0f;
+            Leaderboard.invitesOnly(getContext(), GameView.this::post, (fresh, error) -> {
+                if (fresh == null || crew == null) return;
+                String had = crew.invites.isEmpty() ? "" : crew.invites.get(0).code;
+                crew.invites.clear();
+                crew.invites.addAll(fresh.invites);
+                if (!crew.invites.isEmpty() && !crew.invites.get(0).code.equals(had) && phase == OFF) {
+                    showToast(crew.invites.get(0).name + " INVITED YOU", "Tap ONLINE to join their match", false);
+                }
+            });
+        }
+
+        private boolean crewTried;
+
+        private long startsIn() {
+            if (room == null || !open || room.players.size() < 2) return Long.MAX_VALUE;
+            long second = room.players.get(1).joined;
+            return second + (duel ? DUEL_WAIT_MS : room.players.size() >= room.seats ? DUEL_WAIT_MS : ROYALE_WAIT_MS) - Leaderboard.matchNow();
+        }
+
+        private void stepLobby(float dt) {
+            if (room == null) return;
+            if (room.start > 0L) {
+                if (Leaderboard.matchNow() - room.start > Leaderboard.COUNTDOWN_MS + 6000L) closed("The match already started");
+                else if (room.players.size() < 2) closed("Everyone left");
+                else begin();
+                return;
+            }
+            boolean lonely = room.players.size() < 2;
+            if (!lonely) lonelySince = SystemClock.elapsedRealtime();
+            else if (open && SystemClock.elapsedRealtime() - lonelySince > LONELY_MS) {
+                leaveRoom("Nobody is playing right now. Try inviting a friend");
+                return;
+            }
+            pollSec += dt;
+            boolean host = room.host.equals(Leaderboard.uid(prefs));
+            long left = startsIn();
+            if (left < 0L && !polling && (host || left < -5000L)) {
+                launch();
+                return;
+            }
+            if (polling || pollSec < (lonely ? 3.4f : 2f)) return;
+            pollSec = 0f;
+            polling = true;
+            final int mine = turn;
+            Leaderboard.roomWait(getContext(), room, duel, open && lonely, GameView.this::post, (fresh, error) -> {
+                if (mine != turn || phase != LOBBY) return;
+                polling = false;
+                if (fresh == null) {
+                    if (Leaderboard.troubled(error)) tell(error);
+                    else closed(error);
+                    return;
+                }
+                if (fresh.players.size() > room.players.size()) {
+                    feel(Feel.PRESS);
+                    playExtra(Sounds.JOIN, 0.7f);
+                    inviting = false;
+                }
+                room = fresh;
+                invalidate();
+            });
+        }
+
+        private void launch() {
+            polling = true;
+            final int mine = turn;
+            Leaderboard.roomStart(getContext(), room.code, GameView.this::post, (fresh, error) -> {
+                if (mine != turn || phase != LOBBY) return;
+                polling = false;
+                if (fresh != null) room = fresh;
+                else tell(error);
+            });
+        }
+
+        private void stepFlight(float dt) {
+            long now = clockMs();
+            sayStep(dt);
+            if (now < 0L) {
+                int beat = (int) (-now / 1000L);
+                if (beat != stage && beat < 3) {
+                    stage = beat;
+                    feel(Feel.TICK);
+                    playExtra(Sounds.COUNT, 0.65f);
+                }
+                if (gameState == GameState.WAITING) birdRotation = 0f;
+            } else if (!launched) {
+                if (gameState == GameState.TRANSITION_TO_WAITING) {
+                    transitionAlpha = 0f;
+                    gameState = GameState.WAITING;
+                }
+                launched = true;
+                playExtra(Sounds.GO, 0.7f, soundSwooshing);
+                feel(Feel.CONFIRM);
+                letting = true;
+                handleGameplayTap();
+                letting = false;
+            }
+            stepGhosts(dt, now);
+            if (finished) {
+                endSec += dt;
+                boolean settled = cpu || flyingBirds() == 0 || endSec > 4.5f;
+                if (!cpu && endSec > 1.2f && beatSec > 1f) {
+                    beatSec = 0f;
+                    beat(true);
+                }
+                beatSec += dt;
+                if (endSec > (attack() ? 1.4f : 1.1f) && settled) results();
+                return;
+            }
+            if (attack()) {
+                if (now >= Leaderboard.ATTACK_MS) {
+                    finish();
+                    return;
+                }
+                if (launched && gameState == GameState.GAME_OVER && fallSec > 0.35f) ready();
+            } else if (launched && flyingBirds() == 0 && (!alive || now > 1500L)) {
+                finish();
+                return;
+            }
+            if (now > Leaderboard.MATCH_MAX_MS) {
+                finish();
+                return;
+            }
+            if (!cpu) {
+                beatSec -= dt;
+                if (now > -1000L && beatSec <= 0f && !polling) {
+                    beatSec = !alive ? 3.2f : ghosts.size() < 2 ? 1.5f : ghosts.size() < 6 ? 2.1f : ghosts.size() < 12 ? 2.8f : 3.6f;
+                    beat(alive && now >= 0L);
+                }
+            }
+        }
+
+        private void sayStep(float dt) {
+            for (Ghost ghost : ghosts) ghost.say = Math.min(9f, ghost.say + dt);
+        }
+
+        private void stepGhosts(float dt, long now) {
+            boolean moving = gameState == GameState.PLAYING;
+            float halfWide = hitboxHalfWidth(), halfTall = hitboxHalfHeight(), down = settingUpsideDownEnabled ? -1f : 1f, pixel = wornPixel();
+            long real = SystemClock.elapsedRealtime();
+            for (Ghost ghost : ghosts) {
+                ghost.beat += dt;
+                if (ghost.cpu && !ghost.out && now > 0L) {
+                    float every = Math.max(0.5f, pipeSpacing / Math.max(1f, Math.abs(pipeSpeedPerSec)));
+                    ghost.score = moving && !attack() ? Math.min(ghost.cpuPipes, score) : Math.max(ghost.score, Math.min(ghost.cpuPipes, (int) Math.max(0f, now / 1000f / every - 1.6f)));
+                    ghost.lasted = now;
+                    if (!attack() && (moving ? score : (int) (now / 1000f / every - 1.6f)) > ghost.cpuPipes) fell(ghost);
+                } else if (!ghost.cpu && !ghost.out && launched && now > 6000L && real - ghost.heard > 12000L) {
+                    fell(ghost);
+                }
+                if (!ghost.placed || !moving && !ghost.out) {
+                    float rest = gameState == GameState.WAITING || gameState == GameState.TRANSITION_TO_WAITING ? birdY + (float) Math.sin(ghost.beat * 5f) * 4f * pixel : ghost.y;
+                    if (!ghost.placed) ghost.y = rest;
+                    else ghost.y += (rest - ghost.y) * Math.min(1f, dt * 6f);
+                    ghost.placed = true;
+                    ghost.vy = 0f;
+                    ghost.tilt = 0f;
+                    if (!alive && !attack()) ghost.dx += dt * Math.abs(pipeSpeedPerSec) / Math.max(1f, 17f * pixel);
+                    continue;
+                }
+                if (ghost.out) {
+                    ghost.fallen += dt;
+                    ghost.vy += gravityPerSec * dt;
+                    ghost.y += ghost.vy * dt;
+                    ghost.tilt = Math.min(90f, ghost.tilt + 420f * dt);
+                    ghost.dx -= dt * pipeSpeedPerSec / Math.max(1f, 17f * pixel);
+                    continue;
+                }
+                float x = birdX + ghost.dx * 17f * pixel;
+                Pipe next = nextPipeAhead(0f, halfWide, x);
+                float top = next != null ? gapTopOf(next) : playAreaCenterY() - pipeGap / 2f, centre = top + pipeGap / 2f, goal = centre + ghost.aim * pipeGap * 0.5f + pipeGap * 0.14f * down;
+                float reach = Math.max(1f, pipeGap / 2f - halfTall * 1.25f);
+                goal = Math.max(centre - reach, Math.min(centre + reach, goal));
+                ghost.sinceFlap += dt;
+                if ((ghost.y - goal) * down > 0f && ghost.sinceFlap > 0.16f) {
+                    ghost.vy = flapVelocityPerSec;
+                    ghost.sinceFlap = 0f;
+                }
+                ghost.vy = capFall(ghost.vy + gravityPerSec * dt);
+                ghost.y += ghost.vy * dt;
+                if (next != null) {
+                    float left = next.x - (next.width * settingPipeWidth - next.width) / 2f, close = left - (x + halfWide);
+                    float grip = settingReversePipesEnabled ? 1f : clamp01(1f - close / Math.max(1f, pipeSpacing * 0.35f));
+                    float low = centre - reach, high = centre + reach;
+                    if (ghost.y < low) ghost.y += (low - ghost.y) * Math.min(1f, grip * grip * dt * 22f + (close <= 0f ? 1f : 0f));
+                    if (ghost.y > high) ghost.y += (high - ghost.y) * Math.min(1f, grip * grip * dt * 22f + (close <= 0f ? 1f : 0f));
+                }
+                float aimTilt = Math.max(-20f, Math.min(75f, ghost.vy * down / Math.max(1f, Math.abs(flapVelocityPerSec)) * 34f));
+                ghost.tilt += ((aimTilt < 0f ? -20f : aimTilt) * down - ghost.tilt) * Math.min(1f, dt * 12f);
+            }
+        }
+
+        void drawBirds(Canvas canvas) {
+            if (!flying || ghosts.isEmpty()) return;
+            float keep = boardAlpha, pixel = wornPixel();
+            boardAlpha = 1f;
+            int many = ghosts.size();
+            for (int i = many - 1; i >= 0; i--) {
+                Ghost ghost = ghosts.get(i);
+                ghost.shownX = -1f;
+                if (!ghost.placed) continue;
+                float x = birdX + ghost.dx * 17f * pixel, fade = ghost.out ? clamp01(1.3f - ghost.fallen) : 1f;
+                if (fade <= 0f || x < -30f * pixel || x > screenWidth + 30f * pixel || gameState == GameState.GAME_OVER && attack()) continue;
+                ghost.shownX = x;
+                ghost.shownY = ghost.y;
+                plainBird = ghost.skin == null ? i % 3 : -1;
+                drawStyledBird(canvas, ghost.skin, ghost.hat, x, ghost.y, pixel, ghost.out ? 1 : demoWing(ghost.beat), ghost.tilt, (many > 6 ? 0.42f : 0.55f) * fade * settingRivalFade / 100f, ghost.beat);
+            }
+            plainBird = -1;
+            boardAlpha = keep;
+        }
+
+        private void act(int what, int arg) {
+            if (phase == OFF) return;
+            if (phase == HUB && blocked(what)) {
+                feel(Feel.REJECT);
+                linkSec = 9f;
+                tell(Leaderboard.YOU_OFFLINE);
+                return;
+            }
+            feel(Feel.BUTTON);
+            switch (what) {
+                case A_RETRY:
+                    linkSec = 9f;
+                    loadCrew();
+                    break;
+                case A_CLOSE:
+                    playSound(soundSwooshing);
+                    if (phase == HUB || phase == DONE) close();
+                    else leaveRoom(null);
+                    break;
+                case A_TAB:
+                    if (tab != arg) {
+                        tab = arg;
+                        scroll = 0f;
+                        dropping = null;
+                        if (arg == 1) loadCrew();
+                    }
+                    break;
+                case A_DUEL:
+                    searches = 0;
+                    find(true);
+                    break;
+                case A_ROYALE:
+                    searches = 0;
+                    find(false);
+                    break;
+                case A_MAKE:
+                    makeRoom(null);
+                    break;
+                case A_CODE:
+                    if (boardHost != null) boardHost.askTyped(true, this::joinCode);
+                    break;
+                case A_CPU:
+                    solo();
+                    break;
+                case A_JOIN:
+                    if (crew != null && arg < crew.invites.size()) {
+                        Leaderboard.Invite invite = crew.invites.remove(arg);
+                        Leaderboard.inviteDone(getContext(), invite);
+                        joinCode(invite.code);
+                    }
+                    break;
+                case A_ADD:
+                    if (boardHost != null) boardHost.askTyped(false, name -> {
+                        tell("Asking " + name + "...");
+                        Leaderboard.friendAsk(getContext(), name, "", GameView.this::post, (status, error) -> asked(name, status, error));
+                    });
+                    break;
+                case A_YES:
+                case A_NO:
+                    if (crew != null && arg < crew.asking.size()) {
+                        final Leaderboard.Friend friend = crew.asking.remove(arg);
+                        final boolean yes = what == A_YES;
+                        if (yes) crew.friends.add(0, friend);
+                        Leaderboard.friendAnswer(getContext(), friend, yes, GameView.this::post, (status, error) -> {
+                            if (error != null) tell(error);
+                            else if (yes) tell(friend.name + " is your friend now");
+                            loadCrew();
+                        });
+                    }
+                    break;
+                case A_INVITE:
+                    if (crew != null && arg < crew.friends.size()) {
+                        if (phase == LOBBY) invite(crew.friends.get(arg));
+                        else makeRoom(crew.friends.get(arg));
+                    }
+                    break;
+                case A_DROP:
+                    if (crew == null || arg >= crew.friends.size()) break;
+                    if (dropping != crew.friends.get(arg)) {
+                        dropping = crew.friends.get(arg);
+                    } else {
+                        final Leaderboard.Friend gone = crew.friends.remove(arg);
+                        dropping = null;
+                        Leaderboard.friendDrop(getContext(), gone.uid, GameView.this::post, (status, error) -> {
+                            tell(error != null ? error : gone.name + " was removed");
+                            if (error != null) loadCrew();
+                        });
+                    }
+                    break;
+                case A_LEAVE:
+                    leaveRoom(phase == FLY && alive && !finished ? "You left the match" : null);
+                    break;
+                case A_START:
+                    if (room != null && room.players.size() > 1 && !polling) launch();
+                    break;
+                case A_MODE:
+                    if (room != null) {
+                        int count = Leaderboard.MATCH_NAMES.length;
+                        room.mode = (room.mode + arg + count) % count;
+                        slideAge[0] = 0f;
+                        slideWay[0] = arg;
+                        sendRules(room.mode, room.map);
+                    }
+                    break;
+                case A_MAP:
+                    if (room != null) {
+                        int count = Leaderboard.MATCH_MAPS.length;
+                        room.map = (room.map + arg + count) % count;
+                        slideAge[1] = 0f;
+                        slideWay[1] = arg;
+                        sendRules(room.mode, room.map);
+                    }
+                    break;
+                case A_CALL:
+                    inviting = !inviting;
+                    scroll = 0f;
+                    if (inviting && crew == null) loadCrew();
+                    break;
+                case A_STAY:
+                    leaving = false;
+                    break;
+                case A_AGAIN:
+                    again();
+                    break;
+                case A_SAY:
+                    say(arg);
+                    break;
+                case A_SHARE:
+                    shareCode();
+                    break;
+                default:
+                    break;
+            }
+            invalidate();
+        }
+
+        private void asked(String name, String status, String error) {
+            tell(error != null ? error : "friends".equals(status) ? name + " is your friend now" : "Request sent to " + name);
+            if (error == null) loadCrew();
+        }
+
+        private final Set<String> askedNow = new HashSet<>();
+
+        boolean canAsk(Leaderboard.Entry entry) {
+            if (entry == null || entry.uid == null || entry.uid.isEmpty() || !offered() || Leaderboard.name(prefs).isEmpty() || askedNow.contains(entry.uid)) return false;
+            if (crew != null) for (Leaderboard.Friend friend : crew.friends) if (friend.uid.equals(entry.uid)) return false;
+            return true;
+        }
+
+        void askFriend(final String uid, final String name) {
+            askedNow.add(uid);
+            Leaderboard.friendAsk(getContext(), name, uid, GameView.this::post, (status, error) ->
+                    showToast(error != null ? "NOT SENT" : "friends".equals(status) ? "YOU'RE FRIENDS NOW" : "REQUEST SENT", error != null ? error : name, false));
+        }
+
+        private final float[] slideAge = {9f, 9f};
+        private final int[] slideWay = {1, 1};
+        private final Map<String, Float> seatAge = new HashMap<>();
+
+        private void sendRules(final int mode, final int map) {
+            final int mine = turn;
+            postDelayed(() -> {
+                if (mine != turn || phase != LOBBY || room == null || room.mode != mode || room.map != map) return;
+                turn++;
+                polling = false;
+                pollSec = 0f;
+                Leaderboard.roomMode(getContext(), room.code, mode, map, GameView.this::post, (status, error) -> {
+                    if (error != null) tell(error);
+                });
+            }, 350);
+        }
+
+        private void shareCode() {
+            if (room == null) return;
+            try {
+                Intent share = new Intent(Intent.ACTION_SEND);
+                share.setType("text/plain");
+                share.putExtra(Intent.EXTRA_TEXT, "Play Flappy Bird Recreation with me. Open ONLINE, tap JOIN WITH CODE and type " + room.code);
+                getContext().startActivity(Intent.createChooser(share, "Send the room code"));
+            } catch (RuntimeException e) {
+                tell("No app can share text on this device");
+            }
+        }
+
+        private void again() {
+            if (cpu) {
+                solo();
+                return;
+            }
+            if (open) {
+                searches = 0;
+                find(duel);
+                return;
+            }
+            final Leaderboard.Room old = room;
+            busyText = "SETTING UP";
+            go(BUSY);
+            final int mine = turn;
+            Leaderboard.roomAgain(getContext(), old, GameView.this::post, (found, error) -> joined(mine, found, error));
+        }
+
+        private void say(int line) {
+            if (sayAge < 1.2f || cpu || room == null) return;
+            said = line;
+            saidCount++;
+            sayLine = line;
+            sayAge = 0f;
+            JSONObject state = null;
+            try {
+                state = new JSONObject().put("s", best).put("y", 0).put("k", seal()).put("x", true).put("e", saidCount * 10 + said);
+            } catch (JSONException ignored) {
+            }
+            Leaderboard.roomBeat(getContext(), room, state, false, null, null);
+        }
+
+        private void hit(float left, float top, float right, float bottom, int what, int arg) {
+            if (hits >= HITS) return;
+            boxes[hits][0] = left;
+            boxes[hits][1] = top;
+            boxes[hits][2] = right;
+            boxes[hits][3] = bottom;
+            acts[hits] = what;
+            args[hits++] = arg;
+        }
+
+        private int at(float x, float y) {
+            for (int i = hits - 1; i >= 0; i--) if (x >= boxes[i][0] && x <= boxes[i][2] && y >= boxes[i][1] && y <= boxes[i][3]) return i;
+            return -1;
+        }
+
+        boolean touch(MotionEvent event) {
+            if (phase == OFF) return shown > 0f;
+            int action = event.getActionMasked();
+            float x = event.getX(), y = event.getY();
+            boolean game = phase == FLY && !watching() && !finished;
+            if (action == MotionEvent.ACTION_DOWN) {
+                keyed = false;
+                press = at(x, y);
+                dragging = false;
+                dragY = y;
+                dragFrom = scroll;
+                if (press >= 0) feel(Feel.PRESS);
+                else if (game) return false;
+                invalidate();
+                return true;
+            }
+            if (game && press < 0) return false;
+            if (action == MotionEvent.ACTION_MOVE) {
+                if (!dragging && scrollMax > 0f && Math.abs(y - dragY) > 8f * coinUnit()) {
+                    dragging = true;
+                    press = -1;
+                    dragY = y;
+                }
+                if (dragging) scroll = Math.max(0f, Math.min(scrollMax, dragFrom + dragY - y));
+                else if (press >= 0 && at(x, y) != press) press = -1;
+            } else if (action == MotionEvent.ACTION_UP) {
+                int was = press;
+                press = -1;
+                if (!dragging && was >= 0 && was < hits && was == at(x, y)) act(acts[was], args[was]);
+                dragging = false;
+            } else if (action == MotionEvent.ACTION_CANCEL) {
+                press = -1;
+                dragging = false;
+            }
+            invalidate();
+            return true;
+        }
+
+        boolean wheel(float amount) {
+            if (phase == OFF || phase == FLY && !watching()) return false;
+            scroll = Math.max(0f, Math.min(scrollMax, scroll + amount));
+            invalidate();
+            return true;
+        }
+
+        boolean key(KeyEvent event) {
+            if (phase == OFF || nameOverlayOpen) return false;
+            int code = event.getKeyCode();
+            if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_MUTE) return false;
+            boolean game = phase == FLY && !watching() && !finished && !leaving, down = event.getAction() == KeyEvent.ACTION_DOWN;
+            if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE || code == KeyEvent.KEYCODE_BUTTON_B) {
+                if (down && event.getRepeatCount() == 0) back();
+                return true;
+            }
+            if (game) return false;
+            int dx = code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : code == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : 0, dy = code == KeyEvent.KEYCODE_DPAD_UP ? -1 : code == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : 0;
+            boolean picks = code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER || code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_BUTTON_A || code == KeyEvent.KEYCODE_SPACE;
+            if (!down) return true;
+            int side = code == KeyEvent.KEYCODE_BUTTON_L1 || code == KeyEvent.KEYCODE_PAGE_UP ? -1 : code == KeyEvent.KEYCODE_BUTTON_R1 || code == KeyEvent.KEYCODE_PAGE_DOWN ? 1 : 0;
+            int under = code == KeyEvent.KEYCODE_BUTTON_L2 ? -1 : code == KeyEvent.KEYCODE_BUTTON_R2 ? 1 : 0;
+            if (side != 0 || under != 0) {
+                if (event.getRepeatCount() > 0) return true;
+                if (phase == HUB && side != 0) act(A_TAB, side > 0 ? 1 : 0);
+                else for (int i = 0; i < hits; i++) if (acts[i] == (side != 0 ? A_MODE : A_MAP) && args[i] == side + under) {
+                    act(acts[i], args[i]);
+                    break;
+                }
+                invalidate();
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_TAB) move(event.isShiftPressed() ? -1 : 1, 0, true);
+            else if (dx != 0 || dy != 0) move(dx, dy, false);
+            else if (picks && event.getRepeatCount() == 0) {
+                if (!keyed || focus < 0 || focus >= hits) move(0, 1, false);
+                else act(acts[focus], args[focus]);
+            }
+            invalidate();
+            return true;
+        }
+
+        private void move(int dx, int dy, boolean inOrder) {
+            if (hits == 0) return;
+            feel(Feel.TICK);
+            if (!keyed || focus < 0 || focus >= hits) {
+                keyed = true;
+                focus = -1;
+                settleFocus();
+                if (focus < 0 && (dx != 0 || dy <= 0)) focus = 0;
+                holdFocus();
+                return;
+            }
+            if (inOrder) {
+                focus = (focus + dx + hits) % hits;
+                holdFocus();
+                return;
+            }
+            float cx = (boxes[focus][0] + boxes[focus][2]) / 2f, cy = (boxes[focus][1] + boxes[focus][3]) / 2f, least = Float.MAX_VALUE;
+            int next = -1;
+            for (int i = 0; i < hits; i++) {
+                if (i == focus) continue;
+                float ox = (boxes[i][0] + boxes[i][2]) / 2f - cx, oy = (boxes[i][1] + boxes[i][3]) / 2f - cy, along = ox * dx + oy * dy, across = Math.abs(dx != 0 ? oy : ox);
+                if (along < 2f) continue;
+                float gap = dx != 0 ? Math.max(boxes[i][1] - boxes[focus][3], boxes[focus][1] - boxes[i][3]) : Math.max(boxes[i][0] - boxes[focus][2], boxes[focus][0] - boxes[i][2]);
+                if (dx != 0 && gap > 0f && along < across) continue;
+                float cost = along + Math.max(0f, gap) * 2.6f + across * 0.3f;
+                if (cost < least) {
+                    least = cost;
+                    next = i;
+                }
+            }
+            if (next >= 0) focus = next;
+            else if (dy != 0 && scrollMax > 0f) scroll = Math.max(0f, Math.min(scrollMax, scroll + dy * 40f * coinUnit()));
+            holdFocus();
+        }
+
+        private int heldAct, heldArg;
+
+        private void holdFocus() {
+            if (focus < 0 || focus >= hits) return;
+            heldAct = acts[focus];
+            heldArg = args[focus];
+        }
+
+        private void settleFocus() {
+            if (!keyed || hits == 0 || focus >= 0 && focus < hits && acts[focus] == heldAct && args[focus] == heldArg) return;
+            int found = -1;
+            if (focus >= 0) for (int i = 0; i < hits; i++) if (acts[i] == heldAct && args[i] == heldArg) found = i;
+            if (found < 0) for (int i = 0; i < hits; i++) if (acts[i] == A_START || acts[i] == A_AGAIN || acts[i] == A_CALL && found < 0) found = i;
+            for (int i = 0; i < hits && found < 0; i++) if (acts[i] != A_CLOSE && acts[i] != A_TAB) found = i;
+            focus = found;
+            holdFocus();
+        }
+
+        private boolean watching() {
+            return phase == FLY && !alive && !attack() && fallSec > 0.5f && !finished;
+        }
+
+        private float arrived() {
+            if (phase == FLY) return 1f;
+            float t = clamp01((age - Math.min(8, hits) * 0.028f) / 0.2f);
+            return 1f - (1f - t) * (1f - t);
+        }
+
+        private void key(Canvas canvas, float left, float top, float right, float bottom, String label, float u, int face, int ink, int what, int arg) {
+            boolean on = press >= 0 && press < HITS && press == hits, seen = keyed && focus == hits;
+            float in = arrived(), keep = boardAlpha, drift = (1f - in) * 9f * u;
+            boardAlpha = keep * in;
+            boolean off = phase == HUB && blocked(what);
+            pixelKey(canvas, left, top + drift, right, bottom + drift, label, u * 1.25f, on, false, off ? 0xFFD8D0B0 : face, off ? PALE : ink);
+            boardAlpha = keep;
+            if (seen) {
+                float px = pixelOf(u), beat = (2f + (float) Math.sin(time * 6f)) * px;
+                pixelCorners(canvas, left - beat - px, top - beat - px, right + beat + px, bottom + beat + px, px, BOARD_ORANGE);
+            }
+            hit(left, top, right, bottom + 3f * u, what, arg);
+        }
+
+        void draw(Canvas canvas) {
+            if (phase == OFF && shown <= 0f) return;
+            ensureBoardPaints();
+            float keep = boardAlpha;
+            hits = 0;
+            if (phase == FLY) {
+                boardAlpha = 1f;
+                drawFlight(canvas);
+            }
+            if (shown > 0f) {
+                boardAlpha = shown * shown * (3f - 2f * shown);
+                drawCover(canvas);
+            }
+            if (phase != FLY || watching()) settleFocus();
+            boardAlpha = keep;
+        }
+
+        private float left, right, top, bottom, unit, px;
+        private boolean wide;
+
+        private void drawCover(Canvas canvas) {
+            float u = coinUnit(), keepShine = boardShine, keepTime = coinTime;
+            unit = u;
+            px = pixelOf(u);
+            boardShine = coinTime = time;
+            wide = screenWidth - safeInsetLeft - safeInsetRight > getPlayableHeight() * 1.18f;
+            float space = screenWidth - safeInsetLeft - safeInsetRight, span = Math.min(space - 16f * u, (wide ? 380f : 250f) * u);
+            left = Math.round(safeInsetLeft + (space - span) / 2f);
+            right = Math.round(left + span);
+            top = systemBarTop + 8f * u;
+            bottom = systemBarTop + getPlayableHeight() - 8f * u;
+            float floor = Math.round(systemBarTop + getPlayableHeight() * (phase == DONE ? wide ? 0.72f : 0.44f : 0.86f));
+            openSky(canvas, screenWidth, floor, u, phase == DONE && myRank == 1 && !cut, null, false);
+            sandGround(canvas, 0f, screenWidth, floor, u);
+            if (phase == HUB || phase == OFF) drawHub(canvas);
+            else if (phase == BUSY) drawBusy(canvas);
+            else if (phase == LOBBY) drawLobby(canvas);
+            else if (phase == DONE) drawDone(canvas, floor);
+            if (noteAge < 3.2f && !note.isEmpty()) {
+                float show = clamp01(noteAge / 0.15f) * clamp01((3.2f - noteAge) / 0.4f), keep = boardAlpha;
+                boardAlpha = keep * show;
+                boardTextPaint.setTextSize(9f * u);
+                float half = Math.min((right - left) / 2f, boardTextPaint.measureText(note) / 2f + 10f * u), middle = (left + right) / 2f, y = bottom - 17f * u;
+                slab(canvas, middle - half, y, middle + half, y + 17f * u, px, 0xFF2B1D28);
+                boardText(canvas, note, middle, y + 11.6f * u, 9f * u, WHITE, Paint.Align.CENTER, half * 2f - 10f * u);
+                boardAlpha = keep;
+            }
+            if (dimSpring[0] > 0f && nameOverlayOpen) drawNameBackdrop(canvas);
+            boardShine = keepShine;
+            coinTime = keepTime;
+        }
+
+        private void closeKey(Canvas canvas) {
+            float size = 24f * unit;
+            boolean on = press == hits, seen = keyed && focus == hits;
+            pixelKey(canvas, right - size, top, right, top + size - 3f * px, "", unit, on, false, WHITE, BOARD_DARK);
+            drawCross(canvas, right - size / 2f, top + size / 2f - 2f * px + (on ? 2f * px : 0f), Math.max(1f, Math.round(1.9f * unit)));
+            if (seen) pixelCorners(canvas, right - size - 2f * px, top - 2f * px, right + 2f * px, top + size + 2f * px, px, BOARD_ORANGE);
+            hit(right - size - 4f * unit, top - 6f * unit, right + 6f * unit, top + size + 4f * unit, A_CLOSE, 0);
+        }
+
+        private void title(Canvas canvas, String text) {
+            float half = Math.min((right - left) / 2f - 30f * unit, 84f * unit);
+            ribbon(canvas, text, (left + right) / 2f, top + 1f * unit, half, 23f * unit, 13f * unit, unit);
+        }
+
+        private void sheet(Canvas canvas, float l, float t, float r, float b) {
+            pixelPanel(canvas, l, t, r, b, unit);
+        }
+
+        private void drawHub(Canvas canvas) {
+            closeKey(canvas);
+            title(canvas, "ONLINE");
+            float u = unit, y = top + 36f * u, half = (right - left) / 2f;
+            int waits = crew == null ? 0 : crew.asking.size();
+            for (int i = 0; i < 2; i++) {
+                float l = left + i * half + (i == 1 ? 2f * u : 0f), r = l + half - 2f * u;
+                key(canvas, l, y, r, y + 24f * u, i == 0 ? "PLAY" : waits > 0 ? "FRIENDS (" + waits + ")" : "FRIENDS", u, tab == i ? BOARD_ORANGE : WHITE, tab == i ? WHITE : BOARD_DARK, A_TAB, i);
+            }
+            y += 34f * u;
+            if (tab == 0 && (awayNow || serversOut)) {
+                sheet(canvas, left, y, right, y + 32f * u);
+                boardText(canvas, awayHead(), (left + right) / 2f, y + 14f * u, 10f * u, BOARD_ORANGE, Paint.Align.CENTER, right - left - 16f * u);
+                boardText(canvas, awayNow ? "You can still play computer birds" : "Matches may not work right now. Computer birds still do", (left + right) / 2f, y + 25f * u, 7.6f * u, INK, Paint.Align.CENTER, right - left - 16f * u);
+                y += 40f * u;
+            }
+            if (tab == 0) drawPlay(canvas, y);
+            else drawFriends(canvas, y, bottom - 6f * u, false);
+        }
+
+        private void card(Canvas canvas, float l, float t, float r, float b, String name, String text, int face, int birds, int what) {
+            if (blocked(what)) face = 0xFFA39A86;
+            float u = unit;
+            boolean on = press == hits, seen = keyed && focus == hits;
+            float in = arrived(), keep = boardAlpha, home = t, foot = b;
+            boardAlpha = keep * in;
+            t += (1f - in) * 12f * u;
+            b += (1f - in) * 12f * u;
+            float drop = on ? 2f * px : 0f;
+            lift(canvas, l, t + drop, r, b + 2f * px, (on ? 3f : 6f) * u, 0.8f);
+            slab(canvas, l, t + drop, r, b + 2f * px, px, BOARD_DARK);
+            slab(canvas, l + px, t + px + drop, r - px, b - px + drop, px, mixColor(face, BOARD_DARK, 0.3f));
+            slab(canvas, l + px, t + px + drop, r - px, b - 3f * px + drop, px, face);
+            polish(canvas, l + px, t + 2f * px + drop, r - px, b - 3f * px + drop, 0.5f);
+            float middle = (t + b) / 2f - px + drop, p = Math.max(1f, Math.round(1.15f * u)), step = birds > 2 ? 9.5f * u : 21f * u, start = l + (birds > 2 ? 15f : 18f) * u;
+            for (int k = birds - 1; k >= 0; k--) {
+                plainBird = k % 3;
+                drawStyledBird(canvas, null, null, start + k * step, middle + demoSway(time + k * 0.23f) * 2f * u + (birds > 2 ? (k % 2 == 0 ? -4f : 5f) * u : 0f), p, demoWing(time + k * 0.23f), demoTilt(time + k * 0.23f) * 0.5f, 1f, time);
+            }
+            plainBird = -1;
+            float textLeft = l + 62f * u, space = r - textLeft - 8f * u;
+            boardText(canvas, name, textLeft, middle - 0.5f * u, 13f * u, WHITE, Paint.Align.LEFT, space);
+            boardText(canvas, text, textLeft, middle + 11f * u, 7.6f * u, 0xFFFFF6E0, Paint.Align.LEFT, space);
+            if (seen) pixelCorners(canvas, l - 2f * px, t - 2f * px, r + 2f * px, b + 3f * px, px, BOARD_DARK);
+            hit(l, t, r, b + 2f * u, what, 0);
+        }
+
+        private void drawPlay(Canvas canvas, float y) {
+            float u = unit, gap = 9f * u;
+            scrollMax = 0f;
+            if (crew != null && !crew.invites.isEmpty()) {
+                Leaderboard.Invite invite = crew.invites.get(0);
+                sheet(canvas, left, y, right, y + 34f * u);
+                boardText(canvas, invite.name + " invited you", left + 10f * u, y + 15f * u, 9.5f * u, INK, Paint.Align.LEFT, right - left - 84f * u);
+                boardText(canvas, Leaderboard.MATCH_NAMES[invite.mode], left + 10f * u, y + 26f * u, 7.5f * u, PALE, Paint.Align.LEFT, right - left - 84f * u);
+                key(canvas, right - 66f * u, y + 6f * u, right - 8f * u, y + 26f * u, "JOIN", u, LEAF, WHITE, A_JOIN, 0);
+                y += 34f * u + gap;
+            }
+            float tall = 46f * u;
+            if (wide) {
+                float half = (left + right) / 2f;
+                card(canvas, left, y, half - 5f * u, y + tall, "1 VS 1", "Race one other player", BOARD_ORANGE, 2, A_DUEL);
+                card(canvas, half + 5f * u, y, right, y + tall, "BIRD ROYALE", "Up to 20 birds at once", BLUE, 4, A_ROYALE);
+            } else {
+                card(canvas, left, y, right, y + tall, "1 VS 1", "Race one other player", BOARD_ORANGE, 2, A_DUEL);
+                y += tall + gap;
+                card(canvas, left, y, right, y + tall, "BIRD ROYALE", "Up to 20 birds at once", BLUE, 4, A_ROYALE);
+            }
+            y += tall + gap + 4f * u;
+            float half = (left + right) / 2f, key = 26f * u;
+            if (y + 2f * (key + 13f * u) + gap + 4f * u > bottom + 2f * u) {
+                float third = (right - left - 12f * u) / 3f;
+                key(canvas, left, y, left + third, y + key, "MAKE A ROOM", u, WHITE, BOARD_DARK, A_MAKE, 0);
+                key(canvas, left + third + 6f * u, y, right - third - 6f * u, y + key, "JOIN WITH CODE", u, WHITE, BOARD_DARK, A_CODE, 0);
+                key(canvas, right - third, y, right, y + key, "COMPUTER BIRDS", u, WHITE, BOARD_DARK, A_CPU, 0);
+                return;
+            }
+            outlinedText(canvas, "WITH FRIENDS", left + 2f * u, y + 8f * u, 9f * u, WHITE, Paint.Align.LEFT, 0f);
+            y += 13f * u;
+            key(canvas, left, y, half - 4f * u, y + key, "MAKE A ROOM", u, WHITE, BOARD_DARK, A_MAKE, 0);
+            key(canvas, half + 4f * u, y, right, y + key, "JOIN WITH CODE", u, WHITE, BOARD_DARK, A_CODE, 0);
+            y += key + gap + 4f * u;
+            outlinedText(canvas, "PRACTICE", left + 2f * u, y + 8f * u, 9f * u, WHITE, Paint.Align.LEFT, 0f);
+            y += 13f * u;
+            key(canvas, left, y, right, y + key, "PLAY COMPUTER BIRDS", u, WHITE, BOARD_DARK, A_CPU, 0);
+            y += key + gap;
+            int wins = Math.max(prefs.getInt(KEY_MATCH_WINS, 0), Leaderboard.modeBest(prefs, Leaderboard.WINS, false));
+            if (y + 14f * u < bottom - 18f * u) outlinedText(canvas, wins == 0 ? "Win a match to earn Flight Coins" : "MATCHES WON: " + wins, half, y + 10f * u, 9f * u, 0xFFFFF6E0, Paint.Align.CENTER, right - left);
+        }
+
+        private void drawFriends(Canvas canvas, float y, float end, boolean lobby) {
+            float u = unit, line = 27f * u;
+            if (!lobby) {
+                key(canvas, left, y, right, y + 24f * u, "ADD A FRIEND", u, LEAF, WHITE, A_ADD, 0);
+                y += 33f * u;
+                if (!myHandle.isEmpty()) {
+                    outlinedText(canvas, "Friends can add you with @" + myHandle, (left + right) / 2f, y + 5f * u, 8.4f * u, WHITE, Paint.Align.CENTER, right - left);
+                    y += 13f * u;
+                }
+            }
+            sheet(canvas, left, y, right, end);
+            float inTop = y + 5f * u, inEnd = end - 5f * u, view = inEnd - inTop;
+            if (crew == null) {
+                float middle = (left + right) / 2f, at = (inTop + inEnd) / 2f - 6f * u;
+                if (crewBusy && !awayNow && !serversOut) {
+                    boardText(canvas, "Loading...", middle, at, 10f * u, PALE, Paint.Align.CENTER, right - left - 20f * u);
+                    return;
+                }
+                awayPanel(canvas, middle, at, u, right - left - 20f * u, "Connect to see your friends", "Your friends list is safe");
+                key(canvas, middle - 46f * u, at + 36f * u, middle + 46f * u, at + 58f * u, crewBusy ? "CHECKING..." : "TRY AGAIN", u, WHITE, BOARD_ORANGE, A_RETRY, 0);
+                return;
+            }
+            int asks = lobby ? 0 : crew.asking.size(), total = asks + crew.friends.size();
+            if (total == 0) {
+                wrappedText(canvas, lobby ? "Add friends first, or send them the room code." : "No friends yet. Tap ADD A FRIEND and type their @handle, or tap a player on the leaderboard.", (left + right) / 2f, (inTop + inEnd) / 2f - 14f * u, 9.5f * u, 14f * u, PALE, Paint.Align.CENTER, right - left - 30f * u);
+                return;
+            }
+            scrollMax = Math.max(0f, total * line - view);
+            scroll = Math.max(0f, Math.min(scrollMax, scroll));
+            canvas.save();
+            canvas.clipRect(left + 3f * px, inTop, right - 3f * px, inEnd);
+            long now = Leaderboard.now();
+            for (int i = 0; i < total; i++) {
+                float t = inTop + i * line - scroll, b = t + line, middle = t + line / 2f;
+                if (b < inTop || t > inEnd) continue;
+                boolean ask = i < asks, whole = t >= inTop - line * 0.35f && b <= inEnd + line * 0.35f;
+                Leaderboard.Friend friend = ask ? crew.asking.get(i) : crew.friends.get(i - asks);
+                if (i % 2 == 1) {
+                    boardPaint.setColor(faded(0x14543847));
+                    canvas.drawRect(left + 3f * px, t, right - 3f * px, b, boardPaint);
+                }
+                Shop.Item[] look = friend.look == null ? null : friend.lookCache instanceof Shop.Item[] ? (Shop.Item[]) friend.lookCache : CustomSkins.dress(Shop.look(friend.look), friend.uid);
+                friend.lookCache = look;
+                plainBird = look == null || look[Shop.SKIN] == null ? Math.abs(friend.uid.hashCode()) % 3 : -1;
+                drawStyledBird(canvas, look == null ? null : look[Shop.SKIN], look == null ? null : look[Shop.HAT], left + 20f * u, middle + 1.5f * u, Math.max(1f, Math.round(1.25f * u)), demoWing(time + i * 0.17f), 0f, 1f, time);
+                plainBird = -1;
+                boolean here = !ask && friend.seen > 0L && now - friend.seen < 15L * 60000L;
+                float textLeft = left + 39f * u, buttons = right - (ask ? 100f : lobby ? 66f : 84f) * u, space = buttons - textLeft - 4f * u;
+                boardText(canvas, friend.name, textLeft, middle - 0.5f * u, 10f * u, INK, Paint.Align.LEFT, space);
+                boardTextPaint.setTextSize(10f * u);
+                float past = boardTextPaint.measureText(friend.name) + 5f * u;
+                if (!friend.handle.isEmpty() && space - past > 22f * u) boardText(canvas, "@" + friend.handle, textLeft + past, middle - 0.5f * u, 7f * u, BOARD_ORANGE, Paint.Align.LEFT, space - past);
+                String about = ask ? "Wants to be friends" : dropping == friend ? "Remove this friend?" : here ? "Online now" : friend.seen <= 0L ? "New friend" : seenText(now - friend.seen);
+                if (!ask && friend.score > 0 && dropping != friend) about += "  Best " + friend.score;
+                boardText(canvas, about, textLeft, middle + 9f * u, 7f * u, here ? 0xFF3A8A3C : dropping == friend ? BOARD_DROP : PALE, Paint.Align.LEFT, space);
+                if (!whole) continue;
+                float kt = t + 4f * u, kb = b - 7f * u;
+                if (ask) {
+                    key(canvas, right - 98f * u, kt, right - 44f * u, kb, "ACCEPT", u * 0.86f, LEAF, WHITE, A_YES, i);
+                    key(canvas, right - 40f * u, kt, right - 8f * u, kb, "NO", u * 0.86f, WHITE, BOARD_DARK, A_NO, i);
+                } else if (lobby) {
+                    boolean sent = invited.contains(friend.uid);
+                    key(canvas, right - 62f * u, kt, right - 8f * u, kb, sent ? "SENT" : "INVITE", u * 0.86f, sent ? 0xFFD8D0B0 : LEAF, sent ? PALE : WHITE, A_INVITE, i - asks);
+                } else {
+                    boolean sure = dropping == friend;
+                    if (!sure) key(canvas, right - 80f * u, kt, right - 32f * u, kb, "INVITE", u * 0.86f, BLUE, WHITE, A_INVITE, i - asks);
+                    key(canvas, right - (sure ? 66f : 28f) * u, kt, right - 8f * u, kb, sure ? "REMOVE" : "X", u * 0.86f, sure ? BOARD_DROP : WHITE, sure ? WHITE : BOARD_DARK, A_DROP, i - asks);
+                }
+            }
+            canvas.restore();
+            if (scrollMax > 0f) {
+                float bar = view * view / (total * line), at = inTop + (view - bar) * scroll / scrollMax;
+                boardPaint.setColor(faded(0x66543847));
+                canvas.drawRect(right - 4f * px, at, right - 2.5f * px, at + bar, boardPaint);
+            }
+        }
+
+        private String seenText(long gone) {
+            long hours = Math.max(0L, gone) / 3600000L, days = hours / 24L;
+            if (hours < 1L) return "Here " + Math.max(1L, gone / 60000L) + " min ago";
+            if (days < 1L) return "Here " + hours + (hours == 1L ? " hour ago" : " hours ago");
+            return days < 60L ? "Here " + days + (days == 1L ? " day ago" : " days ago") : "Not here lately";
+        }
+
+        private void drawBusy(Canvas canvas) {
+            closeKey(canvas);
+            title(canvas, "ONLINE");
+            float u = unit, middle = (left + right) / 2f, y = (top + bottom) / 2f;
+            float half = Math.min((right - left) / 2f, 96f * u);
+            sheet(canvas, middle - half, y - 50f * u, middle + half, y + 44f * u);
+            plainBird = 1;
+            drawStyledBird(canvas, wornSkin, wornHat, middle, y - 14f * u + demoSway(time) * 5f * u, Math.max(1f, Math.round(1.8f * u)), demoWing(time), demoTilt(time), 1f, time);
+            plainBird = -1;
+            String dots = "...".substring(0, 1 + (int) (time * 2.5f) % 3);
+            boardTextPaint.setTextSize(11f * u);
+            float words = boardTextPaint.measureText(busyText + "...");
+            boardText(canvas, busyText + dots, middle - Math.min(words, half * 2f - 16f * u) / 2f, y + 26f * u, 11f * u, INK, Paint.Align.LEFT, half * 2f - 16f * u);
+        }
+
+        private void drawLobby(Canvas canvas) {
+            if (room == null) return;
+            closeKey(canvas);
+            title(canvas, open ? duel ? "1 VS 1" : "BIRD ROYALE" : "ROOM " + room.code);
+            float u = unit, middle = (left + right) / 2f, y = top + 34f * u;
+            boolean host = room.host.equals(Leaderboard.uid(prefs)), free = !open && host;
+            if (inviting) {
+                key(canvas, left, y, right, y + 24f * u, "BACK TO THE ROOM", u, WHITE, BOARD_DARK, A_CALL, 0);
+                drawFriends(canvas, y + 34f * u, bottom - 6f * u, true);
+                return;
+            }
+            boolean both = !open && wide;
+            float modeRight = both ? middle - 4f * u : right, mapLeft = both ? middle + 4f * u : left;
+            sheet(canvas, left, y, modeRight, y + 42f * u);
+            float slide = turned(0, u), across = (left + modeRight) / 2f, keep = boardAlpha;
+            boardAlpha = keep * clamp01(slideAge[0] / 0.16f);
+            boardText(canvas, Leaderboard.MATCH_NAMES[room.mode], across + slide, y + 18f * u, 13f * u, BOARD_ORANGE, Paint.Align.CENTER, modeRight - left - 80f * u);
+            boardText(canvas, Leaderboard.MATCH_NOTES[room.mode], across + slide, y + 31f * u, 7.6f * u, INK, Paint.Align.CENTER, modeRight - left - (free ? 72f : 20f) * u);
+            boardAlpha = keep;
+            if (free) {
+                key(canvas, left + 7f * u, y + 9f * u, left + 31f * u, y + 30f * u, "<", u, WHITE, BOARD_DARK, A_MODE, -1);
+                key(canvas, modeRight - 31f * u, y + 9f * u, modeRight - 7f * u, y + 30f * u, ">", u, WHITE, BOARD_DARK, A_MODE, 1);
+            }
+            if (!open) {
+                if (!both) y += 48f * u;
+                sheet(canvas, mapLeft, y, right, y + 42f * u);
+                float shift = turned(1, u), side = (mapLeft + right) / 2f, half = 24f * u;
+                boardAlpha = keep * clamp01(slideAge[1] / 0.16f);
+                view(canvas, Leaderboard.MATCH_MAPS[room.map], side - 34f * u - half + shift, y + 7f * u, side - 34f * u + half + shift, y + 35f * u);
+                boardText(canvas, mapName(room.map), side - 4f * u + shift, y + 19f * u, 9.5f * u, BOARD_ORANGE, Paint.Align.LEFT, right - (free ? 34f : 8f) * u - side + 4f * u);
+                boardText(canvas, room.map == 1 ? "Whatever they wear" : room.map == 0 ? "A surprise" : "Same for everyone", side - 4f * u + shift, y + 30f * u, 7.2f * u, INK, Paint.Align.LEFT, right - (free ? 34f : 8f) * u - side + 4f * u);
+                boardAlpha = keep;
+                if (free) {
+                    key(canvas, mapLeft + 7f * u, y + 9f * u, mapLeft + 31f * u, y + 30f * u, "<", u, WHITE, BOARD_DARK, A_MAP, -1);
+                    key(canvas, right - 31f * u, y + 9f * u, right - 7f * u, y + 30f * u, ">", u, WHITE, BOARD_DARK, A_MAP, 1);
+                }
+            }
+            y += 50f * u;
+            float low = bottom - (open ? 34f : 64f) * u - (noteAge < 3.2f ? 0f : 0f);
+            sheet(canvas, left, y, right, low);
+            float tipRoom = low - y > 120f * u ? 18f * u : 0f;
+            seats(canvas, y + 6f * u, low - 6f * u - tipRoom);
+            if (tipRoom > 0f) {
+                float turn = time / 5f, part = turn - (float) Math.floor(turn), was = boardAlpha;
+                boardAlpha = was * clamp01(part / 0.07f) * clamp01((1f - part) / 0.07f);
+                boardText(canvas, tips[(int) turn % tips.length], middle, low - 10f * u, 7.6f * u, PALE, Paint.Align.CENTER, right - left - 20f * u);
+                boardAlpha = was;
+            }
+            long starts = startsIn();
+            int birds = room.players.size();
+            y = low + 9f * u;
+            if (open) {
+                if (birds < 2) {
+                    boolean late = SystemClock.elapsedRealtime() - lonelySince > 9000L;
+                    if (late) key(canvas, left, y - 3f * u, right, y + 20f * u, "PLAY COMPUTER BIRDS INSTEAD", u, WHITE, BOARD_DARK, A_CPU, 0);
+                    else outlinedText(canvas, "Waiting for players" + "...".substring(0, 1 + (int) (time * 2.5f) % 3), middle, y + 11f * u, 10f * u, WHITE, Paint.Align.CENTER, right - left);
+                } else {
+                    int seconds = (int) Math.max(0L, (starts + 999L) / 1000L);
+                    outlinedText(canvas, seconds > 0 ? "STARTING IN " + seconds : "STARTING...", middle, y + 13f * u, 14f * u, 0xFFFFE27A, Paint.Align.CENTER, right - left);
+                }
+                return;
+            }
+            float half = 4f * u;
+            key(canvas, left, y - 3f * u, middle - half, y + 20f * u, "INVITE FRIENDS", u, WHITE, BOARD_DARK, A_CALL, 0);
+            key(canvas, middle + half, y - 3f * u, right, y + 20f * u, "SEND CODE", u, WHITE, BOARD_DARK, A_SHARE, 0);
+            y += 29f * u;
+            if (host) {
+                boolean can = birds > 1;
+                key(canvas, left, y - 1f * u, right, y + 23f * u, can ? "START" : "WAITING FOR A FRIEND", u, can ? LEAF : 0xFFD8D0B0, can ? WHITE : PALE, can ? A_START : A_ROW, 0);
+            } else {
+                Leaderboard.Seat boss = room.seat(room.host);
+                outlinedText(canvas, "Waiting for " + (boss == null ? "the host" : boss.name) + " to start", middle, y + 13f * u, 10f * u, WHITE, Paint.Align.CENTER, right - left);
+            }
+        }
+
+        private float turned(int which, float u) {
+            float t = clamp01(slideAge[which] / 0.2f), left = 1f - t;
+            return slideWay[which] * left * left * 26f * u;
+        }
+
+        private String mapName(int map) {
+            String id = Leaderboard.MATCH_MAPS[map];
+            if (id.equals("*")) return "RANDOM MAP";
+            if (id.equals("=")) return "OWN MAPS";
+            if (id.startsWith("@")) return id.equals("@day") ? "DAYTIME" : "NIGHT";
+            Shop.Item item = Shop.item(id);
+            return item == null ? "MAP" : item.name.toUpperCase(Locale.US);
+        }
+
+        private void view(Canvas canvas, String id, float l, float t, float r, float b) {
+            slab(canvas, l, t, r, b, px, BOARD_DARK);
+            l = Math.round(l + px);
+            t = Math.round(t + px);
+            r = Math.round(r - px);
+            b = Math.round(b - px);
+            Shop.Item item = id.startsWith("k_") ? Shop.item(id) : null;
+            if (item != null) {
+                Bitmap strip = Skies.shownStrip(item.effect, time);
+                boardPaint.setColor(faded(item.color));
+                canvas.drawRect(l, t, r, b, boardPaint);
+                if (strip == null) return;
+                float tall = Math.max(b - t, (r - l) * Skies.STRIP_TALL / (Skies.WIDE * 1.7f)), low = b + Math.max(0f, tall - (b - t)) * 0.18f;
+                canvas.save();
+                canvas.clipRect(l, t, r, b);
+                bandTiles(canvas, strip, 0, Skies.STRIP_TALL, l, low - tall, r, low, time * 5f * unit);
+                canvas.restore();
+                return;
+            }
+            Bitmap art = id.equals("@day") ? unscaledBgDay : id.equals("@night") ? unscaledBgNight : null;
+            canvas.save();
+            canvas.clipRect(l, t, r, b);
+            if (art == null) {
+                boardPaint.setColor(faded(0xFF4EC0CA));
+                canvas.drawRect(l, t, r, b, boardPaint);
+                boardText(canvas, "?", (l + r) / 2f, (t + b) / 2f + 6f * unit + (float) Math.sin(time * 3f) * unit, 17f * unit, WHITE, Paint.Align.CENTER, 0f);
+            } else {
+                spriteTintFor(1f);
+                float grow = (r - l) / art.getWidth(), tall = art.getHeight() * grow;
+                boardShape.set(l, b - tall * 0.86f, r, b + tall * 0.14f);
+                if (boardShape.top > t) boardShape.offset(0f, t - boardShape.top);
+                canvas.drawBitmap(art, null, boardShape, spritePaint);
+            }
+            canvas.restore();
+        }
+
+        private void seats(Canvas canvas, float from, float to) {
+            float u = unit, span = right - left - 12f * u, tall = to - from;
+            int birds = room.players.size(), slots = open && duel ? 2 : Math.max(birds + (birds < room.seats ? 1 : 0), 4);
+            int across = duel ? 2 : wide ? 6 : 4;
+            while (across < 8 && (slots + across - 1) / across * 38f * u > tall) across++;
+            int rows = (slots + across - 1) / across;
+            float cell = span / across, high = Math.min(duel ? 90f * u : 58f * u, tall / Math.max(1, rows)), startY = from + (tall - high * rows) / 2f;
+            float p = Math.max(1f, Math.round(Math.min(cell / 26f, high / 26f)));
+            String own = Leaderboard.uid(prefs);
+            for (int i = 0; i < slots; i++) {
+                int inRow = Math.min(across, slots - i / across * across);
+                float x = left + 6f * u + span / 2f + (i % across - (inRow - 1) / 2f) * cell, y = startY + (i / across + 0.5f) * high;
+                if (i >= birds) {
+                    float glow = 0.35f + 0.15f * (float) Math.sin(time * 3f + i);
+                    boardText(canvas, "?", x, y + 4f * u, 15f * u, scaleAlpha(PALE, glow), Paint.Align.CENTER, 0f);
+                    continue;
+                }
+                Leaderboard.Seat seat = room.players.get(i);
+                Shop.Item[] look = seat.look == null ? null : CustomSkins.dress(Shop.look(seat.look), seat.uid.equals(own) ? "" : seat.uid);
+                boolean me = seat.uid.equals(own);
+                Float known = seatAge.get(seat.uid);
+                float since = known == null ? 9f : known, pop = since >= 0.45f ? 1f : Math.max(0.02f, backOut(clamp01(since / 0.45f), 2f));
+                if (since < 0.5f) ring(canvas, x, y - 5f * u, (6f + 40f * since) * u, 1f, (3f - 5f * since) * u, 0xFFFFE27A, 1f - since * 2f, 24);
+                canvas.save();
+                canvas.scale(pop, pop, x, y);
+                plainBird = look == null || look[Shop.SKIN] == null ? Math.abs(seat.uid.hashCode()) % 3 : -1;
+                drawStyledBird(canvas, me ? wornSkin : look == null ? null : look[Shop.SKIN], me ? wornHat : look == null ? null : look[Shop.HAT], x, y - 5f * u + demoSway(time + i * 0.31f) * 2f * u, p, demoWing(time + i * 0.31f), 0f, 1f, time);
+                plainBird = -1;
+                boardText(canvas, seat.name, x, y + high * 0.5f - 5f * u, Math.min(8.5f * u, high * 0.2f), me ? BOARD_ORANGE : INK, Paint.Align.CENTER, cell - 3f * u);
+                canvas.restore();
+            }
+        }
+
+        private void drawFlight(Canvas canvas) {
+            float u = coinUnit(), keepTime = coinTime;
+            unit = u;
+            px = pixelOf(u);
+            coinTime = time;
+            left = safeInsetLeft + 8f * u;
+            right = screenWidth - safeInsetRight - 8f * u;
+            top = systemBarTop + 8f * u;
+            bottom = systemBarTop + getPlayableHeight() - 8f * u;
+            float middle = (left + right) / 2f;
+            long now = clockMs();
+            boolean crowd = flyingBirds() > 3;
+            for (Ghost ghost : ghosts) {
+                if (ghost.shownX < 0f || ghost.out || gameState == GameState.GAME_OVER || crowd || !settingRivalNames || settingRivalFade < 1) continue;
+                outlinedText(canvas, ghost.name, ghost.shownX, ghost.shownY - (ghost.hat == null ? 11f : 17f) * wornPixel(), 7.2f * u, 0xF0FFFFFF, Paint.Align.CENTER, 60f * u);
+            }
+            if (now < 0L) {
+                float t = -now / 1000f;
+                int count = (int) Math.ceil(t);
+                float y = systemBarTop + getPlayableHeight() * 0.2f;
+                outlinedText(canvas, Leaderboard.MATCH_NAMES[room.mode], middle, y, 22f * u, 0xFFFFE27A, Paint.Align.CENTER, right - left);
+                outlinedText(canvas, room.mode == Leaderboard.SURPRISE ? Challenges.TWIST_NAMES[twist] : Leaderboard.MATCH_NOTES[room.mode], middle, y + 16f * u, 9f * u, WHITE, Paint.Align.CENTER, right - left);
+                if (ghosts.size() == 1 && count > 3) versus(canvas, middle, y + 58f * u, u, (float) (now + 6000L) / 1000f);
+                if (count <= 3) {
+                    float beat = 1f - (count - t), pop = 1f + 0.5f * (1f - clamp01((1f - beat) * 4f));
+                    canvas.save();
+                    canvas.scale(pop, pop, middle, y + 58f * u);
+                    outlinedText(canvas, String.valueOf(Math.max(1, count)), middle, y + 72f * u, 44f * u, WHITE, Paint.Align.CENTER, 0f);
+                    canvas.restore();
+                }
+            } else if (now < 900L && !finished) {
+                float t = now / 900f;
+                float keep = boardAlpha;
+                boardAlpha = 1f - t * t;
+                outlinedText(canvas, "GO!", middle, systemBarTop + getPlayableHeight() * 0.2f + 72f * u, (40f + 14f * t) * u, 0xFF9BF07A, Paint.Align.CENTER, 0f);
+                boardAlpha = keep;
+            }
+            if (!watching()) drawStandings(canvas, now);
+            if (now < 0L || cpu) heardAt = SystemClock.elapsedRealtime();
+            if (!cpu && !finished && SystemClock.elapsedRealtime() - heardAt > 8000L) {
+                outlinedText(canvas, "CONNECTION LOST", middle, bottom - 24f * u, 10f * u, 0xFFFF9A7A, Paint.Align.CENTER, right - left);
+                outlinedText(canvas, "Keep flying, trying again...", middle, bottom - 12f * u, 8f * u, WHITE, Paint.Align.CENTER, right - left);
+            }
+            if (attack() && now >= 0L && !finished) {
+                int left_ = (int) Math.max(0L, (Leaderboard.ATTACK_MS - now + 999L) / 1000L);
+                outlinedText(canvas, left_ / 60 + ":" + (left_ % 60 < 10 ? "0" : "") + left_ % 60, right - 2f * u, top + 16f * u, 16f * u, left_ <= 10 ? 0xFFFF8A70 : WHITE, Paint.Align.RIGHT, 0f);
+                outlinedText(canvas, "BEST " + best, right - 2f * u, top + 27f * u, 8.5f * u, 0xFFFFF0C0, Paint.Align.RIGHT, 0f);
+                if (launched && gameState == GameState.WAITING) outlinedText(canvas, bigDisplay ? "PRESS TO TRY AGAIN" : "TAP TO TRY AGAIN", middle, systemBarTop + getPlayableHeight() * 0.7f, 11f * u, WHITE, Paint.Align.CENTER, 0f);
+            }
+            if (feedAge < 2f && !feed.isEmpty() && !watching()) {
+                float keep = boardAlpha;
+                boardAlpha = clamp01(feedAge * 8f) * clamp01((2f - feedAge) * 3f);
+                boardTextPaint.setTextSize(8.5f * u);
+                float half = Math.min((right - left) / 2f, boardTextPaint.measureText(feed) / 2f + 8f * u), y = systemBarTop + getPlayableHeight() * 0.86f;
+                slab(canvas, middle - half, y, middle + half, y + 15f * u, px, 0xB02B1D28);
+                boardText(canvas, feed, middle, y + 10.4f * u, 8.5f * u, WHITE, Paint.Align.CENTER, half * 2f - 10f * u);
+                boardAlpha = keep;
+            }
+            if (finished) {
+                float t = clamp01(endSec / 0.35f), pop = backOut(t, 1.6f);
+                canvas.save();
+                canvas.scale(Math.max(0.05f, pop), Math.max(0.05f, pop), middle, systemBarTop + getPlayableHeight() * 0.36f);
+                boolean win = !attack() && alive;
+                outlinedText(canvas, win ? "YOU WIN!" : attack() ? "TIME'S UP!" : "MATCH OVER", middle, systemBarTop + getPlayableHeight() * 0.38f, 30f * u, win ? 0xFFFFE27A : WHITE, Paint.Align.CENTER, right - left);
+                canvas.restore();
+            }
+            if (watching()) drawWatching(canvas);
+            if (leaving) drawLeaving(canvas);
+            coinTime = keepTime;
+        }
+
+        private void rank() {
+            order.clear();
+            order.addAll(ghosts);
+            java.util.Collections.sort(order, (a, b) -> a.score != b.score ? Integer.compare(b.score, a.score) : a.out != b.out ? a.out ? 1 : -1 : Long.compare(b.lasted, a.lasted));
+        }
+
+        private int myPoints() {
+            return attack() ? Math.max(best, gameState == GameState.PLAYING ? score : 0) : Math.max(best, score);
+        }
+
+        private void versus(Canvas canvas, float middle, float y, float u, float t) {
+            Ghost other = ghosts.get(0);
+            float in = 1f - clamp01(t / 0.45f), out = clamp01((t - 2.55f) / 0.4f), shift = (in * in + out * out) * (right - left), keep = boardAlpha;
+            boardAlpha = 1f - out;
+            outlinedText(canvas, Leaderboard.name(prefs), middle - 16f * u - shift, y, 13f * u, 0xFFFFFFFF, Paint.Align.RIGHT, (right - left) / 2f - 20f * u);
+            outlinedText(canvas, other.name, middle + 16f * u + shift, y, 13f * u, 0xFFFFFFFF, Paint.Align.LEFT, (right - left) / 2f - 20f * u);
+            float pop = t < 0.35f ? 0.02f : backOut(clamp01((t - 0.35f) / 0.3f), 2.2f);
+            canvas.save();
+            canvas.scale(Math.max(0.02f, pop), Math.max(0.02f, pop), middle, y - 5f * u);
+            outlinedText(canvas, "VS", middle, y + 1f * u, 17f * u, 0xFFFF8A70, Paint.Align.CENTER, 0f);
+            canvas.restore();
+            boardAlpha = keep;
+        }
+
+        private void drawStandings(Canvas canvas, long now) {
+            float u = unit, y = top;
+            rank();
+            int mine = myPoints(), place = 1, flyingNow = alive ? 1 : 0;
+            for (Ghost ghost : order) {
+                if (ghost.score > mine || ghost.score == mine && !ghost.out && !alive) place++;
+                if (!ghost.out) flyingNow++;
+            }
+            String line = attack() ? "#" + place + " OF " + birdsAtStart : flyingNow + (flyingNow == 1 ? " BIRD LEFT" : " BIRDS LEFT");
+            if (now < 0L) line = birdsAtStart + " BIRDS";
+            boardTextPaint.setTextSize(9f * u);
+            float wide_ = 82f * u;
+            int rows = Math.min(3, order.size());
+            slab(canvas, left, y, left + wide_, y + (17f + rows * 10f) * u, px, 0x8C2B1D28);
+            boardText(canvas, line, left + 6f * u, y + 11.5f * u, 8.6f * u, 0xFFFFE27A, Paint.Align.LEFT, wide_ - 12f * u);
+            for (int i = 0; i < rows; i++) {
+                Ghost ghost = order.get(i);
+                float at = y + (21.5f + i * 10f) * u;
+                boardText(canvas, ghost.name, left + 6f * u, at, 7.4f * u, ghost.out ? 0x99FFFFFF : WHITE, Paint.Align.LEFT, wide_ - 34f * u);
+                boardText(canvas, ghost.out && !attack() ? "OUT " + ghost.score : String.valueOf(ghost.score), left + wide_ - 6f * u, at, 7.4f * u, ghost.out ? 0x99FFFFFF : 0xFFFFF0C0, Paint.Align.RIGHT, 0f);
+            }
+        }
+
+        private void drawWatching(Canvas canvas) {
+            float u = unit, middle = (left + right) / 2f, half = Math.min((right - left) / 2f, 125f * u), show = clamp01((fallSec - 0.5f) / 0.3f);
+            rank();
+            int rows = Math.min(order.size(), 8), above = 1;
+            for (Ghost ghost : order) if (!ghost.out || ghost.score > best) above++;
+            float tall = (74f + rows * 13f) * u, y = systemBarTop + (getPlayableHeight() - tall) / 2f - 10f * u + (1f - show) * 40f * u, keep = boardAlpha;
+            boardAlpha = show;
+            boardPaint.setColor(faded(0x66000000));
+            canvas.drawRect(0f, 0f, screenWidth, screenHeight, boardPaint);
+            sheet(canvas, middle - half, y, middle + half, y + tall);
+            boardText(canvas, "YOU GOT " + best, middle, y + 19f * u, 13f * u, BOARD_ORANGE, Paint.Align.CENTER, half * 2f - 20f * u);
+            int still = flyingBirds();
+            boardText(canvas, still == 1 ? "1 bird is still flying" : still + " birds are still flying", middle, y + 32f * u, 8.6f * u, INK, Paint.Align.CENTER, half * 2f - 20f * u);
+            float at = y + 41f * u;
+            for (int i = 0; i < rows; i++, at += 13f * u) row(canvas, order.get(i).name, order.get(i).score, order.get(i).out ? "OUT" : "FLYING", i, middle - half + 9f * u, middle + half - 9f * u, at, false, order.get(i));
+            float kt = y + tall - 28f * u;
+            key(canvas, middle - half + 9f * u, kt, middle + half - 9f * u, kt + 19f * u, "LEAVE", u, WHITE, BOARD_DARK, A_LEAVE, 0);
+            talk(canvas, y + tall + 8f * u, middle, half);
+            boardAlpha = keep;
+        }
+
+        private void talk(Canvas canvas, float y, float middle, float half) {
+            if (cpu) return;
+            float u = unit, cell = half * 2f / SAYS.length;
+            for (int i = 0; i < SAYS.length; i++) {
+                float l = middle - half + i * cell + u, r = l + cell - 2f * u;
+                key(canvas, l, y, r, y + 17f * u, SAYS[i], u * 0.72f, sayAge < 1.2f ? 0xFFE4DEC4 : WHITE, BOARD_DARK, A_SAY, i);
+            }
+        }
+
+        private void row(Canvas canvas, String name, int points, String state, int place, float l, float r, float t, boolean me, Ghost ghost) {
+            float u = unit;
+            if (me || place % 2 == 1) {
+                boardPaint.setColor(faded(me ? BOARD_OWN_ROW : 0x14543847));
+                canvas.drawRect(l, t, r, t + 13f * u, boardPaint);
+            }
+            float base = t + 9.6f * u;
+            boardText(canvas, name, l + 5f * u, base, 9f * u, me ? BOARD_ORANGE : INK, Paint.Align.LEFT, (r - l) * 0.5f);
+            boardText(canvas, String.valueOf(points), r - 5f * u, base, 9.5f * u, INK, Paint.Align.RIGHT, 0f);
+            float say = ghost == null ? sayAge : ghost.say;
+            if (say < 3f) boardText(canvas, SAYS[ghost == null ? sayLine : ghost.line], r - 32f * u, base, 8f * u, BLUE, Paint.Align.RIGHT, (r - l) * 0.3f);
+            else if (state != null) boardText(canvas, state, r - 32f * u, base, 7f * u, PALE, Paint.Align.RIGHT, 0f);
+        }
+
+        private void drawLeaving(Canvas canvas) {
+            float u = unit, middle = (left + right) / 2f, half = Math.min((right - left) / 2f, 95f * u), y = bottom - 74f * u;
+            sheet(canvas, middle - half, y, middle + half, y + 58f * u);
+            boardText(canvas, "LEAVE THE MATCH?", middle, y + 19f * u, 11f * u, INK, Paint.Align.CENTER, half * 2f - 16f * u);
+            key(canvas, middle - half + 9f * u, y + 28f * u, middle - 3f * u, y + 48f * u, "KEEP FLYING", u * 0.9f, LEAF, WHITE, A_STAY, 0);
+            key(canvas, middle + 3f * u, y + 28f * u, middle + half - 9f * u, y + 48f * u, "LEAVE", u * 0.9f, WHITE, BOARD_DARK, A_LEAVE, 0);
+        }
+
+        private void drawDone(Canvas canvas, float floor) {
+            float u = unit, middle = (left + right) / 2f, lane = wide ? left + (right - left) * 0.24f : middle, listLeft = wide ? left + (right - left) * 0.49f : left, words = (listLeft + right) / 2f;
+            boolean win = myRank == 1 && best > 0 && !cut;
+            closeKey(canvas);
+            title(canvas, win ? "YOU WIN!" : cut ? "CONNECTION LOST" : "RESULTS");
+            String place = myRank + (myRank % 100 >= 11 && myRank % 100 <= 13 ? "TH" : myRank % 10 == 1 ? "ST" : myRank % 10 == 2 ? "ND" : myRank % 10 == 3 ? "RD" : "TH");
+            float stand = floor - 11f * u, sky = floor - top - 34f * u, p = Math.max(1f, Math.round(Math.min(sky / (wide ? 52f : 38f), 2.6f * u)));
+            float hop = win ? (float) Math.abs(Math.sin(time * 5f)) * 10f * u * Math.max(0.25f, 1f - doneAge * 0.12f) : 0f;
+            if (win) sun(canvas, lane, stand - 12f * p, 70f * u, 0x40FFF2B0);
+            int others = Math.min(4, order.size());
+            for (int i = others - 1; i >= 0; i--) {
+                Ghost ghost = order.get(i);
+                float x = lane + (i % 2 == 0 ? -1f : 1f) * (46f + i / 2 * 30f) * u * (wide ? 0.92f : 1f);
+                plainBird = ghost.skin == null ? i % 3 : -1;
+                drawStyledBird(canvas, ghost.skin, ghost.hat, x, stand - 4f * u + demoSway(time + i * 0.4f) * u, Math.max(1f, p * 0.7f), demoWing(time + i * 0.4f), 0f, 1f, time);
+            }
+            plainBird = -1;
+            drawStyledBird(canvas, wornSkin, wornHat, lane, stand - 5f * u - hop, p, demoWing(time), win ? demoTilt(time) * 0.5f : 0f, 1f, time);
+            if (win) for (int k = 0; k < 40; k++) {
+                float fall = (doneAge * (0.22f + 0.2f * lookHash(k, 92)) + lookHash(k, 93)) % 1f, x = screenWidth * lookHash(k, 94) + (float) Math.sin(time * 2f + k) * 5f * u;
+                block(canvas, x, floor * fall, (2f + 2f * lookHash(k, 95)) * u, PARTY[k % PARTY.length], clamp01(doneAge * 3f) * (1f - fall * 0.5f));
+            }
+            float y = wide ? top + 34f * u : floor + 14f * u, end = bottom - 8f * u, keyTall = 24f * u, sayTall = cpu ? 0f : 25f * u, listEnd = end - keyTall - sayTall - 12f * u;
+            sheet(canvas, listLeft, y, right, listEnd);
+            boardText(canvas, cut ? "YOU GOT " + best : "YOU CAME " + place + " OF " + birdsAtStart, words, y + 15f * u, 11f * u, BOARD_ORANGE, Paint.Align.CENTER, right - listLeft - 20f * u);
+            String under = cpu ? "Practice doesn't count" : cut ? "We lost touch with the match, so nobody can be sure who won" : win ? claimNote.isEmpty() ? Leaderboard.open() ? "Your win counts. Coins are on their way" : "Your win is being checked. Coins come after" : claimNote : Leaderboard.MATCH_NAMES[room == null ? 0 : room.mode];
+            boardText(canvas, under, words, y + 25f * u, 7.4f * u, PALE, Paint.Align.CENTER, right - listLeft - 20f * u);
+            float at = y + 30f * u, line = 13f * u;
+            int total = order.size() + 1, fit = Math.max(1, (int) ((listEnd - 4f * u - at) / line)), from = total <= fit ? 0 : Math.max(0, Math.min(total - fit, myRank - 1 - fit / 2));
+            for (int i = from; i < Math.min(total, from + fit); i++, at += line) {
+                boolean me = i == myRank - 1;
+                Ghost ghost = me ? null : order.get(i < myRank - 1 ? i : i - 1);
+                float in = clamp01((doneAge - 0.25f - (Math.min(total, from + fit) - 1 - i) * 0.09f) / 0.22f), keep = boardAlpha;
+                if (in <= 0f) continue;
+                boardAlpha = keep * in;
+                float slide = (1f - in) * (1f - in) * 24f * u;
+                row(canvas, (i + 1) + ". " + (me ? Leaderboard.name(prefs) : ghost.name), me ? best : ghost.score, null, i, listLeft + 6f * u + slide, right - 6f * u + slide, at, me, ghost);
+                boardAlpha = keep;
+            }
+            y = listEnd + 7f * u;
+            if (!cpu) {
+                talk(canvas, y, middle, (right - left) / 2f);
+                y += sayTall;
+            }
+            key(canvas, left, y, middle - 4f * u, y + keyTall - 3f * u, "LEAVE", u, WHITE, BOARD_DARK, A_CLOSE, 0);
+            key(canvas, middle + 4f * u, y, right, y + keyTall - 3f * u, open ? "NEXT MATCH" : "PLAY AGAIN", u, LEAF, WHITE, A_AGAIN, 0);
+        }
+    }
+
+    private static final String KEY_MATCH_WINS = "matchWins";
+    final Arena arena = new Arena();
+
+    interface PictureCallback {
+        void picked(Bitmap picture);
+    }
+
+    final Studio studio = new Studio();
+
+    final class Studio {
+        private static final int GRID = 1, PEN = 2, FILL = 3, PICK = 4, UNDO = 5, CLEAR = 6, FRAME = 7, ALL = 8, SWATCH = 9, HELP = 10, LOAD = 11, TEMPLATE = 12, SAVE = 13, CLOSE = 14, START = 15, HITS = 90;
+        private final int[] swatches = {0xFFFFFFFF, 0xFFD8DCE4, 0xFF9CA4B4, 0xFF5C6478, 0xFF2C3040, 0xFF14141C, 0xFF533846, 0xFF8A5A3C,
+                0xFFFFD8D8, 0xFFFF9C9C, 0xFFFF5A5A, 0xFFE0282C, 0xFF9C1420, 0xFF601018, 0xFFFCB48C, 0xFFE07838,
+                0xFFFFF0B0, 0xFFFFE04C, 0xFFFFC020, 0xFFF09418, 0xFFFC3800, 0xFFB4560C, 0xFFD8A870, 0xFFF4D8B0,
+                0xFFE0FFC0, 0xFFA8F060, 0xFF58CC30, 0xFF1F9438, 0xFF0C6038, 0xFFC0FCE8, 0xFF50E0B8, 0xFF149880,
+                0xFFD0F4FF, 0xFF7CD8FC, 0xFF2CA8F0, 0xFF1C6CD8, 0xFF1C3C9C, 0xFF141C54, 0xFFD7E6CC, 0xFF6C8CB8,
+                0xFFF0E0FF, 0xFFC89CFC, 0xFF9458F0, 0xFF6428B4, 0xFFFFCCF0, 0xFFFF80D0, 0xFFF03C9C, 0xFFA01468};
+        private final String[] steps = {"Pick a color, then paint the squares. FILL paints a whole part at once.",
+                "The bird has 3 pictures: wing UP, MIDDLE and DOWN. With ALL WINGS on, you paint them together.",
+                "Want to use a drawing app? Tap TEMPLATE to save a picture of your bird, color it there without changing its size, then tap FROM PICTURE.",
+                "The bird keeps its shape, so custom skins are fair. You can use up to 15 colors.",
+                "Keep it friendly. Skins that get reported are taken down."};
+        private final float[][] boxes = new float[HITS][4];
+        private final int[] acts = new int[HITS], args = new int[HITS];
+        private final List<int[]> past = new ArrayList<>();
+        private int[] cells = new int[0];
+        private int hits, press = -1, focus = -1, tool = PEN, color = 0xFFFF5A5A, frame = 1, cursorX = 8, cursorY = 5, count;
+        private boolean open, all = true, keyed, help, busy, dirty, stroke, two;
+        private float shown, time, age, noteAge = 9f, saveAge = 9f, gridLeft, gridTop, cell, sure = 9f, pay = 9f;
+        private String note = "";
+
+        boolean open() {
+            return open || shown > 0f;
+        }
+
+        boolean covers() {
+            return open && shown >= 1f;
+        }
+
+        void enter() {
+            if (wallet == null) return;
+            String mine = prefs.getString(CustomSkins.KEY, "");
+            cells = CustomSkins.unpack(CustomSkins.valid(mine) ? mine : CustomSkins.sample());
+            past.clear();
+            count = CustomSkins.colors(cells);
+            open = true;
+            help = !CustomSkins.valid(mine);
+            busy = dirty = false;
+            age = 0f;
+            focus = -1;
+            press = -1;
+            keyed = bigDisplay;
+            noteAge = sure = pay = 9f;
+            playExtra(Sounds.OPEN, 0.7f, soundSwooshing);
+            invalidate();
+        }
+
+        void leave() {
+            if (!open) return;
+            if (dirty && sure > 2.6f) {
+                sure = 0f;
+                tell("Not saved yet. Close again to throw it away");
+                feel(Feel.REJECT);
+                return;
+            }
+            open = false;
+            playExtra(Sounds.CLOSE, 0.7f, soundSwooshing);
+            invalidate();
+        }
+
+        private void tell(String text) {
+            note = text;
+            noteAge = 0f;
+        }
+
+        void step(float dt) {
+            time = (time + dt) % 600f;
+            if (!open && shown <= 0f) return;
+            age += dt;
+            noteAge = Math.min(9f, noteAge + dt);
+            saveAge = Math.min(9f, saveAge + dt);
+            sure = Math.min(9f, sure + dt);
+            pay = Math.min(9f, pay + dt);
+            shown = open ? Math.min(1f, shown + dt / 0.22f) : Math.max(0f, shown - dt / 0.18f);
+            invalidate();
+        }
+
+        private void hint() {
+            if (keyed) tell("OK paints a square. BACK jumps to the tools");
+        }
+
+        private boolean owns() {
+            return wallet != null && wallet.owned.contains(CustomSkins.ID);
+        }
+
+        private void remember() {
+            past.add(cells.clone());
+            if (past.size() > 40) past.remove(0);
+            dirty = true;
+        }
+
+        private void paint(int x, int y, boolean first) {
+            if (x < 0 || y < 0 || x >= BirdArt.WIDE || y >= BirdArt.TALL) return;
+            char code = BirdArt.code(frame, x, y);
+            if (code == '.') return;
+            int at = frame * CustomSkins.CELLS + y * BirdArt.WIDE + x;
+            if (tool == PICK) {
+                if (!first) return;
+                color = cells[at];
+                tool = PEN;
+                feel(Feel.TOGGLE);
+                return;
+            }
+            if (cells[at] == color && tool == PEN) return;
+            if (first) remember();
+            int[] before = cells.clone();
+            if (tool == FILL) {
+                if (!first) return;
+                int old = cells[at];
+                for (int k = 0; k < 3; k++) {
+                    if (k != frame && !all) continue;
+                    for (int i = 0; i < CustomSkins.CELLS; i++) {
+                        int to = k * CustomSkins.CELLS + i;
+                        if (cells[to] == old && BirdArt.code(k, i % BirdArt.WIDE, i / BirdArt.WIDE) != '.') cells[to] = color;
+                    }
+                }
+            } else {
+                cells[at] = color;
+                if (all) for (int k = 0; k < 3; k++) if (k != frame && BirdArt.code(k, x, y) == code) cells[k * CustomSkins.CELLS + y * BirdArt.WIDE + x] = color;
+            }
+            int many = CustomSkins.colors(cells);
+            if (many > CustomSkins.COLORS) {
+                cells = before;
+                if (first) past.remove(past.size() - 1);
+                tell("That would be more than 15 colors. Reuse one you have");
+                feel(Feel.REJECT);
+                stroke = false;
+                return;
+            }
+            count = many;
+            preview = null;
+            playExtra(Sounds.PAINT, 0.5f);
+            if (first && settingHapticFeedbackEnabled) feel.play(Feel.TICK);
+        }
+
+        private Bitmap[] preview;
+
+        private Bitmap look(int which) {
+            if (preview == null) {
+                preview = new Bitmap[3];
+                for (int i = 0; i < 3; i++) preview[i] = Pixels.make(Arrays.copyOfRange(cells, i * CustomSkins.CELLS, (i + 1) * CustomSkins.CELLS), BirdArt.WIDE, BirdArt.TALL);
+            }
+            return preview[which];
+        }
+
+        private void bird(Canvas canvas, int which, float x, float y, float p, float tilt, boolean hat) {
+            Bitmap art = look(which);
+            if (art == null) return;
+            spriteTintFor(1f);
+            canvas.save();
+            canvas.rotate(tilt, x, y);
+            boardShape.set(x - BirdArt.WIDE * p / 2f, y - BirdArt.TALL * p / 2f, x + BirdArt.WIDE * p / 2f, y + BirdArt.TALL * p / 2f);
+            canvas.drawBitmap(art, null, boardShape, spritePaint);
+            Bitmap cap = !hat || wornHat == null ? null : HatArt.get(wornHat.effect, time, 0f);
+            if (cap != null) {
+                float left = x - BirdArt.WIDE * p / 2f + HatArt.left(wornHat.effect) * p, top = y - BirdArt.TALL * p / 2f + HatArt.top(wornHat.effect) * p;
+                boardShape.set(left, top, left + cap.getWidth() * p, top + cap.getHeight() * p);
+                canvas.drawBitmap(cap, null, boardShape, spritePaint);
+            }
+            canvas.restore();
+        }
+
+        private void act(int what, int arg) {
+            if (help && what != CLOSE) {
+                help = false;
+                focus = -1;
+                hint();
+                playExtra(Sounds.TAP, 0.7f);
+                age = Math.max(age, 0.4f);
+                return;
+            }
+            if (what != GRID && what != LOAD && what != TEMPLATE) feel(what == SWATCH ? Feel.TICK : Feel.BUTTON);
+            switch (what) {
+                case PEN:
+                case FILL:
+                case PICK:
+                    tool = what;
+                    break;
+                case UNDO:
+                    if (past.isEmpty()) {
+                        tell("Nothing to undo");
+                        break;
+                    }
+                    cells = past.remove(past.size() - 1);
+                    count = CustomSkins.colors(cells);
+                    preview = null;
+                    break;
+                case CLEAR:
+                    remember();
+                    startOver();
+                    break;
+                case FRAME:
+                    frame = arg;
+                    break;
+                case ALL:
+                    all = !all;
+                    tell(all ? "You paint all 3 wing pictures together" : "You paint only this wing picture");
+                    break;
+                case SWATCH:
+                    color = swatches[arg];
+                    if (tool == PICK) tool = PEN;
+                    if (keyed) focus = -1;
+                    break;
+                case HELP:
+                    help = true;
+                    focus = -1;
+                    break;
+                case LOAD:
+                    feel(Feel.BUTTON);
+                    if (boardHost != null) boardHost.pickPicture(picture -> {
+                        if (!open) return;
+                        int[] made = picture == null ? null : CustomSkins.fromPicture(picture, cells);
+                        if (made == null) {
+                            tell(picture == null ? "That picture couldn't be opened" : "That picture is too small");
+                            feel(Feel.REJECT);
+                            return;
+                        }
+                        remember();
+                        cells = made;
+                        count = CustomSkins.colors(cells);
+                        preview = null;
+                        tell("Loaded! Touch it up, then save");
+                        playExtra(Sounds.SAVE, 0.7f);
+                    });
+                    break;
+                case TEMPLATE:
+                    feel(Feel.BUTTON);
+                    if (boardHost != null) boardHost.keepPicture(CustomSkins.template(cells), "bird-skin.png", saved -> tell(saved != null ? "Saved. Color it in any drawing app" : "The picture wasn't saved"));
+                    break;
+                case SAVE:
+                    save();
+                    break;
+                case CLOSE:
+                    if (help) {
+                        help = false;
+                        focus = -1;
+                        hint();
+                    } else {
+                        leave();
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        private int started;
+
+        private void startOver() {
+            int[] looks = {54, 0, 5, 20, 8, 38};
+            cells = CustomSkins.reduce(CustomSkins.fromSkin(looks[started++ % looks.length]), 8);
+            count = CustomSkins.colors(cells);
+            preview = null;
+            tell("A fresh bird. Tap again for another one");
+        }
+
+        private void save() {
+            if (busy) return;
+            final Shop.Item item = Shop.item(CustomSkins.ID);
+            if (!owns()) {
+                if (wallet == null || item == null) return;
+                if (wallet.balance < item.price) {
+                    tell(String.format(Locale.US, "You need %,d more coins to use it", item.price - wallet.balance));
+                    feel(Feel.REJECT);
+                    return;
+                }
+                if (pay > 2.6f) {
+                    pay = 0f;
+                    tell("Tap again to pay " + item.priceLabel() + " coins");
+                    return;
+                }
+                playExtra(Sounds.BUY, 0.8f, soundPoint);
+                placeOrder(item);
+            }
+            final String design = CustomSkins.pack(cells);
+            prefs.edit().putString(CustomSkins.KEY, design).putBoolean(CustomSkins.KEY_DIRTY, true).apply();
+            CustomSkins.put("", design);
+            dirty = false;
+            saveAge = 0f;
+            if (!CustomSkins.ID.equals(wallet.style[Shop.SKIN])) {
+                String[] style = wallet.style.clone();
+                style[Shop.SKIN] = CustomSkins.ID;
+                equipStyle(style);
+            }
+            playExtra(Sounds.SAVE, 0.8f, soundPoint);
+            sendSkin(true);
+        }
+
+        void sendSkin(final boolean loud) {
+            final String design = prefs.getString(CustomSkins.KEY, "");
+            if (busy || !owns() || !orders.isEmpty() || !CustomSkins.valid(design)) {
+                if (loud) tell("Saved on this device. Others see it soon");
+                return;
+            }
+            busy = true;
+            Leaderboard.saveSkin(getContext(), design, GameView.this::post, (status, error) -> {
+                busy = false;
+                if (error == null && design.equals(prefs.getString(CustomSkins.KEY, ""))) prefs.edit().remove(CustomSkins.KEY_DIRTY).apply();
+                if (loud) tell(error == null ? "Saved! Others can see it in a few minutes" : error);
+            });
+        }
+
+        void tidy() {
+            if (!open && !busy && prefs.getBoolean(CustomSkins.KEY_DIRTY, false)) sendSkin(false);
+        }
+
+        private void hit(float left, float top, float right, float bottom, int what, int arg) {
+            if (hits >= HITS) return;
+            boxes[hits][0] = left;
+            boxes[hits][1] = top;
+            boxes[hits][2] = right;
+            boxes[hits][3] = bottom;
+            acts[hits] = what;
+            args[hits++] = arg;
+        }
+
+        private int at(float x, float y) {
+            for (int i = hits - 1; i >= 0; i--) if (x >= boxes[i][0] && x <= boxes[i][2] && y >= boxes[i][1] && y <= boxes[i][3]) return i;
+            return -1;
+        }
+
+        boolean touch(MotionEvent event) {
+            if (!open()) return false;
+            if (!open) return true;
+            int action = event.getActionMasked();
+            float x = event.getX(), y = event.getY();
+            if (action == MotionEvent.ACTION_DOWN) {
+                keyed = false;
+                press = at(x, y);
+                stroke = press >= 0 && acts[press] == GRID && !help;
+                if (stroke) paint((int) Math.floor((x - gridLeft) / cell), (int) Math.floor((y - gridTop) / cell), true);
+                else if (press >= 0) feel(Feel.PRESS);
+                lastX = x;
+                lastY = y;
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                if (stroke) {
+                    int many = Math.max(1, (int) (Math.max(Math.abs(x - lastX), Math.abs(y - lastY)) / (cell * 0.5f)));
+                    for (int i = 1; i <= many && stroke; i++) {
+                        float px = lastX + (x - lastX) * i / many, py = lastY + (y - lastY) * i / many;
+                        paint((int) Math.floor((px - gridLeft) / cell), (int) Math.floor((py - gridTop) / cell), false);
+                    }
+                    lastX = x;
+                    lastY = y;
+                } else if (press >= 0 && at(x, y) != press) press = -1;
+            } else if (action == MotionEvent.ACTION_UP) {
+                int was = press;
+                press = -1;
+                if (!stroke && was >= 0 && was < hits && was == at(x, y)) act(acts[was], args[was]);
+                else if (!stroke && help) help = false;
+                stroke = false;
+            } else if (action == MotionEvent.ACTION_CANCEL) {
+                press = -1;
+                stroke = false;
+            }
+            invalidate();
+            return true;
+        }
+
+        private float lastX, lastY;
+
+        boolean back() {
+            if (!open) return false;
+            act(CLOSE, 0);
+            return true;
+        }
+
+        boolean key(KeyEvent event) {
+            if (!open) return false;
+            int code = event.getKeyCode();
+            if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_MUTE) return false;
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
+            boolean fresh = event.getRepeatCount() == 0;
+            if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE || code == KeyEvent.KEYCODE_BUTTON_B) {
+                if (fresh && !help && keyed && focus >= 0 && focus < hits && acts[focus] == GRID) {
+                    for (int i = 0; i < hits; i++) if (acts[i] == SWATCH && swatches[args[i]] == color || acts[i] == PEN && focus < hits && acts[focus] == GRID) focus = i;
+                    feel(Feel.TICK);
+                    invalidate();
+                } else if (fresh) {
+                    back();
+                }
+                return true;
+            }
+            int dx = code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : code == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : 0, dy = code == KeyEvent.KEYCODE_DPAD_UP ? -1 : code == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : 0;
+            boolean picks = code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER || code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_BUTTON_A || code == KeyEvent.KEYCODE_SPACE;
+            if (!keyed || focus < 0 || focus >= hits) {
+                if (dx == 0 && dy == 0 && !picks && code != KeyEvent.KEYCODE_TAB) return true;
+                keyed = true;
+                focus = 0;
+                for (int i = 0; i < hits; i++) if (acts[i] == (help ? START : GRID)) focus = i;
+                feel(Feel.TICK);
+            } else if (code == KeyEvent.KEYCODE_TAB) {
+                focus = (focus + (event.isShiftPressed() ? hits - 1 : 1)) % hits;
+                feel(Feel.TICK);
+            } else if (code == KeyEvent.KEYCODE_BUTTON_L1 || code == KeyEvent.KEYCODE_BUTTON_R1) {
+                frame = (frame + (code == KeyEvent.KEYCODE_BUTTON_L1 ? 2 : 1)) % 3;
+                feel(Feel.TICK);
+            } else if (code == KeyEvent.KEYCODE_BUTTON_X || code == KeyEvent.KEYCODE_Z) {
+                if (fresh) act(UNDO, 0);
+            } else if (dx != 0 || dy != 0) {
+                if (acts[focus] == GRID && !help) {
+                    int toX = cursorX + dx, toY = cursorY + dy;
+                    if (toX >= 0 && toX < BirdArt.WIDE && toY >= 0 && toY < BirdArt.TALL) {
+                        cursorX = toX;
+                        cursorY = toY;
+                        playExtra(Sounds.TICK, 0.35f);
+                    } else {
+                        move(dx, dy);
+                    }
+                } else {
+                    move(dx, dy);
+                }
+            } else if (picks) {
+                if (acts[focus] == GRID && !help) paint(cursorX, cursorY, fresh);
+                else if (fresh) act(acts[focus], args[focus]);
+            }
+            invalidate();
+            return true;
+        }
+
+        private void move(int dx, int dy) {
+            float cx = (boxes[focus][0] + boxes[focus][2]) / 2f, cy = (boxes[focus][1] + boxes[focus][3]) / 2f, least = Float.MAX_VALUE;
+            if (acts[focus] == GRID) {
+                cx = gridLeft + (cursorX + 0.5f) * cell;
+                cy = gridTop + (cursorY + 0.5f) * cell;
+            }
+            int next = -1;
+            for (int i = 0; i < hits; i++) {
+                if (i == focus) continue;
+                float nearX = Math.max(boxes[i][0], Math.min(boxes[i][2], cx)), nearY = Math.max(boxes[i][1], Math.min(boxes[i][3], cy));
+                float along = dx != 0 ? (nearX - cx) * dx : (nearY - cy) * dy, across = dx != 0 ? Math.abs(nearY - cy) : Math.abs(nearX - cx);
+                if (along < 1f) continue;
+                float cost = along + across * 2.6f;
+                if (cost < least) {
+                    least = cost;
+                    next = i;
+                }
+            }
+            if (next < 0) return;
+            focus = next;
+            if (acts[next] == GRID) {
+                cursorX = Math.max(0, Math.min(BirdArt.WIDE - 1, (int) ((cx - gridLeft) / cell)));
+                cursorY = Math.max(0, Math.min(BirdArt.TALL - 1, (int) ((cy - gridTop) / cell)));
+            }
+            feel(Feel.TICK);
+        }
+
+        private float unit, px;
+
+        private void key(Canvas canvas, float l, float t, float r, float b, String label, int face, int ink, int what, int arg) {
+            boolean on = press == hits && press >= 0, seen = keyed && focus == hits;
+            float in = clamp01((age - Math.min(10, hits) * 0.022f) / 0.2f), keep = boardAlpha, drift = (1f - in) * (1f - in) * 10f * unit;
+            boardAlpha = keep * in;
+            pixelKey(canvas, l, t + drift, r, b + drift, label, unit, on, false, face, ink);
+            boardAlpha = keep;
+            if (seen) corners(canvas, l, t, r, b);
+            hit(l, t, r, b + 2f * unit, what, arg);
+        }
+
+        private void corners(Canvas canvas, float l, float t, float r, float b) {
+            float beat = (1.5f + (float) Math.sin(time * 6f)) * px;
+            pixelCorners(canvas, l - beat - px, t - beat - px, r + beat + px, b + beat + px, px, BOARD_ORANGE);
+        }
+
+        void draw(Canvas canvas) {
+            if (!open()) return;
+            ensureBoardPaints();
+            float keep = boardAlpha, shine = boardShine, coins = coinTime;
+            boardAlpha = shown * shown * (3f - 2f * shown);
+            boardShine = coinTime = time;
+            hits = 0;
+            float space = screenWidth - safeInsetLeft - safeInsetRight, high = getPlayableHeight(), tallUnit = Math.min(space / 246f, high / 446f), wideUnit = Math.min(space / 452f, high / 252f);
+            two = wideUnit > tallUnit;
+            float u = Math.min(two ? wideUnit : tallUnit, coinUnit() * 1.35f);
+            unit = u;
+            px = pixelOf(u);
+            float span = (two ? 440f : 236f) * u, left = Math.round(safeInsetLeft + (space - span) / 2f), right = left + span, top = systemBarTop + Math.max(6f * u, (high - (two ? 246f : 440f) * u) * 0.3f), floor = Math.round(systemBarTop + high * 0.86f);
+            openSky(canvas, screenWidth, floor, u, false, null, false);
+            sandGround(canvas, 0f, screenWidth, floor, u);
+            ribbon(canvas, "SKIN MAKER", (left + right) / 2f, top, 74f * u, 22f * u, 12.5f * u, u);
+            float size = 22f * u;
+            boolean on = press == 0, seen = keyed && focus == 0 && !help;
+            pixelKey(canvas, right - size, top, right, top + size - 3f * px, "", u, on, false, Color.WHITE, BOARD_DARK);
+            drawCross(canvas, right - size / 2f, top + size / 2f - 2f * px + (on ? 2f * px : 0f), Math.max(1f, Math.round(1.8f * u)));
+            if (seen) corners(canvas, right - size, top, right, top + size);
+            hit(right - size - 4f * u, top - 6f * u, right + 6f * u, top + size + 3f * u, CLOSE, 0);
+            float y = top + 30f * u, gridRight = two ? left + 214f * u : right;
+            cell = (float) Math.floor((gridRight - left - 6f * u) / BirdArt.WIDE);
+            show(canvas, left, y, gridRight, y + 46f * u);
+            y += 52f * u;
+            gridLeft = Math.round((left + gridRight) / 2f - cell * BirdArt.WIDE / 2f);
+            gridTop = Math.round(y + 3f * u);
+            grid(canvas);
+            float under = gridTop + cell * BirdArt.TALL + 8f * u;
+            float toolLeft = two ? gridRight + 10f * u : left;
+            y = two ? top + 30f * u : under;
+            tools(canvas, toolLeft, y, right);
+            if (help) helpPage(canvas, left, right, top, high);
+            if (keyed && focus < 0) for (int i = 0; i < hits; i++) if (acts[i] == (help ? START : GRID)) focus = i;
+            if (noteAge < 3.4f && !note.isEmpty()) {
+                float fade = clamp01(noteAge / 0.12f) * clamp01((3.4f - noteAge) / 0.4f), was = boardAlpha;
+                boardAlpha = was * fade;
+                boardTextPaint.setTextSize(8.5f * u);
+                float half = Math.min(span / 2f, boardTextPaint.measureText(note) / 2f + 9f * u), middle = (left + right) / 2f, at = Math.min(systemBarTop + high - 20f * u, two ? systemBarTop + high - 20f * u : y + 193f * u);
+                slab(canvas, middle - half, at, middle + half, at + 16f * u, px, 0xFF2B1D28);
+                boardText(canvas, note, middle, at + 11f * u, 8.5f * u, Color.WHITE, Paint.Align.CENTER, half * 2f - 8f * u);
+                boardAlpha = was;
+            }
+            boardAlpha = keep;
+            boardShine = shine;
+            coinTime = coins;
+        }
+
+        private void show(Canvas canvas, float l, float t, float r, float b) {
+            float u = unit, stage = l + (r - l) * 0.34f;
+            slab(canvas, l, t, stage, b, px, BOARD_DARK);
+            canvas.save();
+            canvas.clipRect(l + px, t + px, stage - px, b - px);
+            setup.mini(canvas, l + px, t + px, stage - px, b - px, Math.max(1f, Math.round(u * 0.8f)), time * 24f * u);
+            float jump = saveAge < 0.6f ? (float) Math.sin(saveAge / 0.6f * Math.PI) * 6f * u : 0f, p = Math.max(1f, Math.round(1.7f * u));
+            bird(canvas, demoWing(time), (l + stage) / 2f, (t + b) / 2f - 1f * u + demoSway(time) * 3f * u - jump, p, demoTilt(time) - jump * 2f / u, true);
+            canvas.restore();
+            float from = stage + 6f * u, wide = r - from, each = (wide - 8f * u) / 3f, half = t + 27f * u;
+            for (int i = 0; i < 3; i++) {
+                float x = from + i * (each + 4f * u);
+                boolean here = frame == i, on = press == hits;
+                float drop = on ? px : 0f;
+                slab(canvas, x, t + drop, x + each, half, px, here ? BOARD_ORANGE : BOARD_DARK);
+                slab(canvas, x + px, t + px + drop, x + each - px, half - px, px, here ? 0xFFFFF3D0 : 0xFFE8E0C0);
+                bird(canvas, i, x + each / 2f, (t + half) / 2f + drop, Math.max(1f, Math.round(1.15f * u)), 0f, false);
+                if (keyed && focus == hits) corners(canvas, x, t, x + each, half);
+                hit(x, t, x + each, half, FRAME, i);
+            }
+            key(canvas, from, t + 30f * u, r, b - 1f * u, all ? "ALL WINGS: ON" : "ALL WINGS: OFF", all ? 0xFF5DBB4A : Color.WHITE, all ? Color.WHITE : BOARD_DARK, ALL, 0);
+        }
+
+        private void grid(Canvas canvas) {
+            float right = gridLeft + cell * BirdArt.WIDE, bottom = gridTop + cell * BirdArt.TALL;
+            slab(canvas, gridLeft - 3f * px, gridTop - 3f * px, right + 3f * px, bottom + 3f * px, px, BOARD_DARK);
+            boardPaint.setColor(faded(0xFFCFE8EC));
+            canvas.drawRect(gridLeft, gridTop, right, bottom, boardPaint);
+            float line = Math.max(1f, Math.round(cell * 0.05f));
+            for (int y = 0; y < BirdArt.TALL; y++) {
+                for (int x = 0; x < BirdArt.WIDE; x++) {
+                    float l = gridLeft + x * cell, t = gridTop + y * cell;
+                    int paint = cells[frame * CustomSkins.CELLS + y * BirdArt.WIDE + x];
+                    if (paint == 0) {
+                        if ((x + y) % 2 == 0) {
+                            boardPaint.setColor(faded(0xFFBFDCE2));
+                            canvas.drawRect(l, t, l + cell, t + cell, boardPaint);
+                        }
+                        continue;
+                    }
+                    boardPaint.setColor(faded(paint));
+                    canvas.drawRect(l, t, l + cell, t + cell, boardPaint);
+                    boardPaint.setColor(faded(0x26000000));
+                    canvas.drawRect(l + cell - line, t, l + cell, t + cell, boardPaint);
+                    canvas.drawRect(l, t + cell - line, l + cell, t + cell, boardPaint);
+                }
+            }
+            if (keyed && focus == hits && !help) {
+                float l = gridLeft + cursorX * cell, t = gridTop + cursorY * cell;
+                boardPaint.setColor(faded((color & 0xFFFFFF) | 0x90000000));
+                canvas.drawRect(l, t, l + cell, t + cell, boardPaint);
+                corners(canvas, l, t, l + cell, t + cell);
+            }
+            hit(gridLeft, gridTop, right, bottom, GRID, 0);
+        }
+
+        private void tools(Canvas canvas, float l, float t, float r) {
+            float u = unit, y = t, gap = 4f * u, each = (r - l - gap * 4f) / 5f;
+            String[] names = {"PEN", "FILL", "PICK", "UNDO", "NEW"};
+            int[] what = {PEN, FILL, PICK, UNDO, CLEAR};
+            for (int i = 0; i < 5; i++) {
+                boolean here = tool == what[i];
+                key(canvas, l + i * (each + gap), y, l + i * (each + gap) + each, y + 18f * u, names[i], here ? BOARD_ORANGE : Color.WHITE, here ? Color.WHITE : BOARD_DARK, what[i], 0);
+            }
+            y += 25f * u;
+            slab(canvas, l, y, l + 26f * u, y + 15f * u, px, BOARD_DARK);
+            slab(canvas, l + px, y + px, l + 26f * u - px, y + 15f * u - px, px, color);
+            outlinedText(canvas, "COLORS " + count + " OF " + CustomSkins.COLORS, l + 31f * u, y + 11f * u, 9f * u, count >= CustomSkins.COLORS ? 0xFFFFD45C : Color.WHITE, Paint.Align.LEFT, r - l - 34f * u);
+            y += 19f * u;
+            float wide = (r - l) / 8f, tall = 14.5f * u;
+            slab(canvas, l - px, y - px, r + px, y + tall * 6f + px, px, BOARD_DARK);
+            for (int i = 0; i < swatches.length; i++) {
+                float sl = l + i % 8 * wide, st = y + i / 8 * tall;
+                boardPaint.setColor(faded(swatches[i]));
+                canvas.drawRect(sl + px * 0.5f, st + px * 0.5f, sl + wide - px * 0.5f, st + tall - px * 0.5f, boardPaint);
+                if (swatches[i] == color) pixelCorners(canvas, sl + px, st + px, sl + wide - px, st + tall - px, px, (swatches[i] >> 8 & 255) > 140 ? BOARD_DARK : Color.WHITE);
+                hit(sl, st, sl + wide, st + tall, SWATCH, i);
+            }
+            if (keyed && focus >= 0 && focus < hits && acts[focus] == SWATCH && !help) corners(canvas, boxes[focus][0], boxes[focus][1], boxes[focus][2], boxes[focus][3]);
+            y += tall * 6f + 7f * u;
+            float third = (r - l - gap * 2f) / 3f;
+            key(canvas, l, y, l + third, y + 19f * u, "HOW TO", Color.WHITE, BOARD_DARK, HELP, 0);
+            key(canvas, l + third + gap, y, r - third - gap, y + 19f * u, "TEMPLATE", Color.WHITE, BOARD_DARK, TEMPLATE, 0);
+            key(canvas, r - third, y, r, y + 19f * u, "FROM PICTURE", Color.WHITE, BOARD_DARK, LOAD, 0);
+            y += 26f * u;
+            Shop.Item item = Shop.item(CustomSkins.ID);
+            boolean sale = !owns();
+            key(canvas, l, y, r, y + 23f * u, sale ? pay < 2.6f ? "SURE?" : "GET IT FOR " + (item == null ? "" : item.priceLabel()) + " COINS" : busy ? "SAVING..." : dirty ? "SAVE AND WEAR" : "SAVED", sale || dirty ? 0xFF5DBB4A : 0xFFE4DEC4, sale || dirty ? Color.WHITE : 0xFF8D7A5E, SAVE, 0);
+        }
+
+        private void helpPage(Canvas canvas, float left, float right, float top, float high) {
+            float u = unit, middle = (left + right) / 2f, half = Math.min((right - left) / 2f, 122f * u);
+            boardPaint.setColor(faded(0x99101018));
+            canvas.drawRect(0f, 0f, screenWidth, screenHeight, boardPaint);
+            hits = 0;
+            float tall = two ? 222f * u : 232f * u, t = Math.max(top, systemBarTop + (high - tall) / 2f), y = t + 24f * u;
+            pixelPanel(canvas, middle - half, t, middle + half, t + tall, u);
+            boardText(canvas, "MAKE YOUR OWN SKIN", middle, y, 12f * u, BOARD_ORANGE, Paint.Align.CENTER, half * 2f - 16f * u);
+            y += 15f * u;
+            float line = (two ? 9.6f : 10.6f) * u, size = (two ? 7.6f : 8.2f) * u;
+            for (int i = 0; i < steps.length; i++) {
+                boardText(canvas, (i + 1) + ".", middle - half + 11f * u, y, size, BOARD_ORANGE, Paint.Align.LEFT, 0f);
+                y = wrap(canvas, steps[i], middle - half + 23f * u, y, half * 2f - 34f * u, size, line) + (two ? 4f : 6.5f) * u;
+            }
+            key(canvas, middle - 40f * u, t + tall - 30f * u, middle + 40f * u, t + tall - 10f * u, "LET'S PAINT", 0xFF5DBB4A, Color.WHITE, START, 0);
+        }
+
+        private float wrap(Canvas canvas, String text, float x, float y, float room, float size, float line) {
+            boardTextPaint.setTextSize(size);
+            StringBuilder row = new StringBuilder();
+            for (String word : text.split(" ")) {
+                String longer = row.length() == 0 ? word : row + " " + word;
+                boardTextPaint.setTextSize(size);
+                if (row.length() > 0 && boardTextPaint.measureText(longer) > room) {
+                    boardText(canvas, row.toString(), x, y, size, 0xFF543847, Paint.Align.LEFT, 0f);
+                    y += line;
+                    row.setLength(0);
+                    row.append(word);
+                } else {
+                    row.setLength(0);
+                    row.append(longer);
+                }
+            }
+            if (row.length() > 0) boardText(canvas, row.toString(), x, y, size, 0xFF543847, Paint.Align.LEFT, 0f);
+            return y + line;
+        }
+    }
+
     final class Reveal {
         private static final float LAND = 1.55f, OPEN = 2.75f, TELL = 3.35f, MEET = 4.3f, WORN = 5.0f, ASK = 5.5f;
         private final List<Shop.Item> waiting = new ArrayList<>();
@@ -12897,7 +16117,7 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         void step(float dt) {
             if (item == null) {
-                boolean free = !waiting.isEmpty() && !filmMode && gameState == GameState.HOME && !boardOpen && !coinOpen && !nameOverlayOpen && !setup.open() && wallet != null;
+                boolean free = !waiting.isEmpty() && !filmMode && gameState == GameState.HOME && !boardOpen && !coinOpen && !nameOverlayOpen && !setup.open() && !arena.open() && wallet != null;
                 quiet = free ? quiet + dt : 0f;
                 if (quiet > 0.7f) start(waiting.remove(0));
                 return;
@@ -12911,18 +16131,18 @@ class GameView extends View implements Choreographer.FrameCallback {
                 return;
             }
             if (was < LAND && age >= LAND) {
-                playSound(soundWing);
+                playExtra(Sounds.THUD, 0.8f, soundWing);
                 feel(Feel.PRESS);
             }
             for (float shake = LAND + 0.45f; shake < OPEN; shake += 0.25f) if (was < shake && age >= shake) feel(Feel.TICK);
             if (was < OPEN && age >= OPEN) {
-                playSound(soundPoint);
+                playExtra(Sounds.UNLOCK, 0.85f, soundPoint);
                 feel(Feel.BEST);
                 prefs.edit().putBoolean(KEY_DROP_SHOWN + item.id, true).apply();
             }
             if (was < MEET && age >= MEET) playSound(soundSwooshing);
             if (was < WORN && age >= WORN) {
-                playSound(soundWing);
+                playExtra(Sounds.WEAR, 0.8f, soundWing);
                 feel(Feel.BUTTON);
                 if (!asks) dress();
             }
@@ -13219,7 +16439,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             late = clamp01((since - 0.65f) / 0.3f);
             boardAlpha = keep * late;
             float room = Math.min(screenWidth - 36f * u, (wide ? 420f : 250f) * u);
-            wrappedText(canvas, "Only " + item.need + " players will ever have it. Thanks for flying early!", x, plate + (wide ? 28f : 33f) * u, (wide ? 9.5f : 11f) * u, (wide ? 12.5f : 15f) * u, 0xFFFFF4E4, Paint.Align.CENTER, room);
+            wrappedText(canvas, "Only " + item.need + " players get this one. Thanks for playing early!", x, plate + (wide ? 28f : 33f) * u, (wide ? 9.5f : 11f) * u, (wide ? 12.5f : 15f) * u, 0xFFFFF4E4, Paint.Align.CENTER, room);
             float ask = clamp01((age - ASK) / 0.3f);
             if (ask > 0f) {
                 boardAlpha = keep * ask;
@@ -13470,7 +16690,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     }
 
     private boolean showingAll() {
-        return boardShowAll && boardCategory == Leaderboard.EVERYONE;
+        return (boardShowAll || Leaderboard.open()) && boardCategory == Leaderboard.EVERYONE;
     }
 
     private int boardView() {
@@ -13520,21 +16740,25 @@ class GameView extends View implements Choreographer.FrameCallback {
         boardCardLines[0] = entry.time <= 0L ? "Date not saved" : hours < 1L ? "Set just now" : hours == 1L ? "Set 1 hour ago" : hours < 24L ? "Set " + hours + " hours ago"
                 : days == 1L ? "Set yesterday" : days < 60L ? "Set " + days + " days ago" : "Set " + days / 30L + " months ago";
         String how = boardCategory >= Leaderboard.MODES ? Challenges.TWIST_NAMES[boardCategory - Leaderboard.MODES] : entry.classic ? "Classic physics" : "Default physics";
+        if (boardCategory == Leaderboard.WINS) how = "Online matches";
         boardCardLines[1] = entry.tv ? how + ", on a TV" : how;
         boolean dated = boardCategory == Leaderboard.EVERYONE || boardCategory == Leaderboard.TV_ONLY;
         boardCardLines[2] = !entry.version.isEmpty() ? "Set on V" + entry.version : dated ? "Set on " + Leaderboard.OLD_VERSION : "Version not saved";
         boardCardLines[3] = entry.seconds > 0 ? "Round took " + lengthOf(entry.seconds) : "Round time not saved";
-        boardCardLines[4] = entry.verified ? "Verified" : "Not verified yet";
+        boardCardLines[4] = entry.verified ? "Verified" : Leaderboard.open() ? "Scores aren't checked here" : "Not verified yet";
         cardPlace = "PLACE " + place;
         toldFor = null;
         boardProfile = null;
         bioShown = null;
+        cardSecond = false;
         cardOwn = entry.uid != null && entry.uid.equals(Leaderboard.uid(prefs));
+        cardLost = false;
         final String who = entry.uid;
         ProfileNote known = profileNotes.get(who);
         if (known != null) boardProfile = known.profile;
         if (known == null || cardOwn || SystemClock.uptimeMillis() - known.at > 300000L) {
             Leaderboard.fetchProfile(getContext(), who, this::post, (profile, error) -> {
+                if (boardCard != null && who.equals(boardCard.uid)) cardLost = profile == null && Leaderboard.troubled(error);
                 if (profile == null) return;
                 if (profileNotes.size() > 60) profileNotes.clear();
                 profileNotes.put(who, new ProfileNote(profile, SystemClock.uptimeMillis()));
@@ -13564,7 +16788,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         boardOpen = false;
         boardClosing = false;
         boardAnim = 0f;
-        if (boardHost != null) boardHost.boardVisible(false);
+        if (boardHost != null && !arena.open()) boardHost.boardVisible(false);
     }
 
     private void animateBoard(float deltaTime) {
@@ -13577,7 +16801,16 @@ class GameView extends View implements Choreographer.FrameCallback {
         frameStep = step;
         setup.step(step);
         reveal.step(step);
+        stepLink(step);
+        arena.step(step);
+        studio.step(step);
+        if (CustomSkins.waiting() && !filmMode && SystemClock.elapsedRealtime() - skinsAsked > 4000L) {
+            skinsAsked = SystemClock.elapsedRealtime();
+            if (settingCustomSkins) Leaderboard.fetchSkins(getContext(), CustomSkins.wanted(), this::post, this::invalidate);
+            else for (String owner : CustomSkins.wanted()) CustomSkins.put(owner, null);
+        }
         if (nameReached) askLateName();
+        if (handleWanted) askLateHandle();
         animateBoardStatus(glide);
         settle(keyboardSpring, Math.max(imeInset, keyboardCut), glide, 18f, 0.5f);
         settle(nameSpring, nameOverlayOpen && boardOpen ? 1f : 0f, glide, 17f, 0.002f);
@@ -14004,7 +17237,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         if (Leaderboard.nameRefused(prefs)) return "Your name isn't allowed. Tap NAME to choose another";
         if (Leaderboard.nameTaken(prefs)) return "Your name is taken. Tap NAME to choose another";
         if (Leaderboard.name(prefs).isEmpty()) return "Tap NAME to choose a name";
-        if (!settingBoardAutoPost) return "Posting is off in Settings > Leaderboard";
+        if (!settingBoardAutoPost) return "Posting is off in Settings > Online";
         if (boardData.verifying && !showingAll()) return "Verifying your latest run...";
         long sinceVerdict = Leaderboard.now() - boardData.verdictTime;
         if (!showingAll() && boardData.verdictTime > 0 && sinceVerdict > -600000L && sinceVerdict < 86400000L && boardData.verdictScore > 0) {
@@ -14055,7 +17288,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         if ((boardLoadingMask & bit) != 0) return;
         boardLoadingMask |= bit;
         syncBoardLoading();
-        if (view == boardView()) boardNote = boardOffline ? BOARD_OFFLINE_NOTE : boardEntries().isEmpty() ? "Loading..." : "Updating...";
+        if (view == boardView()) boardNote = boardOffline ? awayLine() : boardEntries().isEmpty() ? "Loading..." : "Updating...";
         Leaderboard.fetch(getContext(), settingBoardSize, view, category, this::post, (board, error) -> {
             if (category != boardCategory) {
                 BoardShelf shelf = boardShelves.get(category);
@@ -14078,12 +17311,13 @@ class GameView extends View implements Choreographer.FrameCallback {
                 boardDataVersion++;
                 followVerdict(board);
             } else if (current) {
-                boardOffline = error == null || Leaderboard.NO_CONNECTION.equals(error);
+                boardOffline = error == null || Leaderboard.troubled(error);
+                heardFrom(false, error == null ? Leaderboard.NO_CONNECTION : error);
             }
             syncBoardLoading();
             if (current) boardRetrySec = 0f;
             if (!boardLoading) {
-                if (board == null && current) boardNote = boardOffline ? BOARD_OFFLINE_NOTE : error;
+                if (board == null && current) boardNote = boardOffline ? awayLine() : error;
                 else if (current || boardData.loaded[boardView()]) boardNote = boardHint();
             }
         });
@@ -14121,10 +17355,11 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
         if (boardCard != null) {
             if (action == MotionEvent.ACTION_DOWN && ready) {
-                if (cardEditRect.contains(x, y) && !boardCardClosing) {
+                if (skinReportRect.contains(x, y) && !boardCardClosing) {
+                    reportSkin();
+                } else if (cardEditRect.contains(x, y) && !boardCardClosing) {
                     feel(Feel.BUTTON);
-                    closeBoardCard();
-                    askBio();
+                    cardAction();
                 } else {
                     closeBoardCard();
                 }
@@ -14421,7 +17656,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             verifiedBadge(canvas, scoreRight - scoreWidth - 6.4f * unit, middle, unit * 0.82f);
         }
         float nameLeft = tileLeft + tile + 5f * unit;
-        boolean tags = entry.classic || entry.tv;
+        String handle = !entry.handle.isEmpty() ? entry.handle : !myUid.isEmpty() && myUid.equals(entry.uid) ? myHandle : "";
+        boolean tags = entry.classic || entry.tv || !handle.isEmpty();
         float baseline = middle + (tags ? -0.6f : 3.4f) * unit;
         if (look != null && look[Shop.BADGE] != null && look[Shop.BADGE].effect != 5) {
             drawBadge(canvas, look[Shop.BADGE].effect, nameLeft + 4.5f * unit, baseline - 3.4f * unit, unit * 0.86f);
@@ -14445,7 +17681,16 @@ class GameView extends View implements Choreographer.FrameCallback {
                 boardText(canvas, "CLASSIC", at + 13f * unit, tagTop + 5.3f * unit, 5f * unit, Color.WHITE, Paint.Align.CENTER, 23f * unit);
                 at += 28f * unit;
             }
-            if (entry.tv) tvTag(canvas, at, tagTop, unit * 0.7f, seed);
+            if (entry.tv) {
+                tvTag(canvas, at, tagTop, unit * 0.7f, seed);
+                at += 17f * unit;
+            }
+            float left_ = scoreRight - scoreWidth - badgeRoom - 5f * unit - at;
+            if (!handle.isEmpty() && left_ > 16f * unit) {
+                boardHalo = halo;
+                boardText(canvas, "@" + handle, at, tagTop + 5.6f * unit, 6.2f * unit, warm ? 0xFFB4583C : 0xFF7E6C58, Paint.Align.LEFT, left_);
+                boardHalo = false;
+            }
         }
         if (boardRowGainAge >= 0f && boardRowGain > 0) {
             float t = boardRowGainAge;
@@ -15222,7 +18467,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         boardGoalRank = boardMineIndex;
         boardGoalShare = -1f;
         if (mine == null || mine.score <= 0) {
-            boardGoalText = "Score " + BOARD_MIN_SCORE + " or more to get on the board";
+            boardGoalText = boardCategory == Leaderboard.WINS ? "Win an online match to get on the board" : "Score " + BOARD_MIN_SCORE + " or more to get on the board";
             return;
         }
         if (boardMineIndex == 0) {
@@ -15320,7 +18565,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         canvas.drawRect(0f, 0f, screenWidth, screenHeight, boardPaint);
         float areaLeft = safeInsetLeft + 5f * unit, areaRight = screenWidth - safeInsetRight - 5f * unit, areaTop = systemBarTop + 5f * unit;
         float areaBottom = Math.max(areaTop + 100f * unit, screenHeight - systemBarBottom - 5f * unit);
-        float room = areaBottom - areaTop, face = 118f * unit, facts = (cardOwn ? 168f : 148f) * unit;
+        float room = areaBottom - areaTop, face = (cardHandle(entry).isEmpty() ? 118f : 126f) * unit, facts = (cardOwn || arena.canAsk(boardCard) || cardMade() ? 168f : 148f) * unit;
         boolean wide = room < face + facts + 54f * unit && areaRight - areaLeft > 330f * unit;
         float width = wide ? Math.min(430f * unit, areaRight - areaLeft) : Math.min(240f * unit, areaRight - areaLeft);
         float scene = Math.max(30f * unit, Math.min(80f * unit, room - face - (wide ? 14f * unit : 18f * unit + facts)));
@@ -15342,6 +18587,14 @@ class GameView extends View implements Choreographer.FrameCallback {
         else cardFacts(canvas, entry, sl, sr, next, unit, px);
         canvas.restore();
         boardAlpha = keep;
+    }
+
+    private boolean cardLost;
+
+    private String cardHandle(Leaderboard.Entry entry) {
+        if (entry == null) return "";
+        if (cardOwn) return myHandle;
+        return boardProfile != null && !boardProfile.handle.isEmpty() ? boardProfile.handle : entry.handle;
     }
 
     private float cardFace(Canvas canvas, Leaderboard.Entry entry, float sl, float sr, float st, float tight, float unit, float px) {
@@ -15367,12 +18620,13 @@ class GameView extends View implements Choreographer.FrameCallback {
         styledHatLift = 0f;
         plainBird = -1;
         canvas.restore();
-        float nameTop = sb + 4f * unit, nameBottom = nameTop + 21f * unit;
+        String handle = cardHandle(entry);
+        float nameTop = sb + 4f * unit, nameBottom = nameTop + (handle.isEmpty() ? 21f : 29f) * unit;
         slab(canvas, sl, nameTop, sr, nameBottom, px, BOARD_DARK);
         slab(canvas, sl + px, nameTop + px, sr - px, nameBottom - px, px, ROW_TONE);
         if (plateScrim == null) plateScrim = scrim(ROW_TONE, 0f, 0.08f, 0.26f, 0.60f, 0.74f, 0.60f, 1f, 0.08f);
         rowArt(canvas, look, sl + px, nameTop + px, sr - px, nameBottom - px, unit, seed, plateScrim);
-        float room = sr - sl - 16f * unit, base = nameBottom - 6.3f * unit;
+        float room = sr - sl - 16f * unit, base = nameBottom - (handle.isEmpty() ? 6.3f : 14.5f) * unit;
         if (look != null && look[Shop.BADGE] != null) {
             drawBadge(canvas, look[Shop.BADGE].effect, sl + 12f * unit, (nameTop + nameBottom) / 2f, unit * 1.1f);
             room -= 24f * unit;
@@ -15381,6 +18635,11 @@ class GameView extends View implements Choreographer.FrameCallback {
         else {
             boardHalo = look != null && look[Shop.ROW] != null;
             boardText(canvas, entry.name, x, base, 12f * unit, BOARD_DARK, Paint.Align.CENTER, room);
+            boardHalo = false;
+        }
+        if (!handle.isEmpty()) {
+            boardHalo = look != null && look[Shop.ROW] != null;
+            boardText(canvas, "@" + handle, x, nameBottom - 5.4f * unit, 7.4f * unit, BOARD_ORANGE, Paint.Align.CENTER, room);
             boardHalo = false;
         }
         float bioTop = nameBottom + 4f * unit, bioBottom = bioTop + 25f * unit;
@@ -15458,18 +18717,52 @@ class GameView extends View implements Choreographer.FrameCallback {
                 }
             }
         }
-        if (cardOwn) {
+        boolean addable = !cardOwn && arena.canAsk(boardCard);
+        skinReportRect.setEmpty();
+        if (cardOwn || addable) {
             float editTop = modesTop + 24f * unit;
-            cardEditRect.set((int) (x - 46f * unit), (int) editTop, (int) (x + 46f * unit), (int) (editTop + 17f * unit));
-            pixelKey(canvas, cardEditRect.left, cardEditRect.top, cardEditRect.right, cardEditRect.bottom, "EDIT MESSAGE", unit, false, menuKeys, Color.WHITE, BOARD_ORANGE);
+            boolean pair = cardMade();
+            cardEditRect.set((int) (x - (pair ? 88f : 46f) * unit), (int) editTop, (int) (x + (pair ? -3f : 46f) * unit), (int) (editTop + 17f * unit));
+            pixelKey(canvas, cardEditRect.left, cardEditRect.top, cardEditRect.right, cardEditRect.bottom, cardOwn ? "EDIT MESSAGE" : "ADD FRIEND", unit, false, menuKeys && !cardSecond, Color.WHITE, BOARD_ORANGE);
         } else {
             cardEditRect.setEmpty();
         }
+        if (cardMade()) {
+            float editTop = modesTop + 24f * unit;
+            skinReportRect.set((int) (x + (addable ? 3f : -46f) * unit), (int) editTop, (int) (x + (addable ? 88f : 46f) * unit), (int) (editTop + 17f * unit));
+            pixelKey(canvas, skinReportRect.left, skinReportRect.top, skinReportRect.right, skinReportRect.bottom, "REPORT SKIN", unit, false, menuKeys && (cardSecond || !addable), Color.WHITE, BOARD_DARK);
+        }
+    }
+
+    private boolean cardSecond;
+    private final Rect skinReportRect = new Rect();
+
+    private boolean cardMade() {
+        if (cardOwn || boardCard == null || boardCard.uid == null || !settingCustomSkins) return false;
+        Shop.Item[] look = lookOf(boardCard);
+        return look != null && look[Shop.SKIN] != null && look[Shop.SKIN].id.equals(CustomSkins.ID);
+    }
+
+    private void reportSkin() {
+        final String uid = boardCard.uid;
+        CustomSkins.hide(uid);
+        prefs.edit().putString(CustomSkins.KEY_HIDDEN, CustomSkins.hidden()).apply();
+        closeBoardCard();
+        feel(Feel.CONFIRM);
+        showToast("THANKS", "You won't see that skin anymore", false);
+        Leaderboard.reportSkin(getContext(), uid);
+    }
+
+    private void cardAction() {
+        Leaderboard.Entry entry = boardCard;
+        closeBoardCard();
+        if (cardOwn) askBio();
+        else if (entry != null) arena.askFriend(entry.uid, entry.name);
     }
 
     private static final int[] INFO_ORDER = {4, 5, 0, 1, 2, 3};
     private static final String[] INFO_HEADS = {"DEVICE", "ANDROID", "LAST PLAYED", "PLAYING SINCE", "GAME VERSION NOW", "BEST MODE"};
-    private static final String[] STAT_HEADS = {"DEFAULT BEST", "CLASSIC BEST", "BEST THIS WEEK", "ROUNDS", "AVERAGE", "PIPES PASSED", "FLAPS", "TIME FLYING", "MODES PLAYED"};
+    private static final String[] STAT_HEADS = {"DEFAULT BEST", "CLASSIC BEST", "BEST THIS WEEK", "ROUNDS", "AVERAGE", "PIPES PASSED", "FLAPS", "TIME FLYING", "MATCHES WON"};
     private static final String NO_STAT = "-";
     private final String[] statText = new String[STAT_HEADS.length];
     private String cardPlace = "";
@@ -15503,12 +18796,12 @@ class GameView extends View implements Choreographer.FrameCallback {
         infoText[3] = profile.joined <= 0L ? "" : monthOf(profile.joined);
         int normal = Math.max(profile.best(Leaderboard.NORMAL_ONLY), profile.classicBest ? 0 : profile.topScore);
         int classic = Math.max(profile.best(Leaderboard.CLASSIC_ONLY), profile.classicBest ? profile.topScore : 0);
-        int week = 0, played = 0, high = 0, top = -1;
+        int week = 0, high = 0, top = -1;
         for (int i = 1; i < PICKS.length; i++) {
+            if (PICKS[i] == Leaderboard.WINS) continue;
             week = Math.max(week, profile.weekBest(PICKS[i]));
             int best = profile.best(PICKS[i]);
             if (i < 4 || best <= 0) continue;
-            played++;
             if (best > high) {
                 high = best;
                 top = PICKS[i];
@@ -15528,7 +18821,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             statText[6] = shortCount(profile.total("f"));
             statText[7] = lengthOf(profile.total("d"));
         }
-        statText[8] = played + " of " + (PICKS.length - 4);
+        statText[8] = shortCount(profile.best(Leaderboard.WINS));
     }
 
     private static final String[] MONTHS = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
@@ -15615,7 +18908,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                 break;
         }
         boolean told = infoText[kind] != null && !infoText[kind].isEmpty();
-        String text = told ? infoText[kind] : profile == null ? "..." : "Not shared";
+        String text = told ? infoText[kind] : profile == null ? cardLost ? "Offline" : "..." : "Not shared";
         boardText(canvas, INFO_HEADS[kind], l + 19f * unit, t + 7.6f * unit, 5.2f * unit, BOARD_ORANGE, Paint.Align.LEFT, r - l - 23f * unit);
         boardText(canvas, text, l + 19f * unit, t + 15.4f * unit, 7f * unit, told ? BOARD_DARK : ROW_RANK, Paint.Align.LEFT, r - l - 23f * unit);
     }
@@ -15713,6 +19006,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     private boolean playingNow;
 
     private boolean playingBoard() {
+        if (boardCategory == Leaderboard.WINS) return false;
         int twist = Challenges.twistOf(playPrefs());
         if (boardCategory >= Leaderboard.MODES) return twist == boardCategory - Leaderboard.MODES;
         if (twist != Challenges.ANY) return false;
@@ -15720,6 +19014,12 @@ class GameView extends View implements Choreographer.FrameCallback {
     }
 
     private void playBoard() {
+        if (boardCategory == Leaderboard.WINS) {
+            feel(Feel.BUTTON);
+            closeBoard();
+            arena.enter();
+            return;
+        }
         if (boardCategory >= Leaderboard.MODES) {
             if (!playingBoard()) {
                 startTwist(boardCategory - Leaderboard.MODES, true);
@@ -15784,6 +19084,11 @@ class GameView extends View implements Choreographer.FrameCallback {
             case Challenges.REVERSE: modePipes(canvas, x - 2.4f * unit, y, unit, px, 2f, 2f, 0f, 1); return;
             default: break;
         }
+        if (category == Leaderboard.WINS) {
+            modeBird(canvas, x - 2.6f * unit, y - 1.4f * unit, unit * 0.44f, 0f);
+            modeBird(canvas, x + 2.6f * unit, y + 1.6f * unit, unit * 0.44f, 0f);
+            return;
+        }
         if (category == Leaderboard.EVERYONE) drawBadge(canvas, 15, x, y, unit);
         else if (category == Leaderboard.NORMAL_ONLY) modeBird(canvas, x, y, unit * 0.62f, 0f);
         else if (category == Leaderboard.CLASSIC_ONLY) drawBadge(canvas, 27, x, y, unit);
@@ -15829,7 +19134,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         pickAge = 0f;
         pickPressed = null;
         pickFocus = -1;
-        for (int i = 0; i < PICKS.length; i++) pickBests[i] = PICKS[i] >= Leaderboard.MODES ? Leaderboard.modeBest(prefs, PICKS[i], false) : 0;
+        for (int i = 0; i < PICKS.length; i++) pickBests[i] = PICKS[i] >= Leaderboard.WINS ? Leaderboard.modeBest(prefs, PICKS[i], false) : 0;
         if (menuKeys || bigDisplay) for (int i = 0; i < PICKS.length; i++) if (PICKS[i] == boardCategory) pickFocus = i;
     }
 
@@ -15901,7 +19206,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             pixelKey(canvas, rect.left, rect.top, rect.right, rect.bottom, "", unit, pressed, false, current ? 0xFFFFD98A : Color.WHITE, BOARD_DARK);
             float middle = rect.exactCenterY() - px + (pressed ? 2f * px : 0f);
             modeIcon(canvas, PICKS[i], rect.left + 13f * unit, middle, unit * Math.min(1f, key / (19f * unit)));
-            int best = PICKS[i] >= Leaderboard.MODES ? pickBests[i] : 0;
+            int best = PICKS[i] >= Leaderboard.WINS ? pickBests[i] : 0;
             float score = 0f;
             if (best > 0) {
                 boardText(canvas, placeLabel(best), rect.right - 6f * unit, middle + 2.6f * unit, 7.4f * unit, BOARD_ORANGE, Paint.Align.RIGHT, 0f);
@@ -15981,13 +19286,15 @@ class GameView extends View implements Choreographer.FrameCallback {
         if (boardEntries().isEmpty() && (boardOffline || !boardLoading)) {
             float x = boardList.centerX();
             float middle = boardWide ? boardList.centerY() : boardList.centerY() + 12f * unit;
-            float bob = demoSway(coinTime) * 2.5f * unit;
-            styledHatLift = 0f;
-            drawStyledBird(canvas, wornSkin, wornHat, x, middle - 30f * unit + bob, Math.max(1f, Math.round(2f * unit)), demoWing(coinTime), demoTilt(coinTime), 1f, coinTime);
-            boardText(canvas, boardOffline ? "NO INTERNET" : "NO SCORES YET", x, middle + 2f * unit, 13f * unit, BOARD_ORANGE, Paint.Align.CENTER, boardList.width() - 24f * unit);
-            boardText(canvas, boardOffline ? "Connect to see the leaderboard" : "Play a round and be the first!", x, middle + 15f * unit, 7.5f * unit, BOARD_DARK,
-                    Paint.Align.CENTER, boardList.width() - 24f * unit);
-            if (boardOffline) boardText(canvas, "Trying again every few seconds", x, middle + 26f * unit, 6.5f * unit, BOARD_DARK, Paint.Align.CENTER, boardList.width() - 24f * unit);
+            if (boardOffline) {
+                awayPanel(canvas, x, middle, unit, boardList.width() - 24f * unit, "Connect to see the leaderboard", "Trying again on its own");
+            } else {
+                float bob = demoSway(coinTime) * 2.5f * unit;
+                styledHatLift = 0f;
+                drawStyledBird(canvas, wornSkin, wornHat, x, middle - 30f * unit + bob, Math.max(1f, Math.round(2f * unit)), demoWing(coinTime), demoTilt(coinTime), 1f, coinTime);
+                boardText(canvas, "NO SCORES YET", x, middle + 2f * unit, 13f * unit, BOARD_ORANGE, Paint.Align.CENTER, boardList.width() - 24f * unit);
+                boardText(canvas, "Play a round and be the first!", x, middle + 15f * unit, 7.5f * unit, BOARD_DARK, Paint.Align.CENTER, boardList.width() - 24f * unit);
+            }
         }
 
         if (!online) {
@@ -15999,11 +19306,13 @@ class GameView extends View implements Choreographer.FrameCallback {
             boardPlayRect.setEmpty();
             return;
         }
-        float half = boardButtons.width() * (boardWide ? 0.38f : 0.42f);
+        boolean lone = boardCategory == Leaderboard.EVERYONE && Leaderboard.open();
+        float half = boardButtons.width() * (lone ? 1f : boardWide ? 0.38f : 0.42f);
         boardJoinRect.set((int) boardButtons.left, (int) boardButtons.top, (int) (boardButtons.left + half), (int) boardButtons.bottom);
         boardButton(canvas, boardJoinRect, "NAME", unit);
         boardToggleRect.setEmpty();
         boardPlayRect.setEmpty();
+        if (lone) return;
         Rect side = boardCategory == Leaderboard.EVERYONE ? boardToggleRect : boardPlayRect;
         side.set((int) (boardButtons.left + half + 6f * unit), (int) boardButtons.top, (int) boardButtons.right, (int) boardButtons.bottom);
         if (side == boardToggleRect) {
@@ -16109,6 +19418,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     }
 
     void feel(int kind) {
+        menuSound(kind);
         if (feel == null || (filmMode && !filmFeel)) return;
         if (kind == Feel.FLAP && settingAutopilotEnabled) return;
         feel.play(kind);
@@ -16147,7 +19457,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         boolean covered = coinsCover();
         boolean board = !covered && !coinOpen && boardCovers();
         lookLit();
-        if (setup.covers() || reveal.covers()) {
+        if (setup.covers() || reveal.covers() || arena.covers() || studio.covers()) {
             blurShown = settingMenuBlur ? 1f : 0f;
         } else if (board) {
             blurShown = settingMenuBlur ? 1f : 0f;
@@ -16156,10 +19466,18 @@ class GameView extends View implements Choreographer.FrameCallback {
         } else if (!covered) {
             drawScene(canvas);
         }
-        if (coinOpen) drawCoins(canvas);
+        if (coinOpen && !studio.covers()) {
+            drawCoins(canvas);
+            if (coinKeysNext && coinAnim >= 1f && coinHitCount > 0 && !coinKeyFocus) {
+                coinKeysNext = false;
+                showCoinFocus();
+            }
+        }
+        studio.draw(canvas);
+        arena.draw(canvas);
         setup.draw(canvas);
         reveal.draw(canvas);
-        if (!filmMode && !setup.open() && !reveal.open()) drawToast(canvas);
+        if (!filmMode && !setup.open() && !reveal.open() && !arena.open() && !studio.open()) drawToast(canvas);
 
         if (transitionAlpha > 0) {
             transitionPaint.setAlpha((int) transitionAlpha);
@@ -16186,12 +19504,19 @@ class GameView extends View implements Choreographer.FrameCallback {
         blurShown = Math.max(behind, all);
         boolean lit = drawLit(canvas, shaking);
         if (!lit && light != null && !filmMode && light.usable() && SystemClock.uptimeMillis() - lightSince < LIGHT_WAIT_MS) {
-            canvas.drawColor(Color.BLACK);
-            litFade = 1f;
-            return;
+            if (plainFade <= 0f) {
+                canvas.drawColor(Color.BLACK);
+                litFade = 1f;
+                return;
+            }
         }
         boolean soft = lit ? all > 0.01f : all > 0.01f && softBack[1].ready(this);
         if (lit) {
+            if (plainFade > 0f && all < 1f) {
+                canvas.saveLayerAlpha(null, Math.round(255f * plainFade * plainFade * (3f - 2f * plainFade)));
+                drawView(canvas, shaking);
+                canvas.restore();
+            }
             if (all < 1f) {
                 if (soft) canvas.saveLayerAlpha(null, Math.round(255f * (1f - all)));
                 drawHud(canvas);
@@ -16204,7 +19529,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             drawHud(canvas);
         }
         if (soft && !lit) softBack[1].draw(canvas, this, true, shaking, all);
-        if (isPaused) drawPauseOverlay(canvas);
+        if (isPaused && resumeLeft > 0f) drawResumeCount(canvas);
+        else if (isPaused) drawPauseOverlay(canvas);
         if (boardStatusAlpha > 0f && boardStatusPlace() && !soft) drawBoardStatus(canvas);
         if (boardOpen) drawBoard(canvas);
         if (!boardOpen && (nameOverlayOpen || dimSpring[0] > 0f)) drawNameBackdrop(canvas);
@@ -16229,6 +19555,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     }
 
     void setLight(WorldLight light) {
+        plainFade = light != null && this.light == null && drawnFrames > 10 && !filmMode ? 1f : 0f;
         this.light = light;
         lightSince = SystemClock.uptimeMillis();
         lightFirst = true;
@@ -16324,7 +19651,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         scene.width = screenWidth;
         scene.unit = Math.max(0.5f, scale);
         scene.bare = smokeCount == 0 && sparkCount == 0 && wornTrail == null && wornFlap == null && (wornCrash == null || crashAge >= 98f)
-                && (!settingBirdTrailEnabled || trailCount == 0) && pipeElectrificationTimer <= 0 && !hatLoose && !settingShowHitboxes;
+                && (!settingBirdTrailEnabled || trailCount == 0) && pipeElectrificationTimer <= 0 && !hatLoose && !settingShowHitboxes && !arena.flying();
         int count = 0;
         for (int i = 0; i < pipes.size() && !pipesHidden; i++) {
             Pipe pipe = pipes.get(i);
@@ -16367,16 +19694,17 @@ class GameView extends View implements Choreographer.FrameCallback {
         scene.groundScroll = lightGround - shiftX;
         scene.look = lightGaze;
 
-        boolean rainy = settingWeatherEffect == WEATHER_RAIN || settingWeatherEffect == WEATHER_STORM;
+        boolean rainy = skyWeather == WEATHER_RAIN || skyWeather == WEATHER_STORM;
         float ease = 1f - (float) Math.exp(-step * 1.8f);
         if (lightFirst) ease = 1f;
-        if (lightFirst && filmMode && settingWeatherEffect == WEATHER_SNOW) lightPile = Math.max(lightPile, 0.7f);
+        if (lightFirst && filmMode && skyWeather == WEATHER_SNOW) lightPile = Math.max(lightPile, 0.7f);
         lightFirst = false;
-        lightWet += ((rainy ? 1f : 0f) - lightWet) * ease;
-        lightStorm += ((settingWeatherEffect == WEATHER_STORM ? 1f : 0f) - lightStorm) * ease;
+        lightWet += ((rainy ? skyShow : 0f) - lightWet) * ease;
+        lightStorm += ((skyWeather == WEATHER_STORM ? skyShow : 0f) - lightStorm) * ease;
         scene.wet = lightWet < 0.02f ? 0f : lightWet;
         scene.storm = lightStorm < 0.02f ? 0f : lightStorm;
-        scene.snow = settingWeatherEffect == WEATHER_SNOW ? 1f : 0f;
+        scene.snow = skyWeather == WEATHER_SNOW ? 1f : 0f;
+        scene.falling = skyShow;
         scene.wind = -0.10f - 0.13f * scene.storm - 0.03f * (float) Math.sin(scene.time * 0.7f);
         scene.drift = lightDrift;
         scene.heavy = weatherSystem.heavyRain;
@@ -16410,14 +19738,14 @@ class GameView extends View implements Choreographer.FrameCallback {
         scene.dim = wornSky != null ? night * 0.25f : moon ? 0.35f + 0.65f * strength : 0.55f * (1f - strength);
         scene.blur = blurShown;
         lightNight = night;
-        if (wornSky == null && settingDynamicDayNightEnabled) {
+        if (wornSky == null && cycling()) {
             scene.nightArt = false;
             scene.plainArt = unscaledBgDay;
             scene.plainOther = unscaledBgNight;
-            scene.cycle(lightLook, dayNightCycleProgress, settingWeatherEffect == WEATHER_SNOW, flip < 0f, false);
+            scene.cycle(lightLook, dayNightCycleProgress, skyWeather == WEATHER_SNOW, flip < 0f, false);
             lightNight = scene.night;
         } else {
-            scene.tone(lightLook, moon, night, strength, settingWeatherEffect == WEATHER_SNOW, flip < 0f, wornSky == null ? null : skyTint, skyLow, skyHigh);
+            scene.tone(lightLook, moon, night, strength, skyWeather == WEATHER_SNOW, flip < 0f, wornSky == null ? null : skyTint, skyLow, skyHigh);
             scene.still();
         }
         scene.hitX = scene.birdX;
@@ -16593,9 +19921,9 @@ class GameView extends View implements Choreographer.FrameCallback {
     private void drawWorld(Canvas canvas, boolean shaking) {
         drawBackground(canvas);
 
-        if (settingWeatherEffect > 0) weatherSystem.drawBack(canvas);
+        if (skyWeather > 0) weatherSystem.drawBack(canvas);
         drawActors(canvas, shaking);
-        if (settingWeatherEffect > 0) drawWeatherFront(canvas);
+        if (skyWeather > 0) drawWeatherFront(canvas);
     }
 
     private void drawWeatherFront(Canvas canvas) {
@@ -16623,7 +19951,11 @@ class GameView extends View implements Choreographer.FrameCallback {
         drawWornTrail(canvas);
         drawBirdTrail(canvas);
         drawWornFlaps(canvas);
+        if (inkLit) light.mark(true);
+        arena.drawBirds(canvas);
         drawBird(canvas);
+        if (inkLit) light.mark(false);
+        if (hatLoose) drawRocketShow(canvas);
         drawWornCrash(canvas);
         if (settingShowHitboxes) drawHitboxes(canvas, !pipesHidden);
 
@@ -16671,7 +20003,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         int painted = light != null && light.lit() ? light.frames() : -1;
         if (fpsSince != 0L && spent > 0L) {
             int seen = drawnFrames;
-            if (painted >= 0 && fpsLightStart >= 0 && blurShown < 0.99f && !coinsCover() && !boardCovers() && !setup.covers() && !reveal.covers()) seen = Math.min(seen, painted - fpsLightStart);
+            if (painted >= 0 && fpsLightStart >= 0 && blurShown < 0.99f && !coinsCover() && !boardCovers() && !setup.covers() && !reveal.covers() && !arena.covers() && !studio.covers()) seen = Math.min(seen, painted - fpsLightStart);
             shownFps = Math.max(0, Math.min(999, Math.round(seen * 1e9f / spent)));
             if (settingShowFps) updateFpsColor();
         }
@@ -16703,7 +20035,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     private void drawBackground(Canvas canvas) {
         int samples = motionSamples(backgroundBlurLength);
         if (wornSky != null && drawWornSky(canvas, samples)) return;
-        if (!settingDynamicDayNightEnabled) {
+        if (!cycling()) {
             drawExposedBackground(canvas, nightBackground ? bgNightBitmap : bgDayBitmap, samples);
             return;
         }
@@ -16981,7 +20313,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         wornTrail = Shop.item(look[Shop.TRAIL]);
         wornCrash = Shop.item(look[Shop.CRASH]);
         wornFlap = Shop.item(look[Shop.FLAP]);
-        Shop.Item pipe = Shop.item(look[Shop.PIPE]), land = Shop.item(look[Shop.LAND]), digits = Shop.item(look[Shop.SCORE]), sky = Shop.item(look[Shop.SKY]);
+        Shop.Item pipe = Shop.item(look[Shop.PIPE]), land = Shop.item(look[Shop.LAND]), digits = Shop.item(look[Shop.SCORE]), sky = sceneSky(Shop.item(look[Shop.SKY]));
         if (pipe != wornPipe || land != wornLand || digits != wornScore || sky != wornSky) warmed = 0;
         wornSky = sky;
         wornPipe = pipe;
@@ -17003,7 +20335,10 @@ class GameView extends View implements Choreographer.FrameCallback {
             canvas.rotate(rotation, x, y);
         }
         boardShape.set(left, top, left + BirdArt.WIDE * pixel, top + BirdArt.TALL * pixel);
+        boolean fine = art.getWidth() > BirdArt.WIDE * pixel + 0.5f;
+        if (fine) spritePaint.setFilterBitmap(true);
         canvas.drawBitmap(art, null, boardShape, spritePaint);
+        if (fine) spritePaint.setFilterBitmap(false);
         Bitmap cap = hat == null ? null : HatArt.get(hat.effect, time, Math.max(-1f, Math.min(1f, -rotation / 13f)));
         if (cap != null) {
             float bob = (HatArt.floats(hat.effect) ? snap((float) Math.sin(time * 4f) * pixel * 0.6f) : 0f) - (HatArt.snug(hat.effect) ? 0f : snap(styledHatLift * pixel));
@@ -17689,7 +21024,7 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         birdPaint.setColorFilter(filter);
         if (skin == null) drawBirdPart(canvas, plain, 1f, left, top, alpha, samples, halfSpan);
-        else drawBirdPart(canvas, skin, pixel, left, top, alpha, samples, halfSpan);
+        else drawBirdPart(canvas, skin, plain.getWidth() / (float) skin.getWidth(), left, top, alpha, samples, halfSpan);
         Bitmap hat = wornHat == null ? null : HatArt.get(wornHat.effect, pathClock, hatLoose ? 0f : hatFlow);
         if (hat == null) return;
         float bob = HatArt.floats(wornHat.effect) ? (float) Math.sin(pathClock * 4f) * pixel * 0.6f : 0f;
@@ -17730,6 +21065,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     private void markFlap() {
         hatPress = 1f;
         if (wornFlap == null) return;
+        playExtra(Sounds.flap(wornFlap.effect, flapId), 0.34f);
         flapX[flapNext] = birdX;
         flapY[flapNext] = birdY;
         flapTime[flapNext] = pathClock;
@@ -17748,6 +21084,10 @@ class GameView extends View implements Choreographer.FrameCallback {
         hatFlow += (flow - hatFlow) * Math.min(1f, dt * 11f);
         if (HatArt.snug(wornHat.effect)) return;
         float down = settingUpsideDownEnabled ? -1f : 1f;
+        if (hatLoose && wornHat.effect == HatArt.ROCKET) {
+            stepRocket(dt, down);
+            return;
+        }
         if (hatLoose) {
             float pixel = wornPixel();
             hatMoveY += 260f * pixel * down * dt;
@@ -17792,9 +21132,145 @@ class GameView extends View implements Choreographer.FrameCallback {
         hatMoveX = (settingReversePipesEnabled ? 24f : -24f) * pixel;
         hatMoveY = -72f * pixel * down;
         hatTurn = birdRotation;
+        hatThrown = birdRotation;
         hatSpin = settingReversePipesEnabled ? 420f : -420f;
         hatBounces = 0;
         hatLoose = true;
+        hatFromX = hatX;
+        hatFromY = hatY;
+    }
+
+    private static final float LIGHT_AT = 0.32f, LIFT_AT = 0.55f, BURST_AT = 1.3f, REST_AT = 4.0f;
+    private float hatFromX, hatFromY;
+
+    private float rocketPeak(float down) {
+        return down > 0f ? systemBarTop + getPlayableHeight() * 0.15f : groundTopY() - getPlayableHeight() * 0.15f;
+    }
+
+    private float rocketX(float age, float pixel) {
+        float t = clamp01((age - LIFT_AT) / (BURST_AT - LIFT_AT)), side = hatFromX > screenWidth / 2f ? -1f : 1f;
+        return hatFromX + side * (screenWidth * 0.5f - Math.abs(screenWidth / 2f - hatFromX) * 0f - Math.min(hatFromX, screenWidth - hatFromX)) * 0.55f * t * t + (float) Math.sin(t * 15f) * 9f * pixel * t * (1f - t) * 3.2f;
+    }
+
+    private float rocketY(float age, float pixel, float down) {
+        float t = clamp01((age - LIFT_AT) / (BURST_AT - LIFT_AT));
+        float ready = hatFromY - 16f * pixel * down;
+        return ready + (rocketPeak(down) - ready) * t * t * (1.6f - 0.6f * t);
+    }
+
+    private void stepRocket(float dt, float down) {
+        float age = crashAge, pixel = wornPixel();
+        if (age >= LIGHT_AT && age - dt < LIGHT_AT) playExtra(Sounds.IGNITE, 0.6f);
+        if (age >= LIFT_AT && age - dt < LIFT_AT) playExtra(Sounds.LAUNCH, 0.65f);
+        if (age >= BURST_AT && age - dt < BURST_AT) playExtra(Sounds.FIREWORK, 0.75f);
+        if (age < LIFT_AT) {
+            float hop = clamp01(age / LIGHT_AT), high = 16f * pixel * (1f - (1f - hop) * (1f - hop));
+            float shake = age > LIGHT_AT ? (age - LIGHT_AT) / (LIFT_AT - LIGHT_AT) : 0f;
+            hatX = hatFromX + (float) Math.sin(age * 90f) * pixel * 0.9f * shake;
+            hatY = hatFromY - high * down;
+            hatTurn = birdRotationAtCrash() * (1f - hop) + 360f * hop * (settingReversePipesEnabled ? 1f : -1f);
+        } else if (age < BURST_AT) {
+            hatX = rocketX(age, pixel);
+            hatY = rocketY(age, pixel, down);
+            float nextX = rocketX(age + 0.03f, pixel), nextY = rocketY(age + 0.03f, pixel, down);
+            float steer = (float) Math.toDegrees(Math.atan2(nextX - hatX, Math.max(1f, Math.abs(hatY - nextY))));
+            hatTurn = Math.max(-38f, Math.min(38f, steer)) * down;
+        } else {
+            float t = clamp01((age - BURST_AT) / (REST_AT - BURST_AT)), sway = (float) Math.sin((age - BURST_AT) * 3.1f) * (1f - t);
+            Bitmap art = HatArt.get(wornHat.effect, pathClock, 0f);
+            float rest = art == null ? 0f : art.getHeight() * pixel / 2f;
+            float floor = settingUpsideDownEnabled ? systemBarTop + rest : groundTopY() - rest;
+            float fromX = rocketX(BURST_AT, pixel), fromY = rocketY(BURST_AT, pixel, down);
+            hatX = fromX + sway * 13f * pixel;
+            hatY = fromY + (floor - fromY) * t;
+            hatTurn = -sway * 11f * down;
+        }
+    }
+
+    private float birdRotationAtCrash() {
+        return hatThrown;
+    }
+
+    private float hatThrown;
+
+    private void drawRocketShow(Canvas canvas) {
+        if (!hatLoose || wornHat == null || wornHat.effect != HatArt.ROCKET || crashAge >= 98f) return;
+        float age = crashAge, pixel = wornPixel(), down = settingUpsideDownEnabled ? -1f : 1f, keep = boardAlpha;
+        ensureBoardPaints();
+        boardAlpha = 1f;
+        lookPaint.setShader(null);
+        lookPaint.setStyle(Paint.Style.FILL);
+        for (int k = 0; k < 46; k++) {
+            float born = LIFT_AT + k * (BURST_AT - LIFT_AT) / 46f, old = age - born;
+            if (old < 0f || old > 1.3f) continue;
+            float t = old / 1.3f, fat = (2.2f + 4.4f * t) * pixel, side = (lookHash(k, 41) - 0.5f) * (3f + 15f * t) * pixel;
+            float x = rocketX(born, pixel) + side, y = rocketY(born, pixel, down) + (8f + 9f * t * lookHash(k, 42)) * pixel * down;
+            block(canvas, x, y, fat, k % 3 == 0 ? 0xFFFFFFFF : k % 3 == 1 ? 0xFFE4EAF6 : 0xFFC4CEE4, 0.75f * (1f - t) * (1f - t));
+        }
+        if (age > LIGHT_AT && age < BURST_AT) {
+            float push = age < LIFT_AT ? (age - LIGHT_AT) / (LIFT_AT - LIGHT_AT) * 0.55f : 1f;
+            double turn = Math.toRadians(hatTurn);
+            float backX = (float) -Math.sin(turn) * down, backY = (float) Math.cos(turn) * down;
+            for (int k = 0; k < 9; k++) {
+                float at = (6.5f + k * 1.7f * push) * pixel, flick = (lookHash((int) (age * 60f), k) - 0.5f) * k * 0.4f * pixel;
+                block(canvas, hatX + backX * at + flick, hatY + backY * at, (4.6f - k * 0.42f) * pixel * push, k < 2 ? 0xFFFFFCE0 : k < 4 ? 0xFFFFD84A : k < 7 ? 0xFFFF8A2C : 0xFFFF4A30, 1f - k * 0.07f);
+            }
+            for (int k = 0; k < 10; k++) {
+                float t = (age * 3.4f + k / 10f) % 1f;
+                block(canvas, hatX + backX * (8f + 20f * t) * pixel + (lookHash(k, 51) - 0.5f) * 22f * t * pixel, hatY + backY * (8f + 20f * t) * pixel, (1.6f - t) * pixel, k % 2 == 0 ? 0xFFFFE88C : 0xFFFFA83C, push * (1f - t));
+            }
+        }
+        float burst = age - BURST_AT;
+        if (burst >= 0f && burst < 2.4f) {
+            float x = rocketX(BURST_AT, pixel), y = rocketY(BURST_AT, pixel, down);
+            if (burst < 0.5f) {
+                float t = burst / 0.5f;
+                ring(canvas, x, y, (4f + 52f * (1f - (1f - t) * (1f - t))) * pixel, 1f, (3.4f - 2.6f * t) * pixel, 0xFFFFF8D8, 1f - t, 36);
+                block(canvas, x, y, 26f * pixel * (1f - t), 0xFFFFFFFF, 1f - t);
+            }
+            for (int wave = 0; wave < 3; wave++) {
+                float since = burst - wave * 0.24f;
+                if (since < 0f || since > 1.6f) continue;
+                float cx = x + (wave == 0 ? 0f : wave == 1 ? -26f : 24f) * pixel, cy = y + (wave == 0 ? 0f : wave == 1 ? 12f : 17f) * pixel * down, t = since / 1.6f;
+                float reach = (wave == 0 ? 62f : 38f) * pixel, slow = 1f - (float) Math.exp(-since * 3.4f);
+                int bits = wave == 0 ? 26 : 16;
+                for (int k = 0; k < bits; k++) {
+                    double a = k * Math.PI * 2.0 / bits + wave * 0.6;
+                    float far = reach * (k % 2 == 0 ? 1f : 0.62f);
+                    int color = PARTY[(k / 2 + wave * 2) % PARTY.length];
+                    for (int tail = 0; tail < 4; tail++) {
+                        float s = Math.max(0f, slow - tail * 0.055f * (1f - t));
+                        float px = cx + (float) Math.cos(a) * far * s, py = cy + (float) Math.sin(a) * far * s + 26f * pixel * since * since * down * (1f - tail * 0.06f);
+                        float glow = (1f - t) * (1f - tail * 0.24f) * (t > 0.55f && (int) (since * 30f + k) % 3 == 0 ? 0.35f : 1f);
+                        block(canvas, px, py, (2.3f - tail * 0.45f) * pixel * (1f - 0.45f * t), tail == 0 ? mixColor(color, 0xFFFFFFFF, 0.45f) : color, glow);
+                    }
+                }
+            }
+        }
+        if (burst > 0.12f) {
+            float open = backOut(clamp01((burst - 0.12f) / 0.4f), 1.5f), fold = clamp01((age - REST_AT + 0.05f) / 0.7f), show = 1f - clamp01((age - REST_AT - 1.2f) / 0.6f);
+            if (show > 0f) {
+                canvas.save();
+                canvas.rotate(hatTurn, hatX, hatY);
+                float up = -down, baseY = hatY + up * (19f - 13f * fold) * pixel, half = 13f * open * (1f - 0.1f * fold) * pixel, tall = 9f * open * (1f - 0.62f * fold) * pixel;
+                for (int k = -1; k <= 1; k++) for (int i = 0; i < 8; i++) {
+                    float t = i / 8f;
+                    block(canvas, hatX + k * half * 0.86f * t, hatY + up * 5f * pixel + (baseY - hatY - up * 5f * pixel) * t, pixel * 0.7f, 0xFFF4E8D4, show * (1f - fold));
+                }
+                for (int i = 0; i < 6; i++) {
+                    float t = (i + 0.5f) / 6f, wide = half * (float) Math.sqrt(1f - t * t), y = baseY + up * tall * t, step = tall / 6f + 1f;
+                    for (int k = 0; k < 6; k++) {
+                        float l = hatX - wide + wide * 2f * k / 6f, r = hatX - wide + wide * 2f * (k + 1) / 6f;
+                        lookPaint.setColor(faded(scaleAlpha(k % 2 == 0 ? 0xFFFF5A48 : 0xFFFFFFFF, show)));
+                        canvas.drawRect(l, Math.min(y, y + up * step), r + 0.5f, Math.max(y, y + up * step), lookPaint);
+                    }
+                    block(canvas, hatX - wide, y + up * step / 2f, pixel, 0xFF543847, show);
+                    block(canvas, hatX + wide, y + up * step / 2f, pixel, 0xFF543847, show);
+                }
+                canvas.restore();
+            }
+        }
+        boardAlpha = keep;
     }
 
     private void drawWornFlaps(Canvas canvas) {
@@ -18007,7 +21483,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             Bitmap plain = scaledAllBirdBitmaps[particle.colorIndex][particle.frameIndex];
             Bitmap skin = wornSkin == null ? null : BirdArt.skin(wornSkin.effect, particle.frameIndex, 0);
             Bitmap trailBitmap = skin == null ? plain : skin;
-            placeBirdPart(skin == null ? 1f : plain.getWidth() / (float) BirdArt.WIDE, -plain.getWidth() / 2f, -plain.getHeight() / 2f, particle.x, particle.y, particle.rotation);
+            placeBirdPart(skin == null ? 1f : plain.getWidth() / (float) skin.getWidth(), -plain.getWidth() / 2f, -plain.getHeight() / 2f, particle.x, particle.y, particle.rotation);
             canvas.drawBitmap(trailBitmap, birdMatrix, trailPaint);
         }
     }
@@ -18019,18 +21495,21 @@ class GameView extends View implements Choreographer.FrameCallback {
                 break;
             case TRANSITION_TO_WAITING:
                 if (isFadingOut) drawHomeScreen(canvas);
-                else drawGetReady(canvas, 255);
+                else if (!arena.flying()) drawGetReady(canvas, 255);
                 break;
             case WAITING:
+                if (arena.flying()) break;
                 drawGetReady(canvas, 255);
+                if (settingShowClock && !filmMode) drawClock(canvas);
                 if (!filmMode) drawTwistChip(canvas, false);
                 break;
             case PLAYING:
-                int scoreCenterY = systemBarTop + (int) (getPlayableHeight() * 0.15);
+                int scoreCenterY = scoreMiddle();
                 float readyLeft = 1f - (float) ((clock - roundStartClock) / READY_FADE_SEC);
-                if (readyLeft > 0f) drawGetReady(canvas, Math.round(255f * Math.min(1f, readyLeft)));
-                if (settingShowScore) drawScoreWithImages(canvas, score, screenWidth / 2, scoreCenterY);
-                drawLives(canvas, scoreCenterY + numberBitmaps[0].getHeight() / 2f + 6f * scale);
+                if (readyLeft > 0f && !arena.flying()) drawGetReady(canvas, Math.round(255f * Math.min(1f, readyLeft)));
+                if (settingShowScore) drawRoundScore(canvas, score, pixelPaint);
+                drawLives(canvas, scoreCenterY + numberBitmaps[0].getHeight() / 2f * (settingShowScore ? settingScoreSize : 1f) + (settingShowScore && settingShowBest && highScore > 0 ? 18f : 6f) * scale);
+                if (settingShowClock && !filmMode && !arena.flying()) drawClock(canvas);
                 if (settingPauseButtonEnabled && !isPaused) drawPauseButton(canvas);
                 break;
             case GAME_OVER:
@@ -18045,6 +21524,47 @@ class GameView extends View implements Choreographer.FrameCallback {
                 }
                 break;
         }
+    }
+
+    private int scoreMiddle() {
+        return systemBarTop + (int) (getPlayableHeight() * (settingScoreHeight == 15 ? 0.15 : settingScoreHeight / 100.0));
+    }
+
+    private void drawRoundScore(Canvas canvas, int number, Paint paint) {
+        int middle = scoreMiddle();
+        if (settingScoreOpacity < 100) {
+            scorePaint.set(paint);
+            scorePaint.setAlpha(paint.getAlpha() * settingScoreOpacity / 100);
+            paint = scorePaint;
+        }
+        boolean sized = Math.abs(settingScoreSize - 1f) > 0.01f;
+        if (sized) {
+            canvas.save();
+            canvas.scale(settingScoreSize, settingScoreSize, screenWidth / 2f, middle);
+        }
+        drawScoreWithImages(canvas, number, screenWidth / 2, middle, paint);
+        if (sized) canvas.restore();
+        if (!settingShowBest || highScore <= 0 || gameState != GameState.PLAYING || arena.flying()) return;
+        ensureBoardPaints();
+        float keep = boardAlpha, unit = coinUnit();
+        boardAlpha = 0.9f * settingScoreOpacity / 100f;
+        outlinedText(canvas, "BEST " + Math.max(highScore, number), screenWidth / 2f, middle + numberBitmaps[0].getHeight() / 2f * settingScoreSize + 11f * unit, 9f * unit, number > highScore ? 0xFFFFE27A : Color.WHITE, Paint.Align.CENTER, 0f);
+        boardAlpha = keep;
+    }
+
+    private void drawClock(Canvas canvas) {
+        long now = SystemClock.uptimeMillis();
+        if (clockText.isEmpty() || now - clockAt > 5000L) {
+            clockAt = now;
+            clockText = android.text.format.DateFormat.getTimeFormat(getContext()).format(new java.util.Date());
+        }
+        ensureBoardPaints();
+        float keep = boardAlpha, unit = coinUnit();
+        boardAlpha = 0.86f;
+        boolean left = !(settingPauseButtonEnabled && settingPauseSide == 0);
+        float drop = left && settingShowFps ? smallNumberBitmaps[0].getHeight() * FPS_DIGIT_SCALE + 3f * unit : 0f;
+        outlinedText(canvas, clockText, left ? safeInsetLeft + cornerMargin : screenWidth - safeInsetRight - cornerMargin, systemBarTop + cornerMargin + 9f * unit + drop, 9f * unit, Color.WHITE, left ? Paint.Align.LEFT : Paint.Align.RIGHT, 0f);
+        boardAlpha = keep;
     }
 
     private void drawLives(Canvas canvas, float top) {
@@ -18063,8 +21583,8 @@ class GameView extends View implements Choreographer.FrameCallback {
     }
 
     private void drawPauseButton(Canvas canvas) {
-        int size = Math.max(1, Math.round(PAUSE_BUTTON_SIZE * scale));
-        int right = (int) (screenWidth - safeInsetRight - cornerMargin);
+        int size = Math.max(1, Math.round(PAUSE_BUTTON_SIZE * scale * settingPauseSize));
+        int right = settingPauseSide == 0 && !arena.flying() ? (int) (safeInsetLeft + cornerMargin) + size : (int) (screenWidth - safeInsetRight - cornerMargin);
         int top = (int) (systemBarTop + cornerMargin);
         pauseButtonRect.set(right - size, top, right, top + size);
 
@@ -18089,6 +21609,24 @@ class GameView extends View implements Choreographer.FrameCallback {
     private Rect pauseSure;
     private long pauseSureUntil;
     private float pauseClock;
+
+    private boolean countResume() {
+        if (settingResumeCount <= 0 || filmMode || !isPaused || gameState != GameState.PLAYING) return false;
+        if (resumeLeft <= 0f) {
+            resumeLeft = settingResumeCount;
+            playExtra(Sounds.COUNT, 0.6f);
+        }
+        invalidate();
+        return true;
+    }
+
+    private void drawResumeCount(Canvas canvas) {
+        ensureBoardPaints();
+        float keep = boardAlpha, part = resumeLeft - (float) Math.floor(resumeLeft), unit = coinUnit(), grow = 1f + 0.35f * Math.max(0f, part - 0.72f) / 0.28f;
+        boardAlpha = clamp01(part * 5f + 0.25f);
+        outlinedText(canvas, String.valueOf((int) Math.ceil(resumeLeft)), screenWidth / 2f, playAreaCenterY() + 18f * unit * grow, 54f * unit * grow, 0xFFFFE27A, Paint.Align.CENTER, 0f);
+        boardAlpha = keep;
+    }
 
     private void drawPauseOverlay(Canvas canvas) {
         ensureBoardPaints();
@@ -18190,6 +21728,7 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private void pauseAction(Rect button) {
         if (button == pauseResumeRect) {
+            if (countResume()) return;
             resumeFromPause();
             handleGameplayTap();
             return;
@@ -18274,6 +21813,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
         if (!filmMode && !boardOpen && !nameOverlayOpen) {
             drawCoinButton(canvas);
+            arena.drawButton(canvas);
             drawTwistChip(canvas, true);
         } else {
             coinButtonRect.setEmpty();
@@ -18495,6 +22035,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             drawButton(canvas, playButtonBitmap, restartBtnDestRect, okBtnProgress * (pressOffsetY * scaleCorrection), pixelPaint);
         }
 
+        drawOverHome(canvas);
         if (settingsButtonBitmap != null && gameOverSettingsAnimProgress > 0) {
             layoutSettingsButton();
             if (!settingHideSettingsIcon) {
@@ -18503,6 +22044,48 @@ class GameView extends View implements Choreographer.FrameCallback {
             }
         }
     }
+
+    private static final String[] HOUSE = {".....oo.....", "....orro....", "...orrrro...", "..orrrrrro..", ".orrrrrrrro.", "orrrrrrrrrro", "oowwwwwwwwoo", ".owwoooowwo.", ".owwobbowwo.", ".owwobbowwo.", ".oooooooooo."};
+
+    private void drawHouse(Canvas canvas, float x, float y, float pixel, float alpha) {
+        for (int row = 0; row < HOUSE.length; row++) {
+            for (int from = 0; from < 12; ) {
+                char ink = HOUSE[row].charAt(from);
+                int to = from + 1;
+                while (to < 12 && HOUSE[row].charAt(to) == ink) to++;
+                if (ink != '.') {
+                    boardPaint.setColor(scaleAlpha(ink == 'o' ? BOARD_DARK : ink == 'r' ? BOARD_ORANGE : ink == 'b' ? 0xFF4AA8E8 : 0xFFFFF7E8, alpha));
+                    canvas.drawRect(x + (from - 6f) * pixel, y + (row - 5.5f) * pixel, x + (to - 6f) * pixel, y + (row - 4.5f) * pixel, boardPaint);
+                }
+                from = to;
+            }
+        }
+    }
+
+    private void drawOverHome(Canvas canvas) {
+        if (!settingHomeButton || filmMode || gameState != GameState.PANEL_SLIDING || gameOverSettingsAnimProgress <= 0f) {
+            overHomeRect.setEmpty();
+            return;
+        }
+        ensureBoardPaints();
+        float height = settingsButtonBitmap != null ? settingsButtonBitmap.getHeight() : 28f * scale, unit = height / 28f;
+        boardTextPaint.setTextSize(height * 0.5f);
+        float width = height * 1.3f + boardTextPaint.measureText("HOME") + height * 0.42f, x = safeInsetLeft + cornerMargin, y = systemBarTop + cornerMargin;
+        overHomeRect.set((int) x, (int) y, (int) (x + width), (int) (y + height));
+        overHomePress += ((pressedButtonRect == overHomeRect ? 1f : 0f) - overHomePress) * 0.35f;
+        float drop = overHomePress * 2f * unit, keep = boardAlpha, middle = overHomeRect.exactCenterY() + drop;
+        boardAlpha = 1f;
+        canvas.save();
+        float grow = (float) Math.sin(gameOverSettingsAnimProgress * Math.PI / 2);
+        canvas.scale(Math.max(0.01f, grow), Math.max(0.01f, grow), overHomeRect.exactCenterX(), overHomeRect.exactCenterY());
+        drawPill(canvas, overHomeRect.left, overHomeRect.top, overHomeRect.right, overHomeRect.bottom, unit, drop);
+        drawHouse(canvas, x + height * 0.76f, middle - unit * 0.5f, Math.max(1f, (float) Math.floor(height * 0.055f)), 1f);
+        boardText(canvas, "HOME", x + height * 1.3f, middle + height * 0.17f, height * 0.5f, BOARD_ORANGE, Paint.Align.LEFT, 0f);
+        canvas.restore();
+        boardAlpha = keep;
+    }
+
+    private float overHomePress;
 
     private int splitDigits(int number) {
         int remaining = Math.max(0, number);
@@ -18614,7 +22197,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             picture(canvas, tutorialBitmap, null, readyDestRect, readyPaint, 0f);
         }
         if (gameState != GameState.PLAYING && settingShowScore) {
-            drawScoreWithImages(canvas, 0, screenWidth / 2, (int) scoreCenterY, readyPaint);
+            drawRoundScore(canvas, 0, readyPaint);
         }
     }
 
@@ -18650,6 +22233,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         if (setup.open()) return setup.touch(event);
         if (reveal.open()) return reveal.touch(event);
         if (nameOverlayOpen) return true;
+        if (arena.touch(event)) return true;
+        if (studio.touch(event)) return true;
         if (coinOpen) {
             if (action == MotionEvent.ACTION_DOWN && isSecondaryClick(event)) {
                 secondaryClickHeld = true;
@@ -18747,7 +22332,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                 || boardYouRect.contains(x, y);
         if (gameState == GameState.HOME) {
             return playButtonRect.contains(x, y) || scoreButtonRect.contains(x, y)
-                    || rateButtonRect.contains(x, y) || settingsButtonRect.contains(x, y) || coinButtonRect.contains(x, y)
+                    || rateButtonRect.contains(x, y) || settingsButtonRect.contains(x, y) || coinButtonRect.contains(x, y) || versusRect.contains(x, y)
                     || twistChipRect.contains(x, y) || updateButtonRect.contains(x, y);
         }
         if (gameState == GameState.PANEL_SLIDING) {
@@ -18755,7 +22340,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             boolean counted = displayedScore == score;
             return (counted && playButtonRect.contains(x, y))
                     || (counted && settingClassicMenuEnabled && scoreButtonRect.contains(x, y))
-                    || (isGameOverIconAnimationDone && settingsButtonRect.contains(x, y)) || twistChipRect.contains(x, y);
+                    || (isGameOverIconAnimationDone && (settingsButtonRect.contains(x, y) || overHomeRect.contains(x, y))) || twistChipRect.contains(x, y);
         }
         if (gameState == GameState.PLAYING) {
             if (isPaused) return pauseResumeRect.contains(x, y) || pauseAgainRect.contains(x, y) || pauseHomeRect.contains(x, y) || pauseSoundRect.contains(x, y);
@@ -18779,7 +22364,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     }
 
     boolean onGameKey(int keyCode, KeyEvent event, boolean down) {
-        if (setup.open() || reveal.open()) return true;
+        if (setup.open() || reveal.open() || arena.open() || studio.open()) return true;
         if (!isReady || !settingKeyboardEnabled || keyCode == KeyEvent.KEYCODE_UNKNOWN || event == null || nameOverlayOpen) return false;
         boolean running = gameState == GameState.PLAYING;
         boolean flapKey = keyCode == keyFlap || keyCode == keyFlapAlt || keyCode == KeyEvent.KEYCODE_BUTTON_A
@@ -18829,9 +22414,16 @@ class GameView extends View implements Choreographer.FrameCallback {
             return true;
         }
         if (boardCard != null) {
-            if (fresh && selects && !cardEditRect.isEmpty() && !boardCardClosing) {
-                closeBoardCard();
-                askBio();
+            if (boardCardClosing) return true;
+            if (dx != 0 && !cardEditRect.isEmpty() && !skinReportRect.isEmpty()) {
+                if (cardSecond != dx > 0) feel(Feel.TICK);
+                cardSecond = dx > 0;
+                menuKeys = true;
+                invalidate();
+            } else if (fresh && selects && !skinReportRect.isEmpty() && (cardSecond || cardEditRect.isEmpty())) {
+                reportSkin();
+            } else if (fresh && selects && !cardEditRect.isEmpty()) {
+                cardAction();
             } else if (fresh && (escape || selects)) {
                 closeBoardCard();
             }
@@ -19028,7 +22620,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         boolean bound = keyCode == keyFlap || keyCode == keyFlapAlt || keyCode == keyPlay;
         boolean selects = bound || keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
                 || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || keyCode == KeyEvent.KEYCODE_BUTTON_A;
-        if (moves && !menuKeys && bound) return false;
+        if (moves && !menuKeys && bound && !bigDisplay && gameState != GameState.HOME) return false;
         if (!down) return keyCode == keyButtonCode && pressedButtonRect != null ? keyUp(keyCode, false) : moves && !bound;
         if (!moves && !(selects && menuKeys)) return false;
         if (keyButtonCode != KeyEvent.KEYCODE_UNKNOWN || (!moves && event.getRepeatCount() > 0)) return true;
@@ -19078,6 +22670,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             count = addMenuTarget(count, rateButtonRect);
             if (gear) count = addMenuTarget(count, settingsButtonRect);
             count = addMenuTarget(count, coinButtonRect);
+            count = addMenuTarget(count, versusRect);
             count = addMenuTarget(count, twistChipRect);
             count = addMenuTarget(count, updateButtonRect);
         } else if (gameState == GameState.PANEL_SLIDING && gameOverElementsY == gameOverElementsTargetY && !isRestarting) {
@@ -19085,6 +22678,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (counted) count = addMenuTarget(count, playButtonRect);
             if (counted && settingClassicMenuEnabled) count = addMenuTarget(count, scoreButtonRect);
             if (gear && isGameOverIconAnimationDone) count = addMenuTarget(count, settingsButtonRect);
+            if (isGameOverIconAnimationDone) count = addMenuTarget(count, overHomeRect);
             count = addMenuTarget(count, twistChipRect);
         }
         return count;
@@ -19215,6 +22809,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
         if (gameState == GameState.PLAYING && isPaused) {
             if (!flapKey && !playKey) return false;
+            if (countResume()) return true;
             resumeFromPause();
             if (flapKey) {
                 holdKey(keyCode, true);
@@ -19263,12 +22858,17 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private void togglePause() {
         if (gameState != GameState.PLAYING) return;
-        if (isPaused) resumeFromPause();
-        else pauseGame();
+        if (isPaused && resumeLeft > 0f) resumeLeft = 0f;
+        else if (!isPaused) pauseGame();
+        else if (!countResume()) resumeFromPause();
         feel(Feel.PAUSE);
     }
 
     boolean pauseForBack() {
+        if (isPaused && resumeLeft > 0f) {
+            resumeLeft = 0f;
+            return true;
+        }
         if (filmMode || !isReady || gameState != GameState.PLAYING || isPaused) return false;
         pauseGame();
         feel(Feel.PAUSE);
@@ -19277,6 +22877,7 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private void resumeFromPause() {
         if (!isPaused) return;
+        resumeLeft = 0f;
         if (gameState == GameState.PLAYING) commitMark(MARK_RESUME);
         isPaused = false;
         trackPause();
@@ -19294,6 +22895,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             else if (rateButtonRect.contains(x, y)) pressedButtonRect = rateButtonRect;
             else if (settingsButtonRect.contains(x, y)) pressedButtonRect = settingsButtonRect;
             else if (coinButtonRect.contains(x, y)) pressedButtonRect = coinButtonRect;
+            else if (versusRect.contains(x, y)) pressedButtonRect = versusRect;
             else if (twistChipRect.contains(x, y)) pressedButtonRect = twistChipRect;
             else if (updateButtonRect.contains(x, y)) pressedButtonRect = updateButtonRect;
         } else if (gameState == GameState.PANEL_SLIDING) {
@@ -19303,9 +22905,12 @@ class GameView extends View implements Choreographer.FrameCallback {
                 if (displayedScore == score && playButtonRect.contains(x, y)) pressedButtonRect = playButtonRect;
                 else if (displayedScore == score && settingClassicMenuEnabled && scoreButtonRect.contains(x, y)) pressedButtonRect = scoreButtonRect;
                 if (isGameOverIconAnimationDone && settingsButtonRect.contains(x, y)) pressedButtonRect = settingsButtonRect;
+                else if (isGameOverIconAnimationDone && overHomeRect.contains(x, y)) pressedButtonRect = overHomeRect;
             }
         } else if (isPaused) {
+            if (resumeLeft > 0f) return;
             if (!pausePress(x, y)) {
+                if (countResume()) return;
                 resumeFromPause();
                 handleGameplayTap();
             }
@@ -19332,6 +22937,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         rateBtnTarget = (pressedButtonRect == rateButtonRect) ? 1f : 0f;
         settingsBtnTarget = (pressedButtonRect == settingsButtonRect && onHome) ? 1f : 0f;
         coinBtnTarget = (pressedButtonRect == coinButtonRect && onHome) ? 1f : 0f;
+        versusTarget = (pressedButtonRect == versusRect && onHome) ? 1f : 0f;
         updateBtnTarget = (pressedButtonRect == updateButtonRect && onHome) ? 1f : 0f;
         okBtnTarget = (pressedButtonRect == playButtonRect && onPanel) ? 1f : 0f;
         gameOverSettingsBtnTarget = (pressedButtonRect == settingsButtonRect && onPanel) ? 1f : 0f;
@@ -19341,10 +22947,11 @@ class GameView extends View implements Choreographer.FrameCallback {
     }
 
     private void handleGameplayTap() {
-        if (isPaused) return;
+        if (isPaused || arena.holdsTap()) return;
         boolean playerFlaps = !settingJetpackModeEnabled && !settingAutopilotEnabled;
         if (gameState == GameState.WAITING) {
             gameState = GameState.PLAYING;
+            scenePlayed = true;
             roundStartClock = clock;
             roundFlaps = 0;
             roundGoldenPoints = 0;
@@ -19377,8 +22984,13 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private void pauseGame() {
         if (gameState != GameState.PLAYING) return;
+        if (arena.flying()) {
+            arena.askLeave();
+            return;
+        }
         if (!isPaused) commitMark(MARK_PAUSE);
         isPaused = true;
+        resumeLeft = 0f;
         trackPause();
         pauseFade = 0f;
         pauseSure = null;
@@ -19416,6 +23028,8 @@ class GameView extends View implements Choreographer.FrameCallback {
                 } else if (button == coinButtonRect) {
                     openCoins();
                     if (boardHost != null) boardHost.boardVisible(true);
+                } else if (button == versusRect) {
+                    arena.enter();
                 } else if (button == twistChipRect) {
                     endTwist(true);
                 } else if (button == updateButtonRect) {
@@ -19425,6 +23039,10 @@ class GameView extends View implements Choreographer.FrameCallback {
                 playSound(soundSwooshing);
                 if (button == twistChipRect) {
                     endTwist(true);
+                } else if (button == overHomeRect) {
+                    returnHoldSec = 0f;
+                    returningHome = true;
+                    isRestarting = true;
                 } else if (button == playButtonRect) {
                     isRestarting = true;
                 } else if (button == scoreButtonRect) {
@@ -19454,6 +23072,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         rateBtnTarget = 0f;
         settingsBtnTarget = 0f;
         coinBtnTarget = 0f;
+        versusTarget = 0f;
         updateBtnTarget = 0f;
         okBtnTarget = 0f;
         gameOverSettingsBtnTarget = 0f;
@@ -19503,13 +23122,26 @@ class GameView extends View implements Choreographer.FrameCallback {
                 .setUsage(AudioAttributes.USAGE_GAME)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build();
-        soundPool = new SoundPool.Builder().setMaxStreams(10).setAudioAttributes(attributes).build();
-        soundWing = soundPool.load(getContext(), R.raw.wing, 1);
-        soundPoint = soundPool.load(getContext(), R.raw.point, 1);
-        soundHit = soundPool.load(getContext(), R.raw.hit, 1);
-        soundDie = soundPool.load(getContext(), R.raw.die, 1);
-        soundSwooshing = soundPool.load(getContext(), R.raw.swooshing, 1);
-        soundThunder = soundPool.load(getContext(), R.raw.thunder, 1);
+        final SoundPool[] pools = new SoundPool[POOL_STREAMS.length];
+        for (int i = 0; i < pools.length; i++) pools[i] = new SoundPool.Builder().setMaxStreams(POOL_STREAMS[i]).setAudioAttributes(attributes).build();
+        for (int i = 1; i < RAW_SOUNDS.length; i++) rawVoices[i] = pools[SOUND_POOLS[i]].load(getContext(), RAW_SOUNDS[i], 1);
+        for (int i = 0; i < Sounds.TOTAL; i++) extraVoices.set(i, 0);
+        soundPools = pools;
+        final Context app = getContext().getApplicationContext() == null ? getContext() : getContext().getApplicationContext();
+        Thread maker = new Thread(() -> {
+            for (int i = 0; i < Sounds.TOTAL; i++) {
+                if (soundPools != pools) return;
+                File file = Sounds.file(app, i);
+                if (file == null) continue;
+                try {
+                    int voice = pools[3].load(file.getPath(), 1);
+                    if (soundPools == pools) extraVoices.set(i, voice);
+                } catch (RuntimeException ignored) {
+                }
+            }
+        }, "sound maker");
+        maker.setPriority(Thread.MIN_PRIORITY);
+        maker.start();
         soundExecutor = Executors.newSingleThreadExecutor();
         weatherSound = new WeatherSound(getContext());
     }
@@ -19519,10 +23151,9 @@ class GameView extends View implements Choreographer.FrameCallback {
             soundExecutor.shutdownNow();
             soundExecutor = null;
         }
-        if (soundPool != null) {
-            soundPool.release();
-            soundPool = null;
-        }
+        SoundPool[] pools = soundPools;
+        soundPools = null;
+        if (pools != null) for (SoundPool pool : pools) pool.release();
         if (weatherSound != null) {
             weatherSound.release();
             weatherSound = null;
@@ -19534,14 +23165,14 @@ class GameView extends View implements Choreographer.FrameCallback {
         boolean audible = settingSoundEnabled && (filmMode ? filmAudible || filmSink != null : hostResumed) && inRound;
         if (filmMode && filmSink != null) {
             float level = Math.max(0, Math.min(100, settingWeatherVolume)) / 100f;
-            filmSink.loop(R.raw.rain, audible && (settingWeatherEffect == WEATHER_RAIN || settingWeatherEffect == WEATHER_STORM), filmTime, level);
-            filmSink.loop(R.raw.storm_backtrack, audible && settingWeatherEffect == WEATHER_STORM, filmTime, level);
+            filmSink.loop(R.raw.rain, audible && (skyWeather == WEATHER_RAIN || skyWeather == WEATHER_STORM), filmTime, level);
+            filmSink.loop(R.raw.storm_backtrack, audible && skyWeather == WEATHER_STORM, filmTime, level);
             return;
         }
         boolean heard = settingSoundEnabled && (filmMode ? audible : hostResumed) && !isPaused;
         float volume = Math.max(0, Math.min(100, settingWeatherVolume)) / 100f * (inRound ? 1f : 0.4f);
-        rainGoal = heard && (settingWeatherEffect == WEATHER_RAIN || settingWeatherEffect == WEATHER_STORM) ? volume * (settingWeatherEffect == WEATHER_STORM ? 1f : 0.85f) : 0f;
-        stormGoal = heard && settingWeatherEffect == WEATHER_STORM ? volume : 0f;
+        rainGoal = heard && (skyWeather == WEATHER_RAIN || skyWeather == WEATHER_STORM) ? volume * (skyWeather == WEATHER_STORM ? 1f : 0.85f) : 0f;
+        stormGoal = heard && skyWeather == WEATHER_STORM ? volume : 0f;
         if (filmMode) {
             rainLevel = rainGoal;
             stormLevel = stormGoal;
@@ -19582,14 +23213,66 @@ class GameView extends View implements Choreographer.FrameCallback {
     }
 
     private int rawSound(int soundId) {
-        if (soundId == 0) return 0;
-        if (soundId == soundWing) return R.raw.wing;
-        if (soundId == soundPoint) return R.raw.point;
-        if (soundId == soundHit) return R.raw.hit;
-        if (soundId == soundDie) return R.raw.die;
-        if (soundId == soundSwooshing) return R.raw.swooshing;
-        if (soundId == soundThunder) return R.raw.thunder;
-        return 0;
+        return soundId > 0 && soundId < RAW_SOUNDS.length ? RAW_SOUNDS[soundId] : 0;
+    }
+
+    private void playExtra(int kind, float loud) {
+        playExtra(kind, loud, 0);
+    }
+
+    private void playExtra(int kind, float loud, int instead) {
+        if (kind < 0 || kind >= Sounds.TOTAL || !settingSoundEnabled) return;
+        if (!settingExtraSounds) {
+            if (instead != 0) playSound(instead);
+            return;
+        }
+        final float volume = Math.max(0, Math.min(100, settingSoundVolume)) / 100f * Math.max(0, Math.min(100, settingExtraVolume)) / 100f * loud;
+        if (volume <= 0f) return;
+        if (filmMode && filmSink != null) {
+            filmSink.sound(-kind - 1, filmTime, volume);
+            return;
+        }
+        if (!(filmMode ? filmAudible : hostResumed)) return;
+        final int voice = extraVoices.get(kind);
+        final SoundPool[] pools = soundPools;
+        final ExecutorService executor = soundExecutor;
+        if (voice == 0) {
+            if (instead != 0) playSound(instead);
+            return;
+        }
+        if (pools == null || executor == null || executor.isShutdown()) return;
+        executor.execute(() -> pools[3].play(voice, volume, volume, 1, 0, 1f));
+    }
+
+    private boolean menusShown() {
+        return !filmMode && (coinOpen || boardOpen || nameOverlayOpen || arena.open() || setup.open() || reveal.open() || studio.open());
+    }
+
+    private void menuSound(int kind) {
+        if (!settingExtraSounds || !menusShown()) return;
+        switch (kind) {
+            case Feel.TICK: {
+                long now = SystemClock.uptimeMillis();
+                if (now - tickSoundAt < 45L) return;
+                tickSoundAt = now;
+                playExtra(Sounds.TICK, 0.5f);
+                break;
+            }
+            case Feel.BUTTON:
+                playExtra(Sounds.TAP, 0.7f);
+                break;
+            case Feel.TOGGLE:
+                playExtra(Sounds.FLICK, 0.7f);
+                break;
+            case Feel.CONFIRM:
+                playExtra(Sounds.YES, 0.7f);
+                break;
+            case Feel.REJECT:
+                playExtra(Sounds.NO, 0.6f);
+                break;
+            default:
+                break;
+        }
     }
 
     private void playThunder(final float near, final float pitch) {
@@ -19597,21 +23280,26 @@ class GameView extends View implements Choreographer.FrameCallback {
             playSound(soundThunder);
             return;
         }
-        final SoundPool pool = soundPool;
+        final SoundPool[] pools = soundPools;
         final ExecutorService executor = soundExecutor;
-        if (!settingSoundEnabled || !hostResumed || soundThunder == 0 || pool == null || executor == null || executor.isShutdown()) return;
-        final float volume = Math.max(0, Math.min(100, Math.max(settingWeatherVolume, settingSoundVolume))) / 100f * near;
+        if (!settingSoundEnabled || !hostResumed || pools == null || executor == null || executor.isShutdown()) return;
+        final float volume = Math.max(0, Math.min(100, Math.max(settingWeatherVolume, settingSoundVolume))) / 100f * near * 0.85f;
         if (volume <= 0f) return;
         float side = Math.max(-1f, Math.min(1f, weatherSystem.strikeX() / Math.max(1f, screenWidth) * 2f - 1f));
         final float left = volume * (side > 0f ? 1f - 0.55f * side : 1f), right = volume * (side < 0f ? 1f + 0.55f * side : 1f);
-        final int sound = soundThunder;
-        executor.execute(() -> pool.play(sound, left, right, 1, 0, pitch));
+        final int voice = rawVoices[soundThunder];
+        executor.execute(() -> pools[SOUND_POOLS[soundThunder]].play(voice, left, right, 0, 0, pitch));
+    }
+
+    private float loudness(int soundId) {
+        int part = soundId == soundWing ? settingFlapVolume : soundId == soundPoint ? settingPointVolume : soundId == soundHit || soundId == soundDie ? settingCrashVolume : 100;
+        return Math.max(0, Math.min(100, settingSoundVolume)) / 100f * Math.max(0, Math.min(100, part)) / 100f;
     }
 
     private void playSound(final int soundId) {
         if (filmMode) {
             if (!settingSoundEnabled) return;
-            float level = Math.max(0, Math.min(100, settingSoundVolume)) / 100f;
+            float level = loudness(soundId);
             if (filmSink != null) {
                 int raw = rawSound(soundId);
                 if (raw != 0 && level > 0f) filmSink.sound(raw, filmTime, level);
@@ -19619,13 +23307,14 @@ class GameView extends View implements Choreographer.FrameCallback {
             }
             if (!filmAudible) return;
         }
-        final SoundPool pool = soundPool;
+        final SoundPool[] pools = soundPools;
         final ExecutorService executor = soundExecutor;
-        if (!settingSoundEnabled || !(filmMode ? filmAudible : hostResumed) || soundId == 0) return;
-        if (pool == null || executor == null || executor.isShutdown()) return;
-        final float volume = Math.max(0, Math.min(100, settingSoundVolume)) / 100f;
+        if (!settingSoundEnabled || !(filmMode ? filmAudible : hostResumed) || soundId <= 0 || soundId >= RAW_SOUNDS.length) return;
+        if (pools == null || executor == null || executor.isShutdown()) return;
+        final float volume = loudness(soundId);
         if (volume <= 0f) return;
-        executor.execute(() -> pool.play(soundId, volume, volume, 0, 0, 1));
+        final int voice = rawVoices[soundId], rank = soundId == soundWing ? 0 : 2;
+        executor.execute(() -> pools[SOUND_POOLS[soundId]].play(voice, volume, volume, rank, 0, 1f));
     }
 
     public void resume() {
@@ -19657,11 +23346,13 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     void focusLost() {
         releaseHeldInput();
+        if (arena.flying()) return;
         if (!filmMode && settingAutoPauseEnabled && gameState == GameState.PLAYING && !isPaused) pauseGame();
     }
 
     public void pause() {
         hostResumed = false;
+        arena.away();
         releaseHeldInput();
         if (settingAutoPauseEnabled) pauseGame();
         cancelButtonPress();
@@ -19721,11 +23412,13 @@ class GameView extends View implements Choreographer.FrameCallback {
         } else {
             frameCreditNanos = 0;
         }
+        if (light != null && !filmMode && frameTimeNanos - lastFrameTimeNanos < LightLook.stride) return;
         float deltaTime = (frameTimeNanos - lastFrameTimeNanos) / 1_000_000_000.0f;
         lastFrameTimeNanos = frameTimeNanos;
         if (deltaTime <= 0) return;
         litFade = light != null && light.lit() ? Math.max(0f, litFade - deltaTime * 4f) : litFade;
-        if (light == null) litFade = 0f;
+        if (light == null) litFade = plainFade = 0f;
+        else if (light.lit()) plainFade = Math.max(0f, plainFade - Math.min(deltaTime, 0.05f) * 1.8f);
         float settle = (float) Math.exp(-deltaTime * 26f);
         slipX *= settle;
         slipY *= settle;
@@ -19736,6 +23429,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             roundActiveSeconds += deltaTime;
             if (replayLive) {
                 heartbeatTimer += deltaTime;
+                if (sessionKind != 0 && roundActiveSeconds >= SESSION_AFTER_SEC) beginSession();
                 if (heartbeatTimer >= HEARTBEAT_SEC) commitMark(MARK_PLAY);
             }
             checkSeals();
@@ -19921,6 +23615,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         private float lightningIntensity = 0f;
         private int boltSerial;
         private boolean heavyRain = false;
+        float show = 1f;
         private int width, height;
         private float fx = 1.0f;
 
@@ -20095,7 +23790,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (weatherType == WEATHER_SNOW) {
                 for (int i = 0; i < PARTICLES_PER_LAYER; i++) {
                     WeatherParticle p = particles[i];
-                    snowPaint.setAlpha(Math.min(255, (int) (180 * p.z)));
+                    snowPaint.setAlpha((int) (show * Math.min(255, (int) (180 * p.z))));
                     canvas.drawCircle(p.x, p.y, p.size, snowPaint);
                 }
                 return;
@@ -20116,7 +23811,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                     }
                 }
                 float bandDepth = particles[first].bandDepth;
-                rainPaint.setAlpha(Math.min(255, (int) (160 * bandDepth)));
+                rainPaint.setAlpha((int) (show * Math.min(255, (int) (160 * bandDepth))));
                 rainPaint.setStrokeWidth(2.5f * bandDepth * fx);
                 canvas.drawLines(rainLines, 0, count, rainPaint);
             }
@@ -20132,6 +23827,8 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         void drawLightingOverlay(Canvas canvas) {
             float overscan = Math.max(width, height) * 0.25f;
+            stormVignettePaint.setAlpha((int) (255 * show));
+            snowVignettePaint.setAlpha((int) (255 * show));
             if (weatherType == WEATHER_STORM) {
                 canvas.drawRect(-overscan, -overscan, width + overscan, height + overscan, stormVignettePaint);
             } else if (weatherType == WEATHER_SNOW) {
@@ -20332,6 +24029,170 @@ class GameView extends View implements Choreographer.FrameCallback {
     }
 }
 
+final class Sounds {
+    static final int RATE = 22050, VERSION = 1;
+    static final int TAP = 0, TICK = 1, FLICK = 2, YES = 3, NO = 4, OPEN = 5, CLOSE = 6, COINS = 7, BUY = 8, WEAR = 9, UNLOCK = 10, MEDAL = 11, BEST = 12, GOLD = 13,
+            COUNT = 14, GO = 15, OUT = 16, WIN = 17, LOSE = 18, JOIN = 19, MESSAGE = 20, INVITE = 21, PAUSE = 22, BOING = 23, IGNITE = 24, LAUNCH = 25, FIREWORK = 26,
+            CONFETTI = 27, SPLASH = 28, BUBBLES = 29, TWINKLE = 30, BOOM = 31, WARP = 32, RUSTLE = 33, POPS = 34, GLASS = 35, WHOOM = 36, ZAP = 37, BLIPS = 38, WIND = 39,
+            FREEZE = 40, SPLAT = 41, FEATHERS = 42, PUFF = 43, TINK = 44, SPARK = 45, DING = 46, BLOOP = 47, POP = 48, JET = 49, CRACKLE = 50, DRIP = 51, BLIP = 52,
+            NOTE = 53, PAINT = 58, THUD = 59, SAVE = 60, SWIRL = 61;
+    static final int TOTAL = 62;
+    private static final String[] SPECS = {
+            "t 620 500 0 .05 .5;n 2600 900 0 .018 .25",
+            "s 1250 1150 0 .025 .28",
+            "t 640 640 0 .03 .45;t 900 900 .035 .05 .5",
+            "t 660 660 0 .07 .5;t 990 990 .07 .16 .55",
+            "q 210 190 0 .08 .35;q 160 140 .1 .13 .35",
+            "n 700 2600 0 .16 .25;t 420 420 .02 .06 .35;t 630 630 .08 .12 .4",
+            "n 2600 600 0 .14 .22;t 630 630 0 .06 .35;t 420 420 .06 .11 .38",
+            "b 1175 1175 0 .3 .4;b 1568 1568 .07 .34 .42;b 1975 1975 .15 .45 .4",
+            "b 1046 1046 0 .22 .38;b 1318 1318 .06 .22 .38;b 1568 1568 .12 .26 .4;b 2093 2093 .18 .5 .42;n 7000 5000 .18 .12 .16",
+            "n 1200 3200 0 .09 .3;t 480 760 .05 .1 .5",
+            "t 392 392 0 .13 .42;t 523 523 .13 .13 .44;t 659 659 .26 .13 .46;t 784 784 .39 .7 .5;t 523 523 .39 .7 .28;t 659 659 .39 .7 .28;b 1568 1568 .42 .8 .25;b 2093 2093 .54 .7 .2",
+            "b 1046 1046 0 .5 .5;b 1568 1568 .09 .6 .36",
+            "t 523 523 0 .09 .42;t 659 659 .09 .09 .42;t 784 784 .18 .09 .44;t 1046 1046 .27 .09 .46;t 1318 1318 .36 .42 .46;t 784 784 .36 .42 .26;b 2093 2093 .4 .6 .22",
+            "b 1568 1568 0 .2 .34;b 1975 1975 .05 .2 .34;b 2637 2637 .1 .4 .32",
+            "q 523 523 0 .12 .38;t 523 523 0 .16 .3",
+            "q 1046 1046 0 .3 .34;t 1046 1046 0 .4 .36;t 1568 1568 .02 .34 .22",
+            "t 520 200 0 .28 .5;n 900 300 0 .1 .22",
+            "t 523 523 0 .12 .4;t 523 523 .14 .08 .4;t 659 659 .24 .12 .42;t 784 784 .37 .12 .44;t 1046 1046 .5 .24 .46;t 880 880 .76 .12 .42;t 1046 1046 .89 .8 .5;t 659 659 .89 .8 .28;t 784 784 .89 .8 .28;b 2093 2093 .92 .8 .2;b 2637 2637 1.04 .7 .16",
+            "t 440 440 0 .16 .42;t 392 392 .17 .16 .42;t 330 318 .34 .42 .44",
+            "t 523 523 0 .08 .42;t 784 784 .08 .18 .46",
+            "s 880 880 0 .05 .45;s 1175 1175 .06 .1 .45",
+            "b 784 784 0 .3 .4;b 1046 1046 .13 .3 .42;b 1318 1318 .26 .6 .44",
+            "t 700 700 0 .05 .42;t 520 520 .06 .09 .42",
+            "s 210 420 0 .09 .5;s 420 240 .09 .1 .5;s 240 330 .19 .09 .4;s 330 230 .28 .14 .3",
+            "n 500 2200 0 .3 .4;n 2200 900 .25 .15 .25",
+            "n 400 3800 0 .75 .5;s 180 900 0 .75 .3",
+            "s 700 1900 0 .16 .2;n 5000 700 .17 .5 .6;n 180 80 .17 .35 .7;b 2093 1800 .24 .4 .12;b 2637 2200 .3 .4 .12;b 3136 2600 .36 .4 .1",
+            "n 6000 1500 0 .07 .55;b 2093 2093 .04 .25 .22;b 2637 2637 .09 .25 .22;b 3136 3136 .14 .3 .2;n 7000 6000 .1 .25 .1",
+            "n 900 3600 0 .06 .5;n 3600 500 .05 .35 .5;s 500 900 .1 .06 .25;s 700 1200 .2 .06 .2;s 600 1000 .28 .05 .15",
+            "s 420 900 0 .06 .42;s 560 1200 .07 .06 .42;s 380 820 .15 .06 .4;s 700 1500 .22 .06 .36;s 500 1050 .31 .06 .32;s 820 1700 .38 .06 .26",
+            "b 1568 1568 0 .3 .3;b 2093 2093 .07 .3 .3;b 2637 2637 .14 .3 .28;b 2349 2349 .22 .34 .24;b 3136 3136 .3 .45 .22",
+            "n 3000 160 0 .75 .75;s 120 36 0 .55 .8;n 700 200 .1 .7 .4",
+            "s 640 60 0 .6 .5;s 646 70 0 .6 .3;n 2400 200 0 .55 .22;s 60 240 .6 .18 .3",
+            "n 3400 2400 0 .09 .32;n 4200 2600 .07 .1 .34;n 3000 2000 .16 .12 .3;n 3800 2200 .27 .14 .22",
+            "n 3000 900 0 .03 .55;n 3400 900 .07 .03 .5;n 2800 800 .12 .03 .55;n 3600 1000 .2 .03 .48;n 3000 900 .25 .03 .45;n 3300 900 .34 .03 .4;n 2900 800 .45 .03 .32",
+            "n 8000 4000 0 .09 .5;b 2960 2900 0 .3 .3;b 3730 3700 .03 .26 .26;b 4186 4100 .07 .3 .22;b 3322 3300 .12 .3 .2;b 4700 4600 .18 .24 .16",
+            "s 150 44 0 .5 .8;n 1400 140 0 .4 .45",
+            "q 1700 90 0 .1 .3;n 8000 2500 0 .13 .5;q 1300 70 .1 .09 .24;n 7000 1800 .1 .14 .36;n 2000 200 .16 .3 .3",
+            "q 1200 1200 0 .035 .3;q 900 900 .045 .035 .3;q 1050 1050 .09 .035 .3;q 700 700 .135 .035 .28;q 800 800 .18 .035 .26;q 520 520 .225 .05 .26",
+            "n 300 1100 0 .55 .34;n 1100 280 .5 .75 .34",
+            "b 3136 3100 0 .3 .22;b 2637 2600 .06 .3 .22;b 2093 2060 .12 .4 .22;n 7500 3000 0 .4 .2;b 1568 1540 .2 .5 .2",
+            "n 1600 350 0 .12 .6;s 260 90 0 .12 .5;n 1100 400 .1 .07 .3;n 900 350 .19 .06 .22",
+            "n 1500 700 0 .16 .35;n 1100 500 .1 .22 .25",
+            "n 1800 600 0 .08 .3",
+            "b 1975 1975 0 .16 .26",
+            "b 2349 2349 0 .12 .2;b 3136 3136 .04 .16 .18",
+            "b 1318 1318 0 .22 .3",
+            "s 360 820 0 .06 .4",
+            "n 3600 900 0 .035 .4;s 600 900 0 .035 .2",
+            "n 600 2400 0 .16 .4;s 140 240 0 .14 .25",
+            "n 7500 2500 0 .06 .35;q 900 120 0 .04 .16",
+            "s 1100 520 0 .05 .36;s 640 1100 .05 .05 .26",
+            "q 784 784 0 .04 .24",
+            "b 1046 1046 0 .24 .3",
+            "b 1175 1175 0 .24 .3",
+            "b 1318 1318 0 .24 .3",
+            "b 1568 1568 0 .24 .3",
+            "b 1760 1760 0 .24 .3",
+            "t 880 840 0 .03 .3",
+            "s 130 62 0 .16 .8;n 700 160 0 .09 .4",
+            "t 587 587 0 .08 .42;t 740 740 .08 .08 .42;t 880 880 .16 .26 .46",
+            "s 500 1300 0 .14 .26;s 700 1700 .06 .16 .2",
+    };
+    private static final int[] CRASHES = {FEATHERS, CONFETTI, COINS, OUT, SPLAT, TWINKLE, FIREWORK, BOOM, BUBBLES, WARP, COINS, SPLASH, RUSTLE, POPS, GLASS, WHOOM, ZAP, BLIPS, BLOOP, TWINKLE, WIND, FREEZE, SPLAT};
+    private static final int[] FLAPS = {PUFF, TINK, TINK, SPARK, TINK, NOTE, SPARK, DING, BLOOP, PUFF, PUFF, POP, JET, CRACKLE, SPARK, POP, DRIP, SWIRL, PUFF, SPARK, BLIP, PUFF};
+
+    private Sounds() {
+    }
+
+    static int crash(int effect) {
+        return effect >= 0 && effect < CRASHES.length ? CRASHES[effect] : -1;
+    }
+
+    static int flap(int effect, int count) {
+        int kind = effect >= 0 && effect < FLAPS.length ? FLAPS[effect] : -1;
+        return kind == NOTE ? NOTE + new int[] {0, 2, 3, 1, 4, 3, 2, 1}[(count & 0x7FFFFFFF) % 8] : kind;
+    }
+
+    static short[] make(int kind) {
+        String[] parts = SPECS[kind].split(";");
+        double[][] parsed = new double[parts.length][];
+        double longest = 0.0;
+        for (int i = 0; i < parts.length; i++) {
+            String[] words = parts[i].split(" ");
+            parsed[i] = new double[] {words[0].charAt(0), number(words[1]), number(words[2]), number(words[3]), number(words[4]), number(words[5])};
+            longest = Math.max(longest, parsed[i][3] + parsed[i][4]);
+        }
+        float[] mix = new float[(int) Math.ceil((longest + 0.02) * RATE)];
+        Random grain = new Random(7919L * (kind + 1));
+        for (double[] part : parsed) voice(mix, grain, (char) part[0], part[1], part[2], part[3], part[4], part[5]);
+        float loudest = 0.0001f;
+        for (float value : mix) loudest = Math.max(loudest, Math.abs(value));
+        float gain = loudest > 0.86f ? 0.86f / loudest : 1f;
+        short[] out = new short[mix.length];
+        for (int i = 0; i < out.length; i++) out[i] = (short) Math.round(mix[i] * gain * 32000f);
+        return out;
+    }
+
+    private static double number(String word) {
+        return Double.parseDouble(word.startsWith(".") ? "0" + word : word);
+    }
+
+    private static void voice(float[] mix, Random grain, char wave, double from, double to, double start, double length, double loud) {
+        int at = (int) (start * RATE), many = (int) (length * RATE);
+        double turn = 0.0, low = 0.0, lower = 0.0;
+        double rise = Math.min(0.006, length * 0.2) * RATE;
+        if (wave == 'n' && length > 0.4) rise = length * 0.18 * RATE;
+        for (int i = 0; i < many && at + i < mix.length; i++) {
+            double t = i / (double) many, tone = from * Math.pow(to / from, t), value;
+            turn += tone / RATE;
+            double angle = turn * 2.0 * Math.PI;
+            if (wave == 'n') {
+                double keep = 1.0 - Math.exp(-2.0 * Math.PI * Math.min(tone, RATE * 0.45) / RATE);
+                low += (grain.nextDouble() * 2.0 - 1.0 - low) * keep;
+                lower += (low - lower) * keep;
+                value = lower * Math.min(5.0, 1.3 / Math.sqrt(keep));
+            } else if (wave == 't') {
+                value = 0.86 * (Math.sin(angle) - Math.sin(angle * 3.0) / 9.0 + Math.sin(angle * 5.0) / 25.0);
+            } else if (wave == 'q') {
+                value = 0.72 * (Math.sin(angle) + Math.sin(angle * 3.0) / 3.0 + (tone * 5.0 < RATE * 0.45 ? Math.sin(angle * 5.0) / 5.0 : 0.0));
+            } else if (wave == 'b') {
+                double fade = Math.exp(-t * 6.0);
+                value = 0.8 * Math.sin(angle) + (tone * 2.76 < RATE * 0.45 ? 0.24 * fade * Math.sin(angle * 2.76) : 0.0) + (tone * 2.0 < RATE * 0.45 ? 0.12 * Math.sin(angle * 2.0) : 0.0);
+            } else {
+                value = Math.sin(angle);
+            }
+            double shape = Math.pow(1.0 - t, wave == 'b' ? 2.2 : 1.25) * Math.min(1.0, i / Math.max(1.0, rise));
+            mix[at + i] += (float) (value * shape * loud);
+        }
+    }
+
+    static byte[] wave(short[] sound) {
+        java.nio.ByteBuffer file = java.nio.ByteBuffer.allocate(44 + sound.length * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        file.put(new byte[] {'R', 'I', 'F', 'F'}).putInt(36 + sound.length * 2).put(new byte[] {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '}).putInt(16);
+        file.putShort((short) 1).putShort((short) 1).putInt(RATE).putInt(RATE * 2).putShort((short) 2).putShort((short) 16);
+        file.put(new byte[] {'d', 'a', 't', 'a'}).putInt(sound.length * 2);
+        for (short value : sound) file.putShort(value);
+        return file.array();
+    }
+
+    static java.io.File file(Context context, int kind) {
+        java.io.File folder = new java.io.File(context.getCacheDir(), "sounds" + VERSION);
+        java.io.File file = new java.io.File(folder, kind + ".wav");
+        if (file.length() > 44L) return file;
+        if (!folder.isDirectory() && !folder.mkdirs()) return null;
+        java.io.File half = new java.io.File(folder, kind + ".part");
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(half)) {
+            out.write(wave(make(kind)));
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+        return half.renameTo(file) ? file : null;
+    }
+}
+
 final class WeatherSound implements Runnable {
     static final int RAIN = 0, STORM = 1;
     static final float FADE = 2.4f;
@@ -20515,6 +24376,7 @@ class Pipe {
     static final class Kit {
         final Random random = new Random();
         float headWidth, headHeight, bodyWidth, bodyOffsetX;
+        boolean even;
 
         void size(float scale) {
             headWidth = UNSCALED_HEAD_WIDTH * scale;
@@ -20561,7 +24423,7 @@ class Pipe {
         if (availableRange <= 0) {
             this.topPipeY = (playAreaHeight / 2) + topOffset - pipeGap / 2;
         } else {
-            this.topPipeY = kit.random.nextInt(availableRange) + margin + topOffset;
+            this.topPipeY = (kit.even ? (int) (kit.random.nextFloat() * availableRange) : kit.random.nextInt(availableRange)) + margin + topOffset;
         }
         this.currentYOffset = 0;
     }
@@ -20698,6 +24560,23 @@ final class TypeBox extends FrameLayout {
         });
     }
 
+    void shape(boolean handle) {
+        int most = handle ? SettingsActivity.Leaderboard.HANDLE_MAX : SettingsActivity.Leaderboard.NAME_MAX;
+        field.setHint(handle ? "yourhandle" : SettingsActivity.bigScreen(getContext()) ? "Type a name" : "Tap to type a name");
+        field.setContentDescription(handle ? "Your handle" : "Leaderboard name");
+        InputFilter small = (source, start, end, dest, from, to) -> {
+            StringBuilder clean = new StringBuilder();
+            for (int i = start; i < end; i++) {
+                char c = Character.toLowerCase(source.charAt(i));
+                if (c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') clean.append(c);
+                else if (c == ' ' || c == '-' || c == '.') clean.append('_');
+            }
+            return clean.toString().contentEquals(source.subSequence(start, end)) ? null : clean;
+        };
+        InputFilter length = new InputFilter.LengthFilter(most);
+        field.setFilters(handle ? new InputFilter[] {small, length} : new InputFilter[] {length});
+    }
+
     void open(String text, Runnable changed, Runnable entered) {
         this.changed = null;
         this.entered = entered;
@@ -20801,6 +24680,8 @@ final class NamePanel extends FrameLayout {
     static final int NAME = 0;
     static final int BIO = 1;
     static final int CODE = 2;
+    static final int FRIEND = 3;
+    static final int ROOM = 4;
     private int kind;
 
     private final FrameLayout holder;
@@ -21143,15 +25024,15 @@ final class NamePanel extends FrameLayout {
     }
 
     private int most() {
-        return kind == BIO ? SettingsActivity.Leaderboard.BIO_MAX : kind == CODE ? 24 : SettingsActivity.Leaderboard.NAME_MAX;
+        return kind == BIO ? SettingsActivity.Leaderboard.BIO_MAX : kind == CODE ? 24 : kind == ROOM ? 5 : kind == FRIEND ? 17 : SettingsActivity.Leaderboard.NAME_MAX;
     }
 
     private void shape(int kind) {
         this.kind = kind;
-        field.setHint(kind == BIO ? "HI, I LIKE TO FLY" : kind == CODE ? "?" : "TYPE A NAME");
-        field.setContentDescription(kind == BIO ? "Your profile message" : kind == CODE ? "Code" : "Leaderboard name");
+        field.setHint(kind == BIO ? "HI, I LIKE TO FLY" : kind == CODE ? "?" : kind == ROOM ? "ROOM CODE" : kind == FRIEND ? "@HANDLE OR NAME" : "TYPE A NAME");
+        field.setContentDescription(kind == BIO ? "Your profile message" : kind == CODE ? "Code" : kind == ROOM ? "Room code" : kind == FRIEND ? "Player's handle or name" : "Leaderboard name");
         field.setInputType(InputType.TYPE_CLASS_TEXT | (kind == BIO ? InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-                : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | (kind == CODE ? InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS : InputType.TYPE_TEXT_VARIATION_PERSON_NAME)));
+                : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | (kind == CODE || kind == ROOM ? InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS : InputType.TYPE_TEXT_VARIATION_PERSON_NAME)));
         field.setFilters(new InputFilter[] {new InputFilter.LengthFilter(most())});
         random.setVisibility(kind == NAME ? VISIBLE : GONE);
     }
@@ -21166,8 +25047,8 @@ final class NamePanel extends FrameLayout {
         random.setEnabled(true);
         cancel.setEnabled(true);
         unit = -1f;
-        title.setText(kind == BIO ? "ABOUT YOU" : kind == CODE ? "SECRET CODE" : firstTime ? "CHOOSE A NAME" : "YOUR NAME");
-        message.setText(firstTime ? "Shown on the online leaderboard. Type your own or get a random one. Fair rounds post automatically. Your profile also shows your device, Android version and when you last played. Change any of that in Settings > Leaderboard."
+        title.setText(kind == BIO ? "ABOUT YOU" : kind == CODE ? "SECRET CODE" : kind == FRIEND ? "ADD A FRIEND" : kind == ROOM ? "JOIN A ROOM" : firstTime ? "CHOOSE A NAME" : "YOUR NAME");
+        message.setText(firstTime ? "Shown on the online leaderboard. Type your own or get a random one. Fair rounds post automatically. Your profile also shows your device, Android version and when you last played. Change any of that in Settings > Profile."
                 : kind == BIO ? "Players see this when they tap you on the leaderboard." : "");
         message.setVisibility(firstTime || kind == BIO ? VISIBLE : GONE);
         cancel.setVisibility(firstTime ? GONE : VISIBLE);
@@ -21242,7 +25123,8 @@ final class NamePanel extends FrameLayout {
     private String typedName() {
         String typed = field.getText() == null ? "" : field.getText().toString();
         if (kind == BIO) return SettingsActivity.Leaderboard.cleanBio(typed);
-        if (kind == CODE) return Secrets.tidy(typed);
+        if (kind == CODE || kind == ROOM) return Secrets.tidy(typed);
+        if (kind == FRIEND) return SettingsActivity.Leaderboard.cleanHandle(typed).isEmpty() ? "" : typed.trim();
         return SettingsActivity.Leaderboard.cleanName(field.getText() == null ? "" : field.getText().toString());
     }
 
@@ -21255,7 +25137,7 @@ final class NamePanel extends FrameLayout {
             note = "Use at least one letter or number";
             error = true;
         }
-        String shown = note != null ? note : kind == BIO ? "Keep it friendly. No links or phone numbers" : kind == CODE ? "" : HELP;
+        String shown = note != null ? note : kind == BIO ? "Keep it friendly. No links or phone numbers" : kind == CODE ? "" : kind == FRIEND ? "Type their @handle or their name" : kind == ROOM ? "Ask your friend for the code" : HELP;
         if (!shown.contentEquals(status.getText())) measureDirty = true;
         status.setText(shown);
         status.setTextColor(error ? ORANGE : good ? FREE : 0xB3543847);
@@ -22004,7 +25886,7 @@ final class Shop {
         }
     }
 
-    static final Drop[] DROPS = {new Drop("h_comet", "COMET161", 50, 161)};
+    static final Drop[] DROPS = {new Drop("h_comet", "COMET161", 50, 161), new Drop("h_rocket", "ROCKET162", 75, 162)};
 
     static Drop drop(String claim) {
         for (Drop drop : DROPS) if (drop.claim.equals(claim)) return drop;
@@ -22507,6 +26389,7 @@ final class Shop {
             new Item("k_aurora", "Northern lights", 0, 0xFF3CF0A8, 0, 19, EARN_STREAK, 18),
             new Item("h_first", "First flight cap", 0, 0xFFE8A062, 0, 35, EARN_FIRST, 100),
             new Item("h_comet", "Comet captain", 0, 0xFF6A4AC0, 0, 76, EARN_FIRST, 50),
+            new Item("h_rocket", "Rocket ace", 0, 0xFFFF5046, 0, 77, EARN_FIRST, 75),
             new Item("n_lagoon", "Lagoon", 9500, 0xFF1FB5C8, 0xFF7CF0C0, 2),
             new Item("n_peach", "Peach fizz", 9000, 0xFFFFB08A, 0xFFFF6FA0, 12),
             new Item("n_copper", "Copper", 7000, 0xFFC8703C, 0xFFFFE0C0, 1),
@@ -22666,6 +26549,66 @@ final class Shop {
             new Item("s_ruby", "Ruby", 36000, 0xFFF03C5C, 0, 70),
             new Item("s_sapphire", "Sapphire", 36000, 0xFF3C7CF0, 0, 71),
             new Item("s_opal", "Opal", 48000, 0xFFE8DCFF, 0, 72),
+            new Item(CustomSkins.ID, "Make your own", 10000, 0xFF7CD8FC, 0, CustomSkins.EFFECT),
+            new Item("s_seagull", "Seagull", 4500, 0xFFDCE4EC, 0, 73),
+            new Item("s_canary", "Canary", 4000, 0xFFFFE84C, 0, 74),
+            new Item("s_duckling", "Duckling", 5000, 0xFFFFDC6A, 0, 75),
+            new Item("s_bluebird", "Bluebird", 6500, 0xFF4C8CE0, 0, 76),
+            new Item("s_kingfisher", "Kingfisher", 9500, 0xFF1C9CC8, 0, 77),
+            new Item("s_rooster", "Rooster", 8000, 0xFFD8602C, 0, 78),
+            new Item("s_barnowl", "Barn owl", 8500, 0xFFE8C490, 0, 79),
+            new Item("s_quail", "Quail", 5500, 0xFFB89468, 0, 80),
+            new Item("s_shark", "Shark", 10500, 0xFF6C84A0, 0, 81),
+            new Item("s_orca", "Orca", 12000, 0xFF1E1E2C, 0, 82),
+            new Item("s_clownfish", "Clownfish", 11500, 0xFFFF7A1E, 0, 83),
+            new Item("s_chameleon", "Chameleon", 15500, 0xFF6CD048, 0, 84),
+            new Item("s_crocodile", "Crocodile", 12500, 0xFF5C9440, 0, 85),
+            new Item("s_piglet", "Piglet", 6000, 0xFFFFB0C0, 0, 86),
+            new Item("s_lion", "Lion", 13500, 0xFFF0B048, 0, 87),
+            new Item("s_raccoon", "Raccoon", 10000, 0xFF8C92A4, 0, 88),
+            new Item("s_elephant", "Elephant", 9000, 0xFF9CA8B8, 0, 89),
+            new Item("s_avocado", "Avocado", 9500, 0xFF5C9C3C, 0, 90),
+            new Item("s_banana", "Banana", 7500, 0xFFFFDC3C, 0, 91),
+            new Item("s_cherry", "Cherry", 8000, 0xFFD81E3C, 0, 92),
+            new Item("s_blueice", "Ice lolly", 8500, 0xFFFF4C6C, 0, 93),
+            new Item("s_donut", "Donut", 12500, 0xFFFF8AB8, 0, 94),
+            new Item("s_sushi", "Sushi", 11500, 0xFFF8F4EC, 0, 95),
+            new Item("s_taxi", "Taxi", 14500, 0xFFFFC81E, 0, 96),
+            new Item("s_firetruck", "Fire truck", 15000, 0xFFD8242C, 0, 97),
+            new Item("s_basketball", "Basketball", 10500, 0xFFE87824, 0, 98),
+            new Item("s_bricks", "Brick wall", 9000, 0xFFC05438, 0, 99),
+            new Item("s_marble", "Marble", 21000, 0xFFECECF4, 0, 100),
+            new Item("s_bronze", "Bronze", 22000, 0xFFD08C4C, 0, 101),
+            new Item("s_chrome", "Chrome", 30000, 0xFFC0CCDC, 0, 102),
+            new Item("s_amethyst", "Amethyst", 37000, 0xFFA85CF0, 0, 103),
+            new Item("s_topaz", "Topaz", 37000, 0xFFFFB82C, 0, 104),
+            new Item("s_nebula", "Nebula", 39000, 0xFF5C1C6C, 0, 105),
+            new Item("s_moonglow", "Moonglow", 31000, 0xFF7C8CC8, 0, 106),
+            new Item("s_holo", "Hologram", 43000, 0xFFB8F0FF, 0, 107),
+            new Item("s_firefly", "Firefly", 20000, 0xFF141C0C, 0, 108),
+            new Item("s_suit", "Business suit", 26000, 0xFF34446C, 0, 109),
+            new Item("s_blacktie", "Black tie", 32000, 0xFF2A2A36, 0, 110),
+            new Item("s_office", "Office bird", 24000, 0xFF9CA4B4, 0, 111),
+            new Item("s_captain", "Airline captain", 34000, 0xFF24345C, 0, 112),
+            new Item("s_chefcoat", "Chef coat", 18000, 0xFFFFFFFF, 0, 113),
+            new Item("s_firecrew", "Firefighter", 27000, 0xFFD8B070, 0, 114),
+            new Item("s_doctor", "Doctor", 25000, 0xFFFFFFFF, 0, 115),
+            new Item("s_builder", "Builder", 17000, 0xFFE84C3C, 0, 116),
+            new Item("s_farmer", "Farmer", 16000, 0xFFE05048, 0, 117),
+            new Item("s_astronaut", "Astronaut", 38000, 0xFFF4F6FA, 0, 118),
+            new Item("s_scuba", "Scuba diver", 24000, 0xFF2C3444, 0, 119),
+            new Item("s_hoops", "Basketball jersey", 15000, 0xFF96684A, 0, 120),
+            new Item("s_soccer", "Soccer jersey", 15000, 0xFFF8F8FC, 0, 121),
+            new Item("s_hoodie", "Cozy hoodie", 14000, 0xFF7C6CD8, 0, 122),
+            new Item("s_jeanjacket", "Denim jacket", 19000, 0xFF5C8CC8, 0, 123),
+            new Item("s_beachshirt", "Beach shirt", 16000, 0xFF1CA8C8, 0, 124),
+            new Item("s_raincoat", "Raincoat", 17000, 0xFFFFD83C, 0, 125),
+            new Item("s_trench", "Trench coat", 29000, 0xFFC8A470, 0, 126),
+            new Item("s_painter", "Painter", 18000, 0xFFF4F0E8, 0, 127),
+            new Item("s_racedriver", "Race driver", 31000, 0xFFE8303C, 0, 128),
+            new Item("s_sweater", "Knit sweater", 20000, 0xFFB8503C, 0, 129),
+            new Item("s_pajamas", "Pajamas", 14000, 0xFFA8C8F8, 0, 130),
+            new Item("s_barista", "Barista", 17000, 0xFF3C3C48, 0, 131),
             new Item("h_miner", "Miner's lamp", 13500, 0xFFFF7A1F, 0, 46),
             new Item("h_hive", "Beehive", 15500, 0xFFFCE36A, 0, 47),
             new Item("h_fishbowl", "Fishbowl", 21000, 0xFF5CC8F0, 0, 48),
@@ -22799,17 +26742,12 @@ final class Shop {
             new Item("k_movie", "Old movie", 28500, 0xFF7C7C7C, 0, 53),
     };
 
-    private static int newest = Integer.MAX_VALUE;
-
     static {
-        for (int i = 0; i < ITEMS.length; i++) {
-            ITEMS[i].slot = i;
-            if (ITEMS[i].id.equals("n_teal")) newest = i;
-        }
+        for (int i = 0; i < ITEMS.length; i++) ITEMS[i].slot = i;
     }
 
     static boolean fresh(Item item) {
-        return item.slot >= newest;
+        return item.id.equals(DROPS[DROPS.length - 1].hat);
     }
 
     private Shop() {
@@ -22856,6 +26794,7 @@ final class Shop {
             List<Item> list = new ArrayList<>();
             for (Item item : ITEMS) if (item.kind == kind) list.add(item);
             java.util.Collections.sort(list, (a, b) -> Integer.compare(a.earned() ? Integer.MAX_VALUE : a.price, b.earned() ? Integer.MAX_VALUE : b.price));
+            for (int i = 1; i < list.size(); i++) if (list.get(i).id.equals(CustomSkins.ID)) list.add(0, list.remove(i));
             LISTS[kind] = java.util.Collections.unmodifiableList(list);
         }
         return (List<Item>) LISTS[kind];
@@ -22869,6 +26808,258 @@ final class Shop {
             if (item != null && item.kind == i) look[i] = item;
         }
         return look;
+    }
+}
+
+final class CustomSkins {
+    static final int EFFECT = 1000, LENGTH = 702, COLORS = 15, CELLS = BirdArt.WIDE * BirdArt.TALL;
+    static final String ID = "s_custom", KEY = "skinDesign", KEY_DIRTY = "skinDirty";
+    private static final List<String> OWNERS = new ArrayList<>();
+    private static final Map<String, String> DESIGNS = new HashMap<>();
+    private static final Map<String, Shop.Item> ITEMS = new HashMap<>();
+    private static final Map<Integer, Bitmap[]> ART = new HashMap<>();
+    private static final Set<String> WANTED = new HashSet<>(), HIDDEN = new HashSet<>();
+    static final String KEY_HIDDEN = "skinsHidden";
+    private static String sample;
+
+    static {
+        OWNERS.add("");
+    }
+
+    private CustomSkins() {
+    }
+
+    static boolean valid(String design) {
+        if (design == null || design.length() != LENGTH) return false;
+        for (int i = 0; i < LENGTH; i++) if (Character.digit(design.charAt(i), 16) < 0) return false;
+        return true;
+    }
+
+    static synchronized void put(String owner, String design) {
+        DESIGNS.put(owner, valid(design) && !HIDDEN.contains(owner) ? design : "");
+        WANTED.remove(owner);
+        int at = OWNERS.indexOf(owner);
+        if (at >= 0) ART.remove(EFFECT + at);
+    }
+
+    static synchronized void hide(String owner) {
+        if (owner.isEmpty()) return;
+        HIDDEN.add(owner);
+        put(owner, null);
+    }
+
+    static synchronized String hidden() {
+        StringBuilder all = new StringBuilder();
+        for (String owner : HIDDEN) all.append(all.length() == 0 ? "" : ",").append(owner);
+        return all.toString();
+    }
+
+    static synchronized boolean known(String owner) {
+        return DESIGNS.containsKey(owner);
+    }
+
+    static synchronized boolean waiting() {
+        return !WANTED.isEmpty();
+    }
+
+    static synchronized List<String> wanted() {
+        List<String> all = new ArrayList<>(WANTED);
+        WANTED.clear();
+        return all;
+    }
+
+    static synchronized Shop.Item item(String owner) {
+        Shop.Item base = Shop.item(ID);
+        if (owner == null || owner.isEmpty() || base == null) return base;
+        Shop.Item made = ITEMS.get(owner);
+        if (made != null) return made;
+        if (OWNERS.size() > 400) return base;
+        OWNERS.add(owner);
+        made = new Shop.Item(ID, base.name, base.price, base.color, base.second, EFFECT + OWNERS.size() - 1);
+        ITEMS.put(owner, made);
+        return made;
+    }
+
+    static Shop.Item[] dress(Shop.Item[] look, String owner) {
+        if (look != null && look[Shop.SKIN] != null && look[Shop.SKIN].id.equals(ID)) look[Shop.SKIN] = item(owner);
+        return look;
+    }
+
+    static synchronized Bitmap art(int effect, int frame) {
+        Bitmap[] frames = ART.get(effect);
+        if (frames == null) {
+            int at = effect - EFFECT;
+            if (at < 0 || at >= OWNERS.size()) return null;
+            String owner = OWNERS.get(at), design = DESIGNS.get(owner);
+            if (design == null && at > 0) {
+                WANTED.add(owner);
+                return BirdArt.skin(0, frame, 0);
+            }
+            if (design == null || design.isEmpty()) {
+                if (at > 0) return BirdArt.skin(0, frame, 0);
+                design = sample();
+            }
+            int[] cells = unpack(design);
+            frames = new Bitmap[3];
+            for (int i = 0; i < 3; i++) frames[i] = Pixels.make(Arrays.copyOfRange(cells, i * CELLS, (i + 1) * CELLS), BirdArt.WIDE, BirdArt.TALL);
+            ART.put(effect, frames);
+        }
+        return frames[Math.max(0, Math.min(2, frame))];
+    }
+
+    static String sample() {
+        if (sample == null) sample = pack(reduce(fromSkin(54), 8));
+        return sample;
+    }
+
+    static int[] fromSkin(int effect) {
+        int[] cells = new int[CELLS * 3];
+        for (int i = 0; i < 3; i++) System.arraycopy(BirdArt.cells(effect, i, 0), 0, cells, i * CELLS, CELLS);
+        return cells;
+    }
+
+    static int[] fromArt(Bitmap[] frames) {
+        int[] cells = new int[CELLS * 3];
+        for (int i = 0; i < 3; i++) frames[i].getPixels(cells, i * CELLS, BirdArt.WIDE, 0, 0, BirdArt.WIDE, BirdArt.TALL);
+        return mask(cells);
+    }
+
+    static int[] mask(int[] cells) {
+        for (int i = 0; i < cells.length; i++) {
+            boolean inside = BirdArt.code(i / CELLS, i % CELLS % BirdArt.WIDE, i % CELLS / BirdArt.WIDE) != '.';
+            cells[i] = !inside ? 0 : cells[i] | 0xFF000000;
+        }
+        return cells;
+    }
+
+    static int colors(int[] cells) {
+        Set<Integer> seen = new HashSet<>();
+        for (int color : cells) if (color != 0) seen.add(color);
+        return seen.size();
+    }
+
+    static int[] unpack(String design) {
+        int[] palette = new int[COLORS + 1], cells = new int[CELLS * 3];
+        for (int i = 0; i < COLORS; i++) palette[i + 1] = 0xFF000000 | Integer.parseInt(design.substring(i * 6, i * 6 + 6), 16);
+        for (int i = 0; i < cells.length; i++) {
+            int pick = Character.digit(design.charAt(COLORS * 6 + i), 16);
+            cells[i] = pick == 0 ? 0xFF533846 : palette[pick];
+        }
+        return mask(cells);
+    }
+
+    static String pack(int[] cells) {
+        int[] small = reduce(cells.clone(), COLORS);
+        List<Integer> palette = new ArrayList<>();
+        StringBuilder body = new StringBuilder();
+        for (int color : small) {
+            if (color == 0) {
+                body.append('0');
+                continue;
+            }
+            int at = palette.indexOf(color);
+            if (at < 0) {
+                at = palette.size();
+                palette.add(color);
+            }
+            body.append(Character.forDigit(at + 1, 16));
+        }
+        StringBuilder head = new StringBuilder();
+        for (int i = 0; i < COLORS; i++) head.append(String.format(Locale.US, "%06x", i < palette.size() ? palette.get(i) & 0xFFFFFF : 0));
+        return head.append(body).toString();
+    }
+
+    static int[] reduce(int[] cells, int most) {
+        for (int mask : new int[] {0xFFFFFFFF, 0xFFF8F8F8, 0xFFF0F0F0}) {
+            if (mask != 0xFFFFFFFF) for (int i = 0; i < cells.length; i++) if (cells[i] != 0) cells[i] &= mask;
+            if (colors(cells) <= 130) break;
+        }
+        Map<Integer, Integer> counts = new HashMap<>();
+        for (int color : cells) if (color != 0) counts.put(color, counts.containsKey(color) ? counts.get(color) + 1 : 1);
+        while (counts.size() > most) {
+            List<Integer> all = new ArrayList<>(counts.keySet());
+            int from = 0, to = 0;
+            double least = Double.MAX_VALUE;
+            for (int i = 0; i < all.size(); i++) {
+                for (int k = i + 1; k < all.size(); k++) {
+                    int a = all.get(i), b = all.get(k), dr = (a >> 16 & 255) - (b >> 16 & 255), dg = (a >> 8 & 255) - (b >> 8 & 255), db = (a & 255) - (b & 255);
+                    double cost = (dr * dr * 3.0 + dg * dg * 4.0 + db * db * 2.0) * Math.sqrt(Math.min(counts.get(a), counts.get(b)));
+                    if (cost < least) {
+                        least = cost;
+                        boolean more = counts.get(a) >= counts.get(b);
+                        from = more ? b : a;
+                        to = more ? a : b;
+                    }
+                }
+            }
+            counts.put(to, counts.get(to) + counts.remove(from));
+            for (int i = 0; i < cells.length; i++) if (cells[i] == from) cells[i] = to;
+        }
+        return cells;
+    }
+
+    static int[] fromPicture(Bitmap picture, int[] base) {
+        int wide = picture.getWidth(), tall = picture.getHeight();
+        if (wide < BirdArt.WIDE || tall < BirdArt.TALL) return null;
+        boolean three = tall / (float) wide > 1.35f;
+        float cell = three ? Math.min(wide / (float) BirdArt.WIDE, tall / (BirdArt.TALL * 3f)) : Math.min(wide / (float) BirdArt.WIDE, tall / (float) BirdArt.TALL);
+        float left = (wide - cell * BirdArt.WIDE) / 2f, top = (tall - cell * BirdArt.TALL * (three ? 3 : 1)) / 2f;
+        int[] cells = base.clone();
+        int reach = Math.max(1, Math.round(cell * 0.4f));
+        for (int frame = 0; frame < (three ? 3 : 1); frame++) {
+            for (int y = 0; y < BirdArt.TALL; y++) {
+                for (int x = 0; x < BirdArt.WIDE; x++) {
+                    int at = (three ? frame : 1) * CELLS + y * BirdArt.WIDE + x;
+                    if (BirdArt.code(at / CELLS, x, y) == '.') continue;
+                    int px = Math.round(left + (x + 0.5f) * cell - reach / 2f), py = Math.round(top + ((three ? frame * BirdArt.TALL : 0) + y + 0.5f) * cell - reach / 2f);
+                    long r = 0, g = 0, b = 0, seen = 0;
+                    for (int k = 0; k < 9; k++) {
+                        int sx = Math.max(0, Math.min(wide - 1, px + reach * (k % 3) / 3)), sy = Math.max(0, Math.min(tall - 1, py + reach * (k / 3) / 3)), color = picture.getPixel(sx, sy);
+                        if (color >>> 24 < 128) continue;
+                        r += color >> 16 & 255;
+                        g += color >> 8 & 255;
+                        b += color & 255;
+                        seen++;
+                    }
+                    if (seen > 0) cells[at] = 0xFF000000 | (int) (r / seen) << 16 | (int) (g / seen) << 8 | (int) (b / seen);
+                }
+            }
+        }
+        if (!three) spread(cells, 1);
+        return mask(reduce(cells, COLORS));
+    }
+
+    static void spread(int[] cells, int from) {
+        int[] source = Arrays.copyOfRange(cells, from * CELLS, (from + 1) * CELLS);
+        for (int frame = 0; frame < 3; frame++) {
+            if (frame == from) continue;
+            for (int y = 0; y < BirdArt.TALL; y++) {
+                for (int x = 0; x < BirdArt.WIDE; x++) {
+                    char code = BirdArt.code(frame, x, y);
+                    if (code == '.') continue;
+                    int best = -1, least = Integer.MAX_VALUE;
+                    for (int k = 0; k < CELLS; k++) {
+                        int sx = k % BirdArt.WIDE, sy = k / BirdArt.WIDE;
+                        if (BirdArt.code(from, sx, sy) != code) continue;
+                        int far = (sx - x) * (sx - x) + (sy - y) * (sy - y);
+                        if (far < least) {
+                            least = far;
+                            best = k;
+                        }
+                    }
+                    if (best >= 0) cells[frame * CELLS + y * BirdArt.WIDE + x] = source[best];
+                }
+            }
+        }
+    }
+
+    static Bitmap template(int[] cells) {
+        int size = 24, wide = BirdArt.WIDE * size, tall = BirdArt.TALL * 3 * size;
+        int[] big = new int[wide * tall];
+        for (int y = 0; y < tall; y++) {
+            for (int x = 0; x < wide; x++) big[y * wide + x] = cells[y / size * BirdArt.WIDE + x / size];
+        }
+        return Pixels.make(big, wide, tall);
     }
 }
 
@@ -22891,7 +27082,7 @@ final class BirdArt {
     private static final int PLAIN = 0, BANDS = 1, ZEBRA = 2, TIGER = 3, SPOTS = 4, BLOTCH = 5, CAMO = 6, RAINBOW = 7, GALAXY = 8, METAL = 9, GHOST = 10,
             LAVA = 11, GLITCH = 12, MELON = 13, ROBOT = 14, MALLARD = 15, EMBER = 16, DIAMOND = 17, PENGUIN = 18,
             SEEDS = 19, WAVES = 20, SUNSET = 21, DISCO = 22, NEON = 23, PLAID = 24, PARROT = 25,
-            FADE = 26, FLOW = 27, STRIPE = 28, STORMY = 29, TWINKLE = 30, CHECKS = 31, SCALES = 32, OPAL = 33, STATIC = 34;
+            FADE = 26, FLOW = 27, STRIPE = 28, STORMY = 29, TWINKLE = 30, CHECKS = 31, SCALES = 32, OPAL = 33, STATIC = 34, FIT = 35;
     private static final int[][] SKINS = {
             {PLAIN, 0xFFC9FFE6, 0xFF7FE8B8, 0xFF46BE8C, WHITE, SHADE, 0xFFFC9A30, 0},
             {PLAIN, 0xFFFFD3E8, 0xFFFF8CC2, 0xFFE8609E, WHITE, 0xFFFFD9EA, 0xFFFFC23C, 0},
@@ -22966,6 +27157,65 @@ final class BirdArt {
             {DIAMOND, 0xFFFFD0D8, 0xFFF03C5C, 0xFFA81438, 0xFFFFE8EC, 0xFFFF9CAC, 0xFFFFE8B0, 0xFFC81C44},
             {DIAMOND, 0xFFD0E4FF, 0xFF3C7CF0, 0xFF1838A0, 0xFFE8F0FF, 0xFF9CBCFF, 0xFFFFE8B0, 0xFF1C4CC8},
             {OPAL, 0xFFFFFFFF, 0xFFF4F0FF, 0xFFE0E8FF, 0xFFFFFFFF, 0xFFECE4FF, 0xFFFFD8A0, 0xFFFFFFFF},
+            {PENGUIN, 0xFFF4F8FC, 0xFFDCE4EC, 0xFFFFFFFF, 0xFFA8B4C4, 0xFF7C889C, 0xFFFFB02E, 0xFFFFFFFF},
+            {PLAIN, 0xFFFFF8A0, 0xFFFFE84C, 0xFFFFD02E, 0xFFFFF4B0, 0xFFF0C838, 0xFFFF8A2E, 0},
+            {FADE, 0xFFFFF4B0, 0xFFFFDC6A, 0xFFB88A4C, 0xFFE8C060, 0xFFB88A4C, 0xFFFF9A2E, 0xFFE0B050},
+            {PENGUIN, 0xFF9CC8FF, 0xFF4C8CE0, 0xFFFF9A5C, 0xFF3C78D0, 0xFF2858A8, 0xFF4A4458, 0xFFFFFFFF},
+            {PARROT, 0xFF6CE8F0, 0xFF1C9CC8, 0xFFFF8A3C, 0xFF1C78C0, 0xFF14589C, 0xFF3A3440, 0xFFFFFFFF},
+            {MALLARD, 0xFFFFB070, 0xFFD8602C, 0xFFF0D8A8, 0xFF2E7860, 0xFF1C5448, 0xFFFFC23C, 0xFFE0282C},
+            {SEEDS, 0xFFFFF4E0, 0xFFE8C490, 0xFFFFFFFF, 0xFFD0A060, 0xFFA87840, 0xFFE8A878, 0xFFB07C40},
+            {BANDS, 0xFFE0C8A4, 0xFFB89468, 0xFFE8D8BC, 0xFFA07C54, 0xFF7C5C3C, 0xFF5A4438, 0xFF7C5C3C},
+            {PENGUIN, 0xFFA8BCD0, 0xFF6C84A0, 0xFFF4F8FC, 0xFF5C748C, 0xFF445A74, 0xFFD0DCE8, 0xFFFFFFFF},
+            {BLOTCH, 0xFF4A4A5C, 0xFF1E1E2C, 0xFFFFFFFF, 0xFF343446, 0xFF1E1E2C, 0xFF5A5A6C, 0xFFFFFFFF},
+            {STRIPE, 0xFFFFB068, 0xFFFF7A1E, 0xFFFF9A3C, 0xFFFF8A2E, 0xFFD85A10, 0xFFFFC23C, 0xFFFFFFFF},
+            {FADE, 0xFFC8F060, 0xFF6CD048, 0xFF30B8A0, 0xFFA0E850, 0xFF3C9C58, 0xFFFFC23C, 0xFF38C8C0},
+            {SCALES, 0xFF9CC868, 0xFF5C9440, 0xFFE8F0B0, 0xFF6CA84C, 0xFF44702C, 0xFFB8D878, 0xFF3C6428},
+            {PLAIN, 0xFFFFD8E0, 0xFFFFB0C0, 0xFFFF98AC, 0xFFFFC4D0, 0xFFF090A4, 0xFFFF7A94, 0},
+            {TIGER, 0xFFFFE09C, 0xFFF0B048, 0xFFFFE8B8, 0xFFC87830, 0xFF9C5820, 0xFFE88A5C, 0xFFB4681E},
+            {BANDS, 0xFFC4C8D4, 0xFF8C92A4, 0xFFD8DCE4, 0xFF747A8C, 0xFF545A6C, 0xFF3A3A48, 0xFF3A3A48},
+            {PLAIN, 0xFFC8D0DC, 0xFF9CA8B8, 0xFF7C889C, 0xFFB4C0CC, 0xFF8490A4, 0xFFFFE8C8, 0},
+            {SEEDS, 0xFFB8E078, 0xFF5C9C3C, 0xFFF4F0A8, 0xFF4C8430, 0xFF386424, 0xFF8A5A34, 0xFF8A5A34},
+            {SPOTS, 0xFFFFF49C, 0xFFFFDC3C, 0xFFFFF0B0, 0xFFF0C830, 0xFFD0A020, 0xFF8A6A34, 0xFFB48A2C},
+            {PLAIN, 0xFFFF8A9C, 0xFFD81E3C, 0xFFA01030, 0xFF58B03C, 0xFF3C8428, 0xFFFFC23C, 0},
+            {FADE, 0xFFFF8A9C, 0xFFFF4C6C, 0xFF3C8CF0, 0xFFFFFFFF, 0xFFC8E4FF, 0xFFE8C490, 0xFFFFFFFF},
+            {SEEDS, 0xFFFFC4DC, 0xFFFF8AB8, 0xFFE8B070, 0xFFFFA8CC, 0xFFE0709C, 0xFFD89850, 0xFF5CD8F0},
+            {BLOTCH, 0xFFFFFFFF, 0xFFF8F4EC, 0xFFFF8A5C, 0xFF2C4438, 0xFF1C3028, 0xFFFFB08A, 0xFFFF7A4C},
+            {CHECKS, 0xFFFFE87C, 0xFFFFC81E, 0xFFF0A818, 0xFF3A3440, 0xFF24202C, 0xFFFFFFFF, 0xFF24202C},
+            {FADE, 0xFFFF7A6A, 0xFFD8242C, 0xFFA81420, 0xFFFFFFFF, 0xFFC8D0DC, 0xFFFFD23C, 0xFFFFFFFF},
+            {PLAID, 0xFFFFB060, 0xFFE87824, 0xFFC85C14, 0xFFF08C38, 0xFFB85410, 0xFFFFD88A, 0xFF5A2C14},
+            {PLAID, 0xFFE88A6C, 0xFFC05438, 0xFF9C3C28, 0xFFD06C4C, 0xFF9C4430, 0xFFFFC23C, 0xFFE8D0BC},
+            {WAVES, 0xFFFFFFFF, 0xFFECECF4, 0xFFD0D0E0, 0xFFFFFFFF, 0xFFD4D8E8, 0xFFE8C060, 0xFFB0B4CC},
+            {METAL, 0xFFFFD8A8, 0xFFD08C4C, 0xFF945424, 0xFFE8B070, 0xFFB47438, 0xFFFFE0B8, 0xFFFFF0D8},
+            {METAL, 0xFFFFFFFF, 0xFFC0CCDC, 0xFF6C7C94, 0xFFE4ECF8, 0xFF98A8C0, 0xFFFFFFFF, 0xFFFFFFFF},
+            {DIAMOND, 0xFFF0D8FF, 0xFFA85CF0, 0xFF6428B4, 0xFFF8ECFF, 0xFFD0A8FF, 0xFFFFE8B0, 0xFF7C3CD0},
+            {DIAMOND, 0xFFFFF4C8, 0xFFFFB82C, 0xFFC87410, 0xFFFFF8E0, 0xFFFFDC90, 0xFFFFFFFF, 0xFFE89414},
+            {GALAXY, 0xFFE05CB8, 0xFF5C1C6C, 0xFF300C48, 0xFFFF8ACC, 0xFFA03C98, 0xFF8CF0FF, 0xFF5CE0FF},
+            {TWINKLE, 0xFFF8F8FF, 0xFF7C8CC8, 0xFF4C5898, 0xFFE0E4FF, 0xFFA8B4E4, 0xFFFFE8A0, 0xFFFFFFFF},
+            {OPAL, 0xFFE8FFFF, 0xFFB8F0FF, 0xFFD0C8FF, 0xFFFFFFFF, 0xFFC8E8FF, 0xFFFFB8E8, 0xFFFFFFFF},
+            {NEON, 0xFF243018, 0xFF141C0C, 0xFF141C0C, 0xFF2C3C1C, 0xFF141C0C, 0xFFFFE04C, 0xFFC8FF4C},
+            {FIT, 0xFFFFE98A, 0xFFF8C82C, 0xFFE8A020, 0xFF34446C, 0xFF26345A, 0xFFFC9A30, 0xFFFFFFFF},
+            {FIT, 0xFF9CD0FF, 0xFF4C9CE8, 0xFF2C78C8, 0xFF2A2A36, 0xFF1C1C26, 0xFFFC9A30, 0xFFFFFFFF},
+            {FIT, 0xFFFFF4DC, 0xFFF0DCB0, 0xFFD0B888, 0xFF9CA4B4, 0xFF7C8496, 0xFFFC9A30, 0xFFFFFFFF},
+            {FIT, 0xFFFFC890, 0xFFF89440, 0xFFD87020, 0xFF24345C, 0xFF1A2646, 0xFFFC9A30, 0xFFF8D048},
+            {FIT, 0xFFFFE98A, 0xFFF8C82C, 0xFFE8A020, 0xFFFFFFFF, 0xFFDCE0E8, 0xFFFC9A30, 0xFFC8D0DC},
+            {FIT, 0xFFFF9A7A, 0xFFF0583A, 0xFFC83820, 0xFFD8B070, 0xFFB88C4C, 0xFFFC9A30, 0xFFF8E84C},
+            {FIT, 0xFFB8F08A, 0xFF6CC84A, 0xFF409838, 0xFFFFFFFF, 0xFFDCE4EC, 0xFFFC9A30, 0xFFFFFFFF},
+            {FIT, 0xFFFFC890, 0xFFF89440, 0xFFD87020, 0xFFE84C3C, 0xFFB83428, 0xFFFC9A30, 0xFFF8E0B0},
+            {FIT, 0xFFC89A70, 0xFF96684A, 0xFF70482E, 0xFFE05048, 0xFFB83430, 0xFFFC9A30, 0xFFF8D8A0},
+            {FIT, 0xFF9CD0FF, 0xFF4C9CE8, 0xFF2C78C8, 0xFFF4F6FA, 0xFFCCD4E0, 0xFFFC9A30, 0xFFF07030},
+            {FIT, 0xFFFFE98A, 0xFFF8C82C, 0xFFE8A020, 0xFF2C3444, 0xFF1C2230, 0xFFFC9A30, 0xFF38D8E8},
+            {FIT, 0xFFC89A70, 0xFF96684A, 0xFF70482E, 0xFF96684A, 0xFF70482E, 0xFFFC9A30, 0xFFFFFFFF},
+            {FIT, 0xFFB8F08A, 0xFF6CC84A, 0xFF409838, 0xFFF8F8FC, 0xFFD0D8E4, 0xFFFC9A30, 0xFF2C6CE0},
+            {FIT, 0xFFFFD3E8, 0xFFFF8CC2, 0xFFE8609E, 0xFF7C6CD8, 0xFF6050B8, 0xFFFC9A30, 0xFF4C3C9C},
+            {FIT, 0xFFFF9A7A, 0xFFF0583A, 0xFFC83820, 0xFF5C8CC8, 0xFF4470A8, 0xFFFC9A30, 0xFF8CB4E8},
+            {FIT, 0xFFFFE98A, 0xFFF8C82C, 0xFFE8A020, 0xFF1CA8C8, 0xFF1484A4, 0xFFFC9A30, 0xFFF8D8A0},
+            {FIT, 0xFF9CD0FF, 0xFF4C9CE8, 0xFF2C78C8, 0xFFFFD83C, 0xFFE0B020, 0xFFFC9A30, 0xFFE89C18},
+            {FIT, 0xFF6A6A86, 0xFF3C3C52, 0xFF26263A, 0xFFC8A470, 0xFFA8844C, 0xFFFC9A30, 0xFF8C6838},
+            {FIT, 0xFFFFF4DC, 0xFFF0DCB0, 0xFFD0B888, 0xFFF4F0E8, 0xFFD4CCBC, 0xFFFC9A30, 0xFFE84C5C},
+            {FIT, 0xFFFF9A7A, 0xFFF0583A, 0xFFC83820, 0xFFE8303C, 0xFFB81C2C, 0xFFFC9A30, 0xFFFFFFFF},
+            {FIT, 0xFFFFC890, 0xFFF89440, 0xFFD87020, 0xFFB8503C, 0xFF943828, 0xFFFC9A30, 0xFFF4E4C4},
+            {FIT, 0xFFFFD3E8, 0xFFFF8CC2, 0xFFE8609E, 0xFFA8C8F8, 0xFF88A8E0, 0xFFFC9A30, 0xFFFFFFFF},
+            {FIT, 0xFF6A6A86, 0xFF3C3C52, 0xFF26263A, 0xFF3C3C48, 0xFF2A2A34, 0xFFFC9A30, 0xFFFFFFFF},
     };
     static final String[][] HATS = {
             {"...ooooo...", "..oyyyyyo..", "..oywyyYo..", ".oyyyyyYYo.", "oYYYYYYYYYo", ".ooooooooo."},
@@ -23038,14 +27288,115 @@ final class BirdArt {
     }
 
     static int phase(int skin, float time) {
-        return moving(skin) ? (int) (time * 9f) % PHASES : 0;
+        return skin >= 0 && skin < SKINS.length && moving(skin) ? (int) (time * 9f) % PHASES : 0;
     }
 
     static Bitmap skin(int skin, int frame, int phase) {
+        if (skin >= CustomSkins.EFFECT) return CustomSkins.art(skin, frame);
         if (skin < 0 || skin >= SKINS.length) return null;
         if (SKIN_CACHE[skin] == null) SKIN_CACHE[skin] = new Bitmap[PHASES * 3];
         int slot = phase * 3 + frame;
         if (SKIN_CACHE[skin][slot] != null && !SKIN_CACHE[skin][slot].isRecycled()) return SKIN_CACHE[skin][slot];
+        if (SKINS[skin][0] == FIT) {
+            SKIN_CACHE[skin][slot] = fit(skin, frame);
+            return SKIN_CACHE[skin][slot];
+        }
+        int[] colors = cells(skin, frame, phase);
+        if (SKINS[skin][0] == GLITCH) tear(colors, phase);
+        SKIN_CACHE[skin][slot] = Pixels.make(colors, WIDE, TALL);
+        return SKIN_CACHE[skin][slot];
+    }
+
+    private static final int FIT_FIRST = 109, FIT_WIDE = 34, FIT_TALL = 24;
+    private static final String[][] FITS = {
+            {"44568AFFFFFF5C70A834446CD8E0EC1C2848D8303CA01C2826345AE8C860", "....................aaaabbbbbb..........aaaaaaaaccbbb.......ddddddddddaaabebbbbbdddddddddddddfbbggbbdddddddddddddfebghbbdddddddddddddffbggbbddddddddddddddfeghbbddddddddddddddffggbbdddddddddddddddfggbbdddddddddddddddeghbbiiiiiiiiiiddjdddggbbiiiiiiiiiiddddddggbbiiiiiiiiiiiijiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii", ""},
+            {"3A3A4AFFFFFF2A2A36D8E0EC50506A101018E030401C1C26", "....................aaaabbbbbb..........aaaaaaaaaabbb.......ccccccccccaaabdbbbbbcccccccccccccebfbbfbcccccccccccccedfggfbccccccccccccceefbbfbccccccccccccccedbbbbcccccccccccccceebcbbcccccccccccccccebbbbcccccccccccccccdbcbbhhhhhhhhhhccccccdbbbhhhhhhhhhhccccccdcbbhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh", ""},
+            {"A8B0C0FFFFFF8C94A6D8E0EC5C64782C9C8C1C74686C74882C2C38E8FBFF", "....................aaaabbbbbb..........aaaaaaaaaabbb.......ccccccccccaaabdbbbbbcccccccccccccebbffbbcccccccccccccedbfgbbccccccccccccceebffbbccccccccccccccedfgbbcccccccccccccceeffbbccccccccccccccceffbbcccccccccccccccdfgbbhhhhhhhhhhccccccffbbhhhhhhhhhhccccccffbbhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh", "B3iC3iD3iE3iF3iG3iH3iI3iA4iD4jG4jJ4iA5iC5jJ5i96i:6i;6i<6i=6i>6i?6i@6iA6iJ6iA7iJ7iA8iJ8iA9iJ9iB:iC:iD:iE:iF:iG:iH:iI:i"},
+            {"344A7CFFFFFFF8D04824345CD8E0EC141E3C141C340C12241A2646", "....................aaaabccccb..........aaaaaaaaaabbb.......dddddddddccccbebbbbbdddddddddddddfbbggbbdddddddddddddfebghbbdddddddddddddffbggbbddddddddddddddfeghbbddddddddddddddffggbbdddddddddddddddfggbbdddddddddddddddeghbbiiiiiiiiiiddcdddggbbiiiiiiiiiiddddddggbbiiiiiiiiiiiiciiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii", ""},
+            {"FFFFFFE03A3AF8F8FCC028283C3C4CD8DCE6", "....................aaaabbbbbb..........aaaaaaaaaabbb.......ccccccccccaaabbbbbbccccccccccccccbbbbbbcccccccccccccccccddccccccccccccccccccddccccccccccccccccecceccccccccccccccccccccccccccccccccccccecceccccccccccccccccccccccffffffffffccceccecccffffffffffccccccccccffffffffffffeffeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", ""},
+            {"E0BC802C2C38D0A460F8F04C5C4420C8D4DCA87C40", "....................aaaabbbbbb..........aaaaaaaaaabbb.......cccccddddddddbccccccccccccccccccccbceccccccccccccccccccceccccccccccccccccdddddddcccccccccccccfffffffccccccccccccccccecccccccccccccccccccecccccccccccccccccccecccggggddddddddddddddddggggffffffffffffffffggggggggggggggggeggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg", ""},
+            {"FFFFFF3C4458F4F8FC3CA8A05CD0C8C8D4E0F0F8FFA8B4C4D0DAE6", "....................aaaaaaaaaa..........aaaaaaaaaaaab.......ccccccccccaaabdeeeeecccccccccccccfbeeeeecccccccccccccfdbeeeecccccccccccccffbeeeeccccccccccccccfdbeeeccccccccccccccffbeeecccccccccccccccfebeecccccccccccccccdgheeiiiiiiiiiicccccchheeiiiiiiiiiiccccccdeeeiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii", ""},
+            {"FFAC48E84C3CFF9420F4FF5CB83428D0D8E0E07010", "....................aaaabbbbbb..........aaaaaaaaaabbb.......ccccccccccaaaddcceccccccdfddfddfddfddfddccccdddddddddddddeddcccccccccccccddccecccccccccccccccddccecccccccccccccccddccecccccccccccccccddccecccccccccccccccddcceccggggdfddfddfddfddfddggggdddddddddddddeddgggggggggggggddggegggggggggggggggddggegggggggggggggggggggggggggggggggggggggggggg", ""},
+            {"F07068B02C34FFF0E0E050484C74B8F8D048B02C2C7CA0DC385C98", "....................aaabcbbbcbbbcbbbcbbbaaaabaaabaaab...b...ddddbdddbdaabdddbdddddddbdddbdddbdeebddddddbcbbbcbbbcbeecbbbddddbdddbdddbdeebdddddddbdddbdddbdeebdddddddbdddbdddbdffbddddddeeeeeeeeeeeeeeeeedddeeeeeeeeeeeeeeeeegggeeeeeeeeehhhhheeegggeeeeeeeeeheeeheeegggiiiiiiiiihiiihiiigggiiiiiiiiiiiiiiiiigggiiiiiiiiiiiiiiiiigggiiiiiiiiiiiiiiiii", ""},
+            {"FFFFFF9CA8BC7C889CF4F6FA3C78E0E8404C5C6880F0484848D8F0F8D048C4CCDAF07030", "....................aaaabbbbbb..........aaaaccccccccc.......ddddddddeeeaabddddddddddddddfffdddbddddddddddddddddddggggggddddddddddddddghhiigddddddddddddddghhiigddddddddddddddgjjjjgddddddddddddddggggggdddddddddddddddddddddkkkkkkllllllllllllllkkkkkkkkkkddddddddddkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk", ""},
+            {"3C486038D8E82C3444F8D83C1C2230F05030C8FFFF", "....................aaaabbbbbb..........aaaaaaaaaabbb.......ccccccccccaaabccccccccccccccccccccbccccccccccccccccccbbccccccccccccccccccbbccccccccccccccccccbbddddccccccccccccccbbddddccccccccccccccbbccccccccccccccccccbbccccceeeebbbbbbbbbbbbbbbbeeeeeeeeeecccbbccccceeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "A2fB2fC2fD2fE2fF2fG2fH2fI2fJ2f@3fC3gD3gG3gK3f@4fB4gK4f85c95c:5c;5c<5c=5c>5c?5c@5fK5f86c96c:6c;6c<6c=6c>6c?6c@6fK6f@7fK7f@8fK8f@9fK9fA:fB:fC:fD:fE:fF:fG:fH:fI:fJ:f"},
+            {"FF9848FFFFFFF07828C85810", "....................aaaabbbbbb..........aaaaaaaaaabbb.......ccccccccccaabbccccccccccccccccccbcbcccccccccccccccccbcbbbbccccccccccccccbccccbccccccccccccccbcccbcccccccccccccccbcccbcccccccccccccccbccbccccccccccccccccbccbccccddddddddddccbcccccccddddddddddccbcccccccddddbbbbbbbbbbbbbbbbddddddddddddbddddddddddddddddddddddddddddddddddddddddddddddd", ""},
+            {"FFFFFFF8D0482C6CE0F8F8FC1C2848D4DCE8", "....................aaaabbbbbb..cc..cc..aaaaccaaccbbbc..cc..ddddccddccaacbddccddddddccddccddccbdccddddddccddccddccddedddddddccddccddccdeedddddddccddccddccddedddddddccddccddccddedddddddccddccddccddedddddddccddccddccdeeeddffffccffccddccddddddffffccffccddccddccddffffccffccffccffccffffffccffccffccffccffffffccffccffccffccffffffccffccffccffccff", ""},
+            {"5C4CB49484EC4C3C9C7C6CD8FFFFFF", "....aaaaaaaaaa......bbbbaaaaaaaaaa......bbbbbbbbbbbbcc......ddddddddddbbbcddddddddddddddddddddcddddddddddddddddddddededddddddddddddddddededddddddddddddddddededddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddaaaaaaaaaaccccccccddaaaaaaaaaacddddddcddaaaaaaaaacaaaaaaacaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ""},
+            {"78A8E08CB4E85C8CC8F0A848E0E4ECFFFFFF34588CF8C850406CA4", "....................aaaabbbbbb..........aaaaaaaaaabbb.......cccccdddddddabefffffcccccccccccccgbfffffcccccccccccccgefffffcccccccccccccggfffffcccccccccccchcgeffffccccccccccccccggffffcccccccccccccccgffffccccccccccccccceffffiiiiddddddddhcccefffiiiiiiiiiiccccccefffiiiiiiiiiiiihiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii", ""},
+            {"3CC4E00C7090FF6C947CE05C1CA8C8FFE84C1484A4", "....................aaaabbbbbb..........aaaaaacaadbbb.......eeeeecfceeacabeeeeeeeeeeeeceeecfcebeedeeeeeeeeeeeeeceeeceeeeeeeeeeeeeeeeeecfceeeeeeeeeeeeeeeeeeceeeeeeeeeeeeeeeeedeeeeceeeeeeeeeeeeeeeeeecfceeeeeeeeeeeeeeeeeecegggggggcggeeceeeceeeggggggcfcgecfcecfceegggggggcggdgcgggcgggggggggggggggggdggggggggggggggggggggggggggggggggggggggggggggg", ""},
+            {"F0C028FFEC84E09818FFD83C5C4830FFFFFFE0AC1C", "....aaaaaaaaaa......bbbbaaaaaaaaaa......bbbbbbbbbbbbc.......ddddddddddbbbcddddddddddddddddddddcdcdddddddddddddddddddcdddddddddddddddddedcdddddddddddddddddddcdfdddddddddddddddddcdddddddddddddddddedcdddddddddddddddddddcdddggggggggggdfddddcdddggggggfgggddddedcdddggggggggggggggggcgggggggggggggggggggcggggggggggggggggggggggggggggggggggggggggggg", ""},
+            {"DCBC8CA8844CC8A470E0E4ECFFFFFF8C68388C28385C4020E8C860A07C486C4C28", "....................aaaabbbbbb..........aaaaaaaaaabbb.......ccccccccccaaabdeeeeecccccccccccccfbeeeeecccccccccccccfdegeeecccccccccccccffeggeeccccccccccccccfdgeeeccccccccccccccffccccccccccccccccchcfchcccccccccccccccciiicccjjjjkkkkkkkkkkikikkkjjjjjjjjjjcccciiicccjjjjjjjjjjjjjhjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj", ""},
+            {"FFFFFF3C78D8F4F0E8F0484838B8E8F060A8F8C82858C850D0C8B8B05CE0F08030", "....................aaaabbbbbb..........aaaaaaaaaabbb.......ccccccddccaaabccccccccccccdcccceecbccfccccccccccccccccccccccccccccccccccccggcccccccccccccccccccgccccccccccccccccccccccccccccccccccccccccchhcccccccccccccccccchcciiiiiiiiiicccccccccciiiiiiijjicckkcccccciiiiiiiiiiiiikiieiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii", ""},
+            {"F85C601C1C28E8303CF8D038FFFFFF2C5CE0B01828", "....................aaaabbbbbb..........aaaaaaaaaabbb.......ccccccdbdddaaeecccccccccccdddbdcceecccccccccccccccccceeeeeecccccccccccccceeeffecccccccccccccceeeeeecccccccccccccceecccccccccccccccccceecccccccccccccccccceecccccggggbebebebebebebebeggggebebebebebebebebgggggggggggggeeggggggggggggggggggeeggggggggggggggggggggggggggggggggggggggggggggg", ""},
+            {"D0684CF4E4C4B8503C8C3424F0B048", "....................aaaabbbbbb..........aaaaaaaaaabbb.......ccccccccccaaabccccccccccccccccccccbcccccccccbcccbcccbcccbccccccbcbcbcbcbcbcbcbcbccccccbcccbcccbcccbcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccdddedededecececececeddddedededecececececdddddddddddddddddddddddbbbbbbbbbbbbbbbbbdddddddddddddddddddddddddddddddddddddddd", ""},
+            {"C8DCFFFFFFFFA8C8F8FFF08C84A4DCF8A0CC533846", "....................aaaabbbbbb..........aaaaaaaaaabbb.......ccccccddccaaabcccccccccccccccccddcbcbcccccccccccccccccccbcccccccccccccccccccbcddcccccccccccccddcbcccccccccccccccccccbcccccccccccccccccccbcccccccccccccccccccbcddeeeeeeeeeeccccccbccceeeeeeeddeccddccbccceeeeeeeeeeeeeeeebeeeeeeeeeeeeeeeeeeebeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "B2fC2fD2fE2fF2fG2fH2fI2fB3fC3fD3fE3fF3fG3fH3fI3fB4fC4fD4fE4fF4fG4fH4fI4fB5gC5gD5gE5gF5gG5gH5gI5g"},
+            {"50505EFFFFFF3C3C481C6C442C8C5C8C5430282832", "....................aaaabbbbbb..........aaaaaaaaaabbb.......ccccccccccaaadcccccccccccccccccccdbccccccccccccccccceeeeeeeecccccccccccceebffbeecccccccccccceebbbbbecccccccccccceebbbbeecccccccccccceeeeeeeecccdddddddddddddddddggggggggggcceeeeeeeeggggggggggcceeeeeeeeggggggggggggddddddddggggggggggggddddddddggggggggggggddddddddggggggggggggdddddddd", ""},
+    };
+
+    private static char fitCode(int frame, int x, int y) {
+        return x < 0 || y < 0 || x >= WIDE || y >= TALL ? '.' : FRAMES[frame][y].charAt(x);
+    }
+
+    private static boolean fitWing(char c, int x, int y) {
+        return x <= 6 && (c == '2' || c == '1' && y >= 6);
+    }
+
+    private static char fitPart(int frame, int x, int y) {
+        int cx = x >> 1, cy = y >> 1;
+        char c = fitCode(frame, cx, cy);
+        if (c == '.') return '.';
+        if (fitWing(c, cx, cy)) return 'w';
+        if (c == '2' || c == '4') return 'e';
+        if (c == '5') return 'b';
+        if (c != '0') return 'c';
+        if (cx == 12 && (cy == 3 || cy == 4)) return 'l';
+        for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) if (fitCode(frame, cx + i, cy + j) == '.') return 'l';
+        return 'i';
+    }
+
+    private static char fitKind(int frame, int x, int y) {
+        char kind = fitPart(frame, x, y);
+        if (kind != 'i') return kind;
+        String near = "" + fitPart(frame, x + 1, y) + fitPart(frame, x - 1, y) + fitPart(frame, x, y + 1) + fitPart(frame, x, y - 1);
+        return near.indexOf('w') >= 0 || near.indexOf('e') >= 0 || near.indexOf('b') >= 0 ? 'l' : 'c';
+    }
+
+    private static int fitColor(String palette, char c) {
+        int at = (c - 'a') * 6;
+        return 0xFF000000 | Integer.parseInt(palette.substring(at, at + 6), 16);
+    }
+
+    private static Bitmap fit(int skin, int frame) {
+        int[] tones = SKINS[skin], colors = new int[FIT_WIDE * FIT_TALL];
+        String[] art = FITS[skin - FIT_FIRST];
+        for (int y = 0; y < FIT_TALL; y++) {
+            for (int x = 0; x < FIT_WIDE; x++) {
+                char kind = fitKind(frame, x, y);
+                if (kind == '.') continue;
+                int cx = x >> 1, cy = y >> 1, color;
+                char c = fitCode(frame, cx, cy), cloth = kind == 'c' && y >= 7 && x < 20 ? art[1].charAt((y - 7) * 20 + x) : '.';
+                if (kind == 'w') {
+                    int first = 0;
+                    while (!fitWing(fitCode(frame, first, cy), first, cy)) first++;
+                    color = cx == first ? tones[7] : c == '1' ? tones[5] : tones[4];
+                } else if (cloth != '.') color = fitColor(art[0], cloth);
+                else if (kind == 'l') color = LINE;
+                else if (kind == 'e') color = c == '2' ? WHITE : SHADE;
+                else if (kind == 'b') color = cy == 7 || cy == 9 ? tones[6] : mix(tones[6], LINE, 0.25f);
+                else color = c == '1' ? tones[1] : c == '6' ? tones[3] : tones[2];
+                colors[y * FIT_WIDE + x] = color;
+            }
+        }
+        for (int i = 0; i + 2 < art[2].length(); i += 3) {
+            int x = art[2].charAt(i) - '0', y = art[2].charAt(i + 1) - '0';
+            char kind = fitKind(frame, x, y);
+            if (kind != '.' && kind != 'w') colors[y * FIT_WIDE + x] = fitColor(art[0], art[2].charAt(i + 2));
+        }
+        return Pixels.make(colors, FIT_WIDE, FIT_TALL);
+    }
+
+    static int[] cells(int skin, int frame, int phase) {
         int[] colors = new int[WIDE * TALL];
         for (int y = 0; y < TALL; y++) {
             for (int x = 0; x < WIDE; x++) {
@@ -23053,9 +27404,11 @@ final class BirdArt {
                 if (c != '.') colors[y * WIDE + x] = shade(SKINS[skin], c, x, y, phase);
             }
         }
-        if (SKINS[skin][0] == GLITCH) tear(colors, phase);
-        SKIN_CACHE[skin][slot] = Pixels.make(colors, WIDE, TALL);
-        return SKIN_CACHE[skin][slot];
+        return colors;
+    }
+
+    static char code(int frame, int x, int y) {
+        return FRAMES[frame][y].charAt(x);
     }
 
     private static void tear(int[] colors, int phase) {
@@ -23220,19 +27573,20 @@ final class HatArt {
             {"....oo.oo....", "...oqgogqo...", "..oqgffgqgo..", "...oofgoo....", ".ooooQooooo..", "omlmlQlmlmo..", "ommmmmmmmmo..", ".oCCCCCCCo...", ".oCCCCCCCo...", "..ooooooo...."},
             {"...ooooo...", "..ohhhhEo..", ".ohWWWWWEo.", "ohWWWdWWWEo", "ohWWWdWWWEo", "ohWWWddWWEo", "ohWWWWWWWEo", ".ohWWWWWEo.", "..oEEEEEo..", "..ooooooo.."},
             {"........oooooo.", "....oooouuuuuoo", "..oouuuuuuuuuuo", ".ouuuuuuuuuuuuo", "ouuuuuuuuuuuuuo", "oGuuuuuuuuuuuGo", ".oGHuuuuuuuHGo.", "..oGHHIIHHHGo..", "..oddddddddddo.", "..ooooodJJDDdoo", ".......oooooooo"},
+            {".................", ".................", ".................", ".................", ".................", ".................", ".................", ".................", ".................", ".................", ".................", ".................", ".................", "................."},
     };
-    static final int[][] MORE_AT = {{4, -5}, {4, -7}, {4, -8}, {3, -9}, {4, -11}, {4, -10}, {4, -7}, {4, -7}, {4, -8}, {3, -5}, {2, -4}, {2, -2}, {3, -7}, {3, -10}, {4, -10}, {4, -9}, {4, -7}, {4, -5}, {3, -3}, {3, -5}, {3, -6}, {3, -5}, {2, -7}, {4, -9}, {4, -8}, {4, -6}, {4, -10}, {3, -6}, {3, -8}, {4, -8}, {2, -9}};
-    private static final int FIRST = BirdArt.FIRST, MINER = 46, HIVE = 47, BOWL = 48, CABIN = 49, CACTUS = 50, CONE = 51, BOOMBOX = 52, OCTOPUS = 53, BUTTERFLY = 54, FEATHER = 55, BANDANA = 56, RACER = 57,
-            UMBRELLA = 58, TELEVISION = 59, LIGHTHOUSE = 60, WINDMILL = 61, VOLCANO = 62, SHOWER = 63, KOALA = 64, BOWLER = 66, RAINBOW = 68, JELLY = 69, ICE = 70, CRYSTAL = 71, PALM = 72, TOASTER = 73, BASKET = 74, CLOCK = 75, COMET = 76;
+    static final int[][] MORE_AT = {{4, -5}, {4, -7}, {4, -8}, {3, -9}, {4, -11}, {4, -10}, {4, -7}, {4, -7}, {4, -8}, {3, -5}, {2, -4}, {2, -2}, {3, -7}, {3, -10}, {4, -10}, {4, -9}, {4, -7}, {4, -5}, {3, -3}, {3, -5}, {3, -6}, {3, -5}, {2, -7}, {4, -9}, {4, -8}, {4, -6}, {4, -10}, {3, -6}, {3, -8}, {4, -8}, {2, -9}, {1, -13}};
+    static final int FIRST = BirdArt.FIRST, MINER = 46, HIVE = 47, BOWL = 48, CABIN = 49, CACTUS = 50, CONE = 51, BOOMBOX = 52, OCTOPUS = 53, BUTTERFLY = 54, FEATHER = 55, BANDANA = 56, RACER = 57,
+            UMBRELLA = 58, TELEVISION = 59, LIGHTHOUSE = 60, WINDMILL = 61, VOLCANO = 62, SHOWER = 63, KOALA = 64, BOWLER = 66, RAINBOW = 68, JELLY = 69, ICE = 70, CRYSTAL = 71, PALM = 72, TOASTER = 73, BASKET = 74, CLOCK = 75, COMET = 76, ROCKET = 77;
     private static final int[][] MOVES = {
             {5, SHINE}, {1, SHINE}, {2, SWAY, 4, 9}, {3, SWAY, 0, 6, 4}, {4, SWAY, 0, 22, 5}, {6, EXTRA}, {7, SWAY, 0, 14, 3}, {8, SWAY, 3, 8}, {9, EXTRA}, {13, SWAY, 0, 16, 2}, {14, EARS}, {16, SHINE}, {20, EXTRA}, {21, SHINE | EXTRA}, {22, SHINE}, {23, SHINE},
             {24, SWAY, 4, 9, 2}, {26, SHINE}, {27, SHINE}, {28, SWAY, 0, 0, 0}, {30, EXTRA}, {31, SHINE}, {32, SHINE}, {34, SHINE | EXTRA}, {FIRST, EXTRA | LEAN}, {38, EXTRA}, {39, EXTRA}, {40, SWAY, 0, 11, 8}, {42, SWAY, 6, 11, 3}, {43, EARS}, {44, SWAY, 5, 9, 2}, {45, SWAY, 3, 10, 4}, {18, EXTRA}, {36, SWAY, 3, 7, 3},
             {MINER, EXTRA}, {HIVE, EXTRA}, {BOWL, EXTRA}, {CABIN, EXTRA}, {CACTUS, SWAY, 4, 10, 2}, {CONE, EXTRA}, {BOOMBOX, EXTRA}, {OCTOPUS, EXTRA | LEAN}, {BUTTERFLY, EXTRA}, {FEATHER, EXTRA | LEAN}, {BANDANA, EXTRA | LEAN}, {RACER, SHINE},
-            {UMBRELLA, EXTRA}, {TELEVISION, EXTRA}, {LIGHTHOUSE, EXTRA}, {WINDMILL, EXTRA}, {VOLCANO, EXTRA}, {SHOWER, EXTRA}, {KOALA, EARS}, {BOWLER, SHINE}, {RAINBOW, EXTRA}, {JELLY, EXTRA | LEAN}, {ICE, EXTRA | SHINE}, {CRYSTAL, SHINE | EXTRA}, {PALM, SWAY | EXTRA, 4, 16, 5}, {TOASTER, EXTRA}, {BASKET, SWAY, 5, 11, 4}, {CLOCK, EXTRA}, {COMET, EXTRA | LEAN},
+            {UMBRELLA, EXTRA}, {TELEVISION, EXTRA}, {LIGHTHOUSE, EXTRA}, {WINDMILL, EXTRA}, {VOLCANO, EXTRA}, {SHOWER, EXTRA}, {KOALA, EARS}, {BOWLER, SHINE}, {RAINBOW, EXTRA}, {JELLY, EXTRA | LEAN}, {ICE, EXTRA | SHINE}, {CRYSTAL, SHINE | EXTRA}, {PALM, SWAY | EXTRA, 4, 16, 5}, {TOASTER, EXTRA}, {BASKET, SWAY, 5, 11, 4}, {CLOCK, EXTRA}, {COMET, EXTRA | LEAN}, {ROCKET, EXTRA | LEAN},
     };
     private static final int[][] PADS = {
             {6, 0, 0, 0, 0}, {8, 0, 0, 0, 0}, {30, 0, 5, 0, 0}, {18, 0, 4, 0, 0}, {39, 1, 5, 1, 0}, {20, 0, 0, 0, 1}, {9, 1, 0, 1, 2}, {FIRST, 11, 1, 1, 3}, {MINER, 0, 2, 9, 2}, {HIVE, 4, 3, 4, 0}, {CABIN, 3, 7, 0, 0}, {CONE, 0, 0, 0, 3}, {BOOMBOX, 2, 6, 2, 0}, {OCTOPUS, 3, 1, 3, 3}, {BUTTERFLY, 0, 0, 0, 1},
-            {FEATHER, 7, 6, 0, 0}, {BANDANA, 8, 1, 0, 2}, {LIGHTHOUSE, 9, 1, 9, 0}, {WINDMILL, 3, 5, 3, 0}, {VOLCANO, 3, 7, 3, 0}, {SHOWER, 2, 6, 2, 0}, {JELLY, 1, 1, 1, 6}, {ICE, 1, 2, 1, 0}, {CRYSTAL, 2, 5, 2, 0}, {TOASTER, 0, 6, 0, 0}, {CLOCK, 1, 2, 1, 0}, {COMET, 9, 4, 4, 2}, {21, 0, 0, 0, 0}, {34, 0, 0, 0, 0}, {38, 0, 0, 0, 0},
+            {FEATHER, 7, 6, 0, 0}, {BANDANA, 8, 1, 0, 2}, {LIGHTHOUSE, 9, 1, 9, 0}, {WINDMILL, 3, 5, 3, 0}, {VOLCANO, 3, 7, 3, 0}, {SHOWER, 2, 6, 2, 0}, {JELLY, 1, 1, 1, 6}, {ICE, 1, 2, 1, 0}, {CRYSTAL, 2, 5, 2, 0}, {TOASTER, 0, 6, 0, 0}, {CLOCK, 1, 2, 1, 0}, {COMET, 9, 4, 4, 2}, {ROCKET, 6, 1, 0, 1}, {21, 0, 0, 0, 0}, {34, 0, 0, 0, 0}, {38, 0, 0, 0, 0},
     };
     private static final int[] STILL = {0, 0, 0, 0};
     private static final int[] TIGHT = {0, 0, 0, 0, 0};
@@ -23281,7 +27635,7 @@ final class HatArt {
     }
 
     static int broad(int hat) {
-        return hat == FIRST ? 24 : hat == COMET ? 22 : art(hat)[0].length();
+        return hat == FIRST ? 24 : hat == COMET ? 22 : hat == ROCKET ? 18 : art(hat)[0].length();
     }
 
     static float lean(int hat) {
@@ -23374,6 +27728,10 @@ final class HatArt {
             aviator(turn, frame, rush);
             return Pixels.make(page, wide, tall);
         }
+        if (hat == ROCKET) {
+            rocket(frame, turn, rush);
+            return Pixels.make(page, wide, tall);
+        }
         for (int y = 0; y < high; y++) {
             int shift = 0;
             if ((flags & SWAY) != 0) {
@@ -23437,6 +27795,54 @@ final class HatArt {
             "ooKkKCo......",
     };
     private static final String[] FLAP = {"oKkKCo", ".okKCo", ".olHXo", "..ooo."};
+
+    private static final String[] SHIP = {
+            "........o........",
+            ".......oao.......",
+            "......oabro......",
+            ".....oabbbro.....",
+            ".....obbbrro.....",
+            "....oowwwwloo....",
+            "....owwooolgo....",
+            "...ooowoicCogoo..",
+            "..oaobwocCdogrRo.",
+            "..oabowwoooglrRo.",
+            "..obooyyyyyYooRo.",
+            ".oonnnnnnnnnnNoo.",
+            "onnmsmmsmmsmmsNNo",
+            "ooyyyyyyyyyyyYYoo",
+    };
+    private static final String SHIP_KEYS = "oabrRwlgicCdyYnmN";
+    private static final int[] SHIP_TONES = {0xFF543847, 0xFFFFA48E, 0xFFFF5A48, 0xFFD8323E, 0xFFA8203A, 0xFFFFFFFF, 0xFFDCE4F2, 0xFFA8B4CE, 0xFFE8FCFF, 0xFF7CE4FF, 0xFF38A8EC, 0xFF2468B8,
+            0xFFFFDC5C, 0xFFE09A28, 0xFF4A6AD8, 0xFF34489C, 0xFF26326E};
+
+    private static void rocket(int frame, double turn, int rush) {
+        for (int y = 0; y < SHIP.length; y++) for (int x = 0; x < 17; x++) {
+            char c = SHIP[y].charAt(x);
+            if (c == '.') continue;
+            if (c == 's') {
+                int lamp = (x / 3 + frame / 4) % 4;
+                put(x, y, lamp == 0 ? 0xFFFFF6C0 : lamp == 1 ? 0xFFFFC83C : 0xFF8C6A3C);
+                continue;
+            }
+            int color = SHIP_TONES[SHIP_KEYS.indexOf(c)];
+            int gap = Math.abs(x - y + 16 - frame * 2);
+            if (y < 11 && c != 'o' && gap < 3 && frame < 20) color = BirdArt.mix(color, 0xFFFFFFFF, gap == 0 ? 0.75f : 0.35f);
+            put(x, y, color);
+        }
+        for (int side = 0; side < 2; side++) {
+            int beat = (frame + side * 3) % 6, long_ = beat < 2 ? 3 : beat < 4 ? 2 : 4;
+            for (int k = 0; k < long_; k++) {
+                int x = side == 0 ? 0 - k : -1 - k, y = side == 0 ? 9 + (k > 1 ? Math.round(rush * 0.5f) : 0) : 8 + (k > 1 ? Math.round(rush * 0.5f) : 0);
+                behind(side == 0 ? 1 - k : 1 - k, y, k == 0 ? 0xFFFFF8D0 : k == 1 ? 0xFFFFCC3C : k == 2 ? 0xFFFF7A28 : 0xB0FF4A28);
+            }
+        }
+        for (int k = 0; k < 4; k++) {
+            float t = (frame / (float) FRAMES * 2f + k / 4f) % 1f;
+            int x = -2 - Math.round(t * 4f), y = 8 + k % 2 + Math.round(rush * 1.6f * t + (float) Math.sin(t * 6f + k) * 0.7f);
+            behind(x, y, 0xF4F6FF | Math.round(170 * (1f - t)) << 24);
+        }
+    }
 
     private static void aviator(double turn, int frame, int rush) {
         int[] red = {0xFFF0503C, 0xFFB02A2E, 0xFFFFFFFF, 0xFFE4DCE0};
@@ -24914,6 +29320,7 @@ final class Scenery {
 }
 
 final class Skies {
+    static final String DRY = ",2,3,13,14,17,18,23,32,33,41,51,", WARM = ",5,6,11,12,22,";
     static final int WIDE = 144;
     static final int TALL = 256;
     static final int FLOOR = 200;
