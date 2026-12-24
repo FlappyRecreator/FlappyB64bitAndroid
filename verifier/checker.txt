@@ -723,7 +723,25 @@ public final class AudioAttributes {
 }
 === FILE: android/media/AudioFormat.java
 package android.media;
-public class AudioFormat { public static final int ENCODING_PCM_16BIT = 2, ENCODING_PCM_FLOAT = 4; }
+
+public class AudioFormat {
+    public static final int ENCODING_PCM_16BIT = 2, ENCODING_PCM_FLOAT = 4, CHANNEL_OUT_MONO = 4, CHANNEL_OUT_STEREO = 12;
+    public static class Builder { public Builder setSampleRate(int r) { return this; } public Builder setChannelMask(int m) { return this; } public Builder setEncoding(int e) { return this; } public AudioFormat build() { return new AudioFormat(); } }
+}
+=== FILE: android/media/AudioManager.java
+package android.media;
+
+public class AudioManager { public static final int AUDIO_SESSION_ID_GENERATE = 0; }
+=== FILE: android/media/AudioTrack.java
+package android.media;
+
+public class AudioTrack {
+    public static final int MODE_STREAM = 1;
+    public AudioTrack(AudioAttributes a, AudioFormat f, int bytes, int mode, int session) { }
+    public static int getMinBufferSize(int rate, int mask, int encoding) { return 7072; }
+    public void play() { } public void pause() { } public void release() { }
+    public int write(short[] data, int from, int count) { return -1; }
+}
 === FILE: android/media/Image.java
 package android.media;
 import java.nio.ByteBuffer;
@@ -868,6 +886,8 @@ public final class MediaCodecList {
 package android.media;
 import java.nio.ByteBuffer;
 public class MediaExtractor {
+    public void seekTo(long timeUs, int mode) { }
+    public static final int SEEK_TO_CLOSEST_SYNC = 2;
     private int samples; private long time;
     public void setDataSource(java.io.FileDescriptor fd, long offset, long length) {}
     public void setDataSource(String path) {}
@@ -1006,6 +1026,13 @@ public interface IBinder {}
 === FILE: android/os/PowerManager.java
 package android.os;
 public class PowerManager { public boolean isPowerSaveMode() { return false; } }
+=== FILE: android/os/Process.java
+package android.os;
+
+public class Process {
+    public static final int THREAD_PRIORITY_AUDIO = -16;
+    public static void setThreadPriority(int priority) { }
+}
 === FILE: android/os/SystemClock.java
 package android.os;
 public final class SystemClock {
@@ -2684,7 +2711,7 @@ final class Replayer {
         result.mode = r.mode;
         result.seed = r.seed;
         if (challenge) {
-            int twist = Challenges.twistOf(r.prefs);
+            int twist = match ? Challenges.matchTwistOf(r.prefs) : Challenges.twistOf(r.prefs);
             if (twist < 0) return result.fail(SKIPPED, "its settings don't match any challenge");
             if (SettingsActivity.fairPlayMode(r.prefs) != r.mode) return result.fail(REJECTED, "the game mode did not match the settings");
             result.twist = twist;
@@ -2972,6 +2999,7 @@ import java.security.PrivateKey;
 import java.security.Signature;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -3130,7 +3158,9 @@ public final class Verifier {
     static void stockShop() throws IOException {
         Map<String, Object> listed = getMap("/shop.json");
         Map<String, Object> update = new LinkedHashMap<>();
-        for (Shop.Item item : Shop.ITEMS) {
+        List<Shop.Item> sold = new ArrayList<>(Arrays.asList(Shop.ITEMS));
+        sold.add(Shop.ONLINE_PASS);
+        for (Shop.Item item : sold) {
             if (item.earned() || item.price <= 0) continue;
             Object price = listed.remove(item.id);
             if (!(price instanceof Double) || (Double) price != item.price) update.put(item.id, (double) item.price);
@@ -4258,15 +4288,15 @@ public final class Verifier {
                 count++;
                 places.put(user, (double) count);
                 update.put("drops/" + drop.claim + "/u/" + user, (double) count);
-                update.put("wallet/" + user + "/o/" + drop.hat, true);
-                update.put("wallet/" + user + "/g/" + drop.hat, (double) count);
+                update.put("wallet/" + user + "/o/" + drop.itemId, true);
+                update.put("wallet/" + user + "/g/" + drop.itemId, (double) count);
                 Map<String, Object> last = getMap("/wallet/" + enc(user) + "/n.json");
                 boolean recent = System.currentTimeMillis() - Math.max(0L, Json.number(last, "t")) < 120000L;
                 news(update, user, recent ? (int) Math.max(0L, Json.number(last, "g")) : 0, recent ? (int) Math.max(0L, Json.number(last, "m")) : 0,
                         !recent || !Boolean.FALSE.equals(last.get("ok")), recent ? Json.string(last, "why") : "");
                 Map<String, Object> note = Json.object(update.get("wallet/" + user + "/n"));
                 String others = recent ? Json.string(last, "u") : "";
-                note.put("u", others.isEmpty() ? drop.hat : others + "," + drop.hat);
+                note.put("u", others.isEmpty() ? drop.itemId : others + "," + drop.itemId);
                 if (recent && Boolean.TRUE.equals(last.get("z"))) note.put("z", true);
             }
             if (count > before) update.put("drops/" + drop.claim + "/n", add(count - before));
@@ -4869,6 +4899,7 @@ final class Matches {
 
     final String code;
     final Map<String, Object> room;
+    private long finished;
 
     private Matches(String code, Map<String, Object> room) {
         this.code = code;
@@ -4908,6 +4939,25 @@ final class Matches {
         return (int) Math.max(0L, Json.number(room, "m"));
     }
 
+    private boolean isRace() {
+        return mode() == SettingsActivity.Leaderboard.RACE;
+    }
+
+    private boolean isTeams() {
+        return mode() == SettingsActivity.Leaderboard.TEAMS;
+    }
+
+    private Map<String, Integer> teams() {
+        List<String> seats = new ArrayList<>(part("p").keySet());
+        seats.sort((a, b) -> {
+            long first = Json.number(Json.object(part("p").get(a)), "j"), second = Json.number(Json.object(part("p").get(b)), "j");
+            return first != second ? Long.compare(first, second) : a.compareTo(b);
+        });
+        Map<String, Integer> teams = new LinkedHashMap<>();
+        for (int i = 0; i < seats.size(); i++) teams.put(seats.get(i), i % 2);
+        return teams;
+    }
+
     private long claim(String user) {
         return Math.max(0L, Json.number(Json.object(part("l").get(user)), "s"));
     }
@@ -4918,14 +4968,16 @@ final class Matches {
 
     String problem(String user, Replayer.Result result, long started, long sent, int score) {
         long begins = start() + SettingsActivity.Leaderboard.COUNTDOWN_MS;
-        boolean attack = mode() == SettingsActivity.Leaderboard.TIME_ATTACK;
+        boolean attack = mode() == SettingsActivity.Leaderboard.TIME_ATTACK || isRace();
+        long limit = isRace() ? SettingsActivity.Leaderboard.RACE_MAX_MS : SettingsActivity.Leaderboard.ATTACK_MS;
+        finished = started + (long) (result.seconds * 1000.0) - begins;
         long seed = SettingsActivity.Leaderboard.matchSeed(code, start());
         if (result.seed != seed) return "the run was not from this match";
         if (result.twist != SettingsActivity.Leaderboard.matchTwist(mode(), seed)) return "the run used other rules than the match";
         if (result.restMode != SettingsActivity.FAIR_STANDARD) return "the run used other rules than the match";
         if (started < begins - 3000L) return "the run started before the match";
         if (!attack && started > begins + 9000L) return "the run started too late for the match";
-        if (attack && started + (long) (result.seconds * 1000.0) > begins + SettingsActivity.Leaderboard.ATTACK_MS + 9000L) return "the run went on after the time was up";
+        if (attack && started + (long) (result.seconds * 1000.0) > begins + limit + 9000L) return "the run went on after the time was up";
         if (!attack && claim(user) > score) return "the score was not the one shown in the match";
         return null;
     }
@@ -4934,7 +4986,7 @@ final class Matches {
         Map<String, Object> note = new LinkedHashMap<>();
         note.put("ok", outcome == Replayer.OK);
         note.put("s", (double) score);
-        note.put("k", result == null ? 0.0 : Math.floor(result.seconds * 1000.0));
+        note.put("k", result == null ? 0.0 : isRace() ? (double) Math.max(0L, finished) : Math.floor(result.seconds * 1000.0));
         note.put("t", (double) sent);
         if (tv) note.put("tv", true);
         if (version.matches("[0-9][0-9A-Za-z._-]{0,15}")) note.put("vn", version);
@@ -4942,8 +4994,8 @@ final class Matches {
         update.put("rooms/" + code + "/v/" + user, note);
     }
 
-    private static boolean ahead(long scoreA, long timeA, long scoreB, long timeB) {
-        return scoreA != scoreB ? scoreA > scoreB : timeA > timeB;
+    private boolean ahead(long scoreA, long timeA, long scoreB, long timeB) {
+        return scoreA != scoreB ? scoreA > scoreB : isRace() ? timeA < timeB : timeA > timeB;
     }
 
     static void settle() throws IOException {
@@ -4978,6 +5030,7 @@ final class Matches {
             Map<String, Object> live = Json.object(part("l").get(user));
             if (live != null && !Boolean.TRUE.equals(live.get("x")) && now - begins - lasted(user) < 45000L) return false;
         }
+        if (isTeams()) return decideTeams(update, order, checked, over, now);
         String winner = null;
         for (String user : order) {
             Map<String, Object> note = Json.object(checked.get(user));
@@ -4989,7 +5042,7 @@ final class Matches {
             if (!Boolean.TRUE.equals(note.get("ok"))) continue;
             long score = Json.number(note, "s"), time = Json.number(note, "k");
             Map<String, Object> best = winner == null ? null : Json.object(checked.get(winner));
-            if (best == null || ahead(score, time, Json.number(best, "s"), Json.number(best, "k") + 400L)) winner = user;
+            if (best == null || ahead(score, time, Json.number(best, "s"), Json.number(best, "k") + (isRace() ? 0L : 400L))) winner = user;
         }
         update.put("rooms/" + code + "/w", true);
         room.put("w", true);
@@ -4998,6 +5051,35 @@ final class Matches {
         if (winner == null || birds < 2) return true;
         update.put("rooms/" + code + "/winner", winner);
         reward(update, winner, Json.object(checked.get(winner)), now, birds);
+        return true;
+    }
+
+    private boolean decideTeams(Map<String, Object> update, List<String> order, Map<String, Object> checked, boolean over, long now) throws IOException {
+        Map<String, Integer> teams = teams();
+        double[] total = new double[2];
+        int[] birds = new int[2];
+        for (String user : order) {
+            int team = teams.get(user);
+            if (!part("l").containsKey(user)) continue;
+            birds[team]++;
+            Map<String, Object> note = Json.object(checked.get(user));
+            if (note == null && claim(user) >= 1L && !over) return false;
+            if (note != null && Boolean.TRUE.equals(note.get("ok"))) total[team] += Json.number(note, "s");
+        }
+        update.put("rooms/" + code + "/w", true);
+        room.put("w", true);
+        if (birds[0] == 0 || birds[1] == 0) return true;
+        double first = total[0] / birds[0], second = total[1] / birds[1];
+        if (first == second) return true;
+        int best = first > second ? 0 : 1;
+        String winner = null;
+        for (String user : order) {
+            Map<String, Object> note = Json.object(checked.get(user));
+            if (teams.get(user) != best || note == null || !Boolean.TRUE.equals(note.get("ok"))) continue;
+            if (winner == null) winner = user;
+            reward(update, user, note, now, birds[0] + birds[1]);
+        }
+        if (winner != null) update.put("rooms/" + code + "/winner", winner);
         return true;
     }
 
@@ -5055,6 +5137,7 @@ final class LightView extends View implements WorldLight {
     LightView(Context context) { super(context); }
     public boolean lit() { return false; }
     public boolean usable() { return false; }
+    String problem() { return ""; }
     public LightScene scene() { return new LightScene(); }
     public Canvas begin(int width, int height) { return null; }
     public void end(int width, int height) {}
