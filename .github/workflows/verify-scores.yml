@@ -7,10 +7,16 @@ on:
 
 permissions:
   contents: write
+  issues: write
+  actions: read
 
 concurrency:
   group: verify-scores
   cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
 
 jobs:
   verify:
@@ -18,8 +24,20 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
+        id: code
+        continue-on-error: true
+
+      - name: Get the code without the checkout action
+        if: steps.code.outcome == 'failure'
+        run: |
+          git init --quiet .
+          git remote remove origin 2>/dev/null || true
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --quiet --depth=1 origin "$GITHUB_REF_NAME"
+          git checkout --quiet --force -B "$GITHUB_REF_NAME" FETCH_HEAD
 
       - uses: actions/setup-java@v5
+        continue-on-error: true
         with:
           distribution: temurin
           java-version: "21"
@@ -66,5 +84,24 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git commit --allow-empty -m "Keep the score checker schedule active"
-            git push
+            git push origin "HEAD:$GITHUB_REF_NAME"
+          fi
+
+      - name: Close the warning when it works again
+        if: success()
+        continue-on-error: true
+        run: |
+          for number in $(gh issue list --label checker --state open --json number --jq '.[].number'); do
+            gh issue close "$number" --comment "The score checker works again."
+          done
+
+      - name: Open a warning if it keeps failing
+        if: failure()
+        continue-on-error: true
+        run: |
+          bad=$(gh run list --workflow verify-scores.yml --status completed --limit 5 --json conclusion --jq '[.[] | select(.conclusion == "failure")] | length')
+          open=$(gh issue list --label checker --state open --json number --jq 'length')
+          if [ "$bad" -ge 5 ] && [ "$open" -eq 0 ]; then
+            gh label create checker --color B60205 --description "Opened by the score checker" 2>/dev/null || true
+            gh issue create --title "The score checker needs help" --label checker --body "The score checker failed 6 times in a row, so new scores stay unverified and challenge coins have to wait. Nothing is lost, waiting runs get checked as soon as it works again. The last run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. MAINTAINING.md says what to look at. This closes by itself once the checker works."
           fi
