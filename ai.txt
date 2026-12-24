@@ -1,0 +1,15 @@
+# Flappy Bird 64-bit
+# Copyright (c) 2026 Breathe. All rights reserved.
+# This code is source-available, not open source.
+
+User-Agent: *
+Disallow: /
+
+TDM-Reservation: 1
+TDM-Policy: https://github.com/FlappyRecreator/FlappyB64bitAndroid/blob/main/LICENSE.md
+AI-Training: disallowed
+AI-Dataset-Use: disallowed
+
+# The author reserves all rights for text and data mining and AI training,
+# including under Article 4(3) of Directive (EU) 2019/790.
+# Details: LICENSE.md, Section 6

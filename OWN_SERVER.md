@@ -74,7 +74,7 @@ Then in the game:
 
 Open **Settings > Server > Invite friends** and send the code. Your friends open **Settings > Server > Join a friend's server** and paste it.
 
-Everyone needs version 1.6.2 or newer. Only send the code to people you want on your server, because anyone who has it can join.
+Everyone should use the newest version of the game, because online matches need V1.6.4 or newer. Only send the code to people you want on your server, because anyone who has it can join.
 
 ---
 
@@ -97,7 +97,14 @@ After that the checker runs by itself about every 30 minutes. **Settings > Serve
 
 The checker finds your database by itself. If its log says it can't, open **Settings > Secrets and variables > Actions > Variables** in your fork and add `DATABASE_URL` with your database address.
 
-When a new version of the game comes out, press **Sync fork** so your checker knows it too, then publish the rules file again.
+---
+
+## Updating
+
+When a new version of the game comes out:
+
+1. Publish the newest version of your rules file in Firebase again, like in step 2. If you run your own checker, press **Sync fork** first, so your checker knows the new version too.
+2. Tell your friends to update. Players with an older version can't join the same matches.
 
 ---
 

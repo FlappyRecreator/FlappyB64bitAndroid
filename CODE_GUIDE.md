@@ -17,6 +17,7 @@ The whole game is in a few large Java files. That's on purpose: the project is b
 
 ## Before you start
 
+- **This code isn't free to reuse.** [LICENSE.md](LICENSE.md) says what you may do with it, and Section 7 covers AI tools.
 - **The code uses Java 11.** In Sketchware Pro, set the Java version to 11 in the project's build settings. In Android Studio, add this inside `android { }` in `app/build.gradle`:
 
   ```gradle
@@ -39,7 +40,9 @@ The whole game is in a few large Java files. That's on purpose: the project is b
 |---|---|
 | `MainActivity` | The Android screen. First launch questions, back button, name box |
 | `GameView` | The game itself. See the next section |
-| `LightSettings`, `LightScene`, `SnowField` | What Enhanced graphics should draw: sun, storm, snow |
+| `LightSettings`, `LightScene` | What Enhanced graphics should draw: sun, storm, clouds |
+| `SnowField` | Snow piling up on pipes and the ground, and the bird knocking it off. Both graphics modes use it |
+| `PixelWeather` | Rain, snow and storm clouds for Regular graphics, also used by the settings preview |
 | `Sounds` | Sound effects made in code |
 | `WeatherSoundPlayer`, `SoundDecoder` | The rain and storm sounds, cut into loops without a gap |
 | `Pipe` | One pair of pipes, where the gap goes, and how it moves |
@@ -63,6 +66,7 @@ The whole game is in a few large Java files. That's on purpose: the project is b
 | `ActivityLog`, `Haptics` | The log and the vibration |
 | `GamePreviewView` | The small moving preview at the top of settings |
 | `PixelUi`, `PixelDialog`, `ToastCard` | Buttons, boxes and messages in the pixel style |
+| `InviteBanner` | The match invite at the top of Settings and Replays |
 
 **ReplayActivity.java: replays and Enhanced graphics**
 
@@ -89,12 +93,14 @@ The whole game is in a few large Java files. That's on purpose: the project is b
 | `sceneLight` | Tells Enhanced graphics what is on screen |
 | `cinematicStorm` | The big lightning strike |
 | `wornEffects` | Trails, flap effects and crash effects |
-| `thrownHat` | Hats falling off, and the rocket |
+| `thrownHat` | Hats falling off, the rocket and the big wave (`WaveShow`) |
 | `rowStyles` | Name styles, banners, glows, motions and badges |
 | `autopilot` | The bird that flies by itself |
 | `dailyRounds` | Special challenge rounds |
 | `walletSync` | Coins, purchases and what you wear |
 | `roundRecorder`, `filmPlayer` | Recording a round and playing it back |
+
+`InviteCard` is the invite that slides in at the top of the game. Settings and Replays use `InviteBanner` in `SettingsActivity.java`, and both read the same list, so an answered invite doesn't show up twice.
 
 Further down are `ShopScreen`, `OnlineScreen`, `SkinMaker`, `WelcomeDialog`, `UnlockScreen` and `TalkBackReader`.
 
@@ -110,6 +116,8 @@ Further down are `ShopScreen`, `OnlineScreen`, `SkinMaker`, `WelcomeDialog`, `Un
 | The game over panel | `drawGameOverScreen` |
 | The leaderboard rows | `drawBoardRow` |
 | Challenge rewards | `Challenges` |
+| The questions on the first start | `askSetup` in `MainActivity` |
+| The pictures for those questions | `drawPreview` in `WelcomeDialog` |
 
 ---
 
@@ -154,6 +162,8 @@ Always add to the **end** of the art lists. Items find their art by number, so a
 
 New items go on sale after the score checker has run with your new files, because it puts the prices online.
 
+**A gift for the first players:** Add a line to the end of `DROPS` in `Shop`, with the item, a new code word, how many players get it and the version it starts with. Then add the same code word, number and item to `drops` and `wallet` in `firebase-rules.json`, next to the older ones. If the item has a price, everyone else can still buy it. If it's made with `EARN_FIRST` instead of a price, nobody else ever gets it.
+
 ---
 
 ## Add a sky
@@ -173,13 +183,14 @@ New items go on sale after the score checker has run with your new files, becaus
    | `animated(pictures, perSecond)` | How many pictures the animation has and how fast it plays |
    | `noWeather()`, `noSnow()`, `noClouds()`, `fewClouds()` | What shouldn't show up in front of it |
    | `alwaysRaining(storm)`, `alwaysSnowing()` | The sky brings its own weather |
+   | `throughTheDay()` | The sun really moves, from golden hour to sunset, night and morning. The picture gets painted once for each of 8 times of day, like in `paintMountainSunset`. Start with `if (!paintEveningSky(phase)) return;` |
    | `filledWith(kind, color, secondColor)` | What floats around in it, like `SkyLife.LEAVES` |
    | `matches(pipe, ground)` | The pipe and ground that go with it in online matches |
 
 3. Write a `paintMySky()` method in `SkyArt` and call it from `paintFar`. If something should be closer to the player and scroll faster, paint it in `paintNear`.
 4. Add the item to `SKIES` in `Shop`.
 
-5. To use it in online matches, add its ID to the **end** of `MATCH_MAPS` in `Leaderboard`. Players on different versions pick maps by number, so never change the order.
+5. To use it in online matches, add its ID to the **end** of `MATCH_MAPS` in `Leaderboard`. Players on different versions pick maps by number, so never change the order. The first time you add maps after a release, also add that release and how many maps it had to the front of `MAPS_BY_VERSION`, so everyone in a mixed match sees the same one.
 
 **Something new that floats around:** Add a constant in `SkyLife`, a row at the end of `HABITS` (how many, how fast they fall and drift, size, how they glow) and a row at the end of `SHAPES` (the pictures, one letter per pixel). It works in both graphics modes.
 
@@ -193,7 +204,9 @@ A sky is 144 pixels wide and 256 tall, and the ground starts at 200. The left an
 
 **A new game mode:** Add a constant, a name and a note in `Leaderboard` (`MATCH_NAMES`, `MATCH_NOTES`, `MATCH_ORDER`), and say which rules it uses in `matchTwist`. If winning works differently, look at how `RACE` and `TEAMS` are handled in `OnlineScreen` and in `verifier/checker.txt`. Both have to agree on who won.
 
-Everyone in a match has to know the mode. When you add one, raise `NEW_MODES_VERSION` or players on older versions will see something else.
+**Classic feel in matches:** `applyRules` in `OnlineScreen` turns Classic feel on for every match, whatever the player's own settings are. The numbers in `TWISTS` are written for Alternative feel, so `matchSettingsFor` scales speed, gravity, flaps, gaps and spacing to Classic. The checker does the same, so a new rule only needs its line in `TWISTS`.
+
+**Everyone in a match has to use the same rules.** When you change a mode, a rule or anything else that affects a match, raise `MATCH_RULES_VERSION` in `Leaderboard` to the version you're about to release. New rooms save that number, and older versions can't join them. They see a message to update instead.
 
 ---
 
@@ -227,7 +240,7 @@ After you change a recipe, raise `VERSION` in `Sounds`. Finished sounds are save
 
 **Names the score checker uses.** It plays rounds back with the real game code and looks up these names in `GameView`. If one of them changes, scores stop getting verified:
 
-`gameState` `score` `clock` `scale` `pipes` `pipeKit` `pipeGap` `pipeSpacing` `pipeSpeedPerSec` `birdX` `birdY` `baseBirdX` `birdVelocityY` `birdRotation` `birdTiltVelocity` `birdFrame` `lastFlapTime` `groundX` `backgroundX` `gravityPerSec` `flapVelocityPerSec` `speedVariation` `fixedStepSec` `currentFairMode` `screenWidth` `screenHeight` `settingFixedStepEnabled` `settingUpsideDownEnabled` `applyTuning` `spawnPipes` `update` `handleGameplayTap` `waitingBirdY` `chainStart` `chainNext`, and everything starting with `windowInset`, `systemBar`, `safeInset` or `REPLAY_`.
+`gameState` `score` `clock` `scale` `pipes` `pipeKit` `pipeGap` `pipeSpacing` `pipeSpeedPerSec` `birdX` `birdY` `baseBirdX` `birdVelocityY` `birdRotation` `birdTiltVelocity` `birdFrame` `lastFlapTime` `groundX` `backgroundX` `gravityPerSec` `flapVelocityPerSec` `speedVariation` `fixedStepSec` `currentFairMode` `screenWidth` `screenHeight` `settingFixedStepEnabled` `settingUpsideDownEnabled` `applyTuning` `spawnPipes` `update` `handleGameplayTap` `waitingBirdY` `chainStart` `chainNext` `autopilot` (with `wantsLift` and `nextPipeAhead`), and everything starting with `windowInset`, `systemBar`, `safeInset` or `REPLAY_`.
 
 The checker also uses `Leaderboard`, `Challenges`, `Shop`, `CustomSkins`, `Secrets` and `Pipe`. If you rename something in there, run the checker before you release.
 

@@ -364,7 +364,7 @@
         },
         "p": {
           "$uid": {
-            ".write": "auth != null && !root.child('banned').child(auth.uid).exists() && auth.uid === $uid && !data.parent().parent().child('st').exists() && data.parent().parent().child('h').exists() && ((newData.child('v').isNumber() && newData.child('v').val() >= 163) || ((!data.parent().parent().child('m').exists() || data.parent().parent().child('m').val() <= 5) && (!data.parent().parent().child('b').exists() || data.parent().parent().child('b').val() <= 27)))",
+            ".write": "(auth != null && !root.child('banned').child(auth.uid).exists() && auth.uid === $uid && !data.parent().parent().child('st').exists() && data.parent().parent().child('h').exists() && (!newData.exists() || (newData.child('v').isNumber() && newData.child('v').val() >= 163) || ((!data.parent().parent().child('m').exists() || data.parent().parent().child('m').val() <= 5) && (!data.parent().parent().child('b').exists() || data.parent().parent().child('b').val() <= 27)))) && (!newData.exists() || !data.parent().parent().child('nv').isNumber() || (newData.child('v').isNumber() && newData.child('v').val() >= data.parent().parent().child('nv').val()))",
             ".validate": "newData.hasChildren(['n', 't', 'j'])",
             "n": {
               ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 16 && newData.val().matches(/^[A-Za-z0-9_]+( [A-Za-z0-9_]+)*$/) && root.child('names').child(newData.val().toLowerCase().replace(' ', '_')).val() === $uid"
@@ -444,6 +444,9 @@
         },
         "$other": {
           ".validate": false
+        },
+        "nv": {
+          ".validate": "(newData.val() === data.val() || !data.parent().exists()) && newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 164 && newData.val() < 100000"
         }
       }
     },
@@ -454,7 +457,7 @@
     "open": {
       "$kind": {
         ".read": "auth != null",
-        ".write": "auth != null && !root.child('banned').child(auth.uid).exists() && newData.exists() && $kind.matches(/^[dres]$/)",
+        ".write": "auth != null && !root.child('banned').child(auth.uid).exists() && newData.exists() && $kind.matches(/^[dresft]$/)",
         ".validate": "newData.hasChildren(['r', 't'])",
         "r": {
           ".validate": "newData.isString() && newData.val().matches(/^[A-HJ-NP-Z2-9]{5}$/) && root.child('rooms').child(newData.val()).child('h').val() === auth.uid && root.child('rooms').child(newData.val()).child('q').val() === true && !root.child('rooms').child(newData.val()).child('st').exists()"
