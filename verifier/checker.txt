@@ -176,7 +176,7 @@ public abstract class Context {
     protected void attachBaseContext(Context base) {}
     public Context createConfigurationContext(android.content.res.Configuration c) { return this; }
     public static final int MODE_PRIVATE = 0;
-    public static final String VIBRATOR_SERVICE = "vibrator", CLIPBOARD_SERVICE = "clipboard", INPUT_METHOD_SERVICE = "input_method", ACTIVITY_SERVICE = "activity", POWER_SERVICE = "power", UI_MODE_SERVICE = "uimode", CONNECTIVITY_SERVICE = "connectivity";
+    public static final String VIBRATOR_SERVICE = "vibrator", CLIPBOARD_SERVICE = "clipboard", INPUT_METHOD_SERVICE = "input_method", ACTIVITY_SERVICE = "activity", POWER_SERVICE = "power", UI_MODE_SERVICE = "uimode", CONNECTIVITY_SERVICE = "connectivity", ACCESSIBILITY_SERVICE = "accessibility";
     private final android.view.inputmethod.InputMethodManager imm = new android.view.inputmethod.InputMethodManager();
     public static final Map<String, Object> SIM_PREFS = new HashMap<>();
     public static Intent simLastStarted; public static boolean simNoActivities;
@@ -559,7 +559,7 @@ public class Paint {
     public void setTextAlign(Align a) { if (a == null) throw new NullPointerException(); }
     public float getTextSize() { return simTextSize; }
     public float measureText(String t) { return t.length() * simTextSize * 0.6f; }
-    public float measureText(CharSequence t, int from, int to) { return (to - from) * simTextSize * 0.6f; } public float measureText(String t, int from, int to) { return (to - from) * simTextSize * 0.6f; }
+    public void getTextBounds(String t, int from, int to, Rect out) { out.set(0, -Math.round(simTextSize * 0.7f), Math.round((to - from) * simTextSize * 0.6f), 0); } public float measureText(CharSequence t, int from, int to) { return (to - from) * simTextSize * 0.6f; } public float measureText(String t, int from, int to) { return (to - from) * simTextSize * 0.6f; }
     public Typeface setTypeface(Typeface t) { return t; }
     public static long allocCount;
     public MaskFilter maskFilter; private int color = 0xFF000000; private float strokeWidth; private ColorFilter colorFilter; private Shader shader; private Xfermode xfermode;
@@ -619,6 +619,7 @@ package android.graphics;
 public final class Rect {
     public int left, top, right, bottom;
     public Rect() {}
+    public boolean intersect(int l, int t, int r, int b) { return true; }
     public Rect(int l, int t, int r, int b) { set(l, t, r, b); }
     public float exactCenterX() { return (left + right) * 0.5f; } public float exactCenterY() { return (top + bottom) * 0.5f; }
     public void set(int l, int t, int r, int b) { left = l; top = t; right = r; bottom = b; }
@@ -638,6 +639,9 @@ package android.graphics;
 public class RectF {
     public float left, top, right, bottom;
     public RectF() {}
+    public void union(RectF r) { set(Math.min(left, r.left), Math.min(top, r.top), Math.max(right, r.right), Math.max(bottom, r.bottom)); }
+    public RectF(Rect r) { set(r.left, r.top, r.right, r.bottom); }
+    public void roundOut(Rect r) { r.set((int) Math.floor(left), (int) Math.floor(top), (int) Math.ceil(right), (int) Math.ceil(bottom)); }
     public RectF(RectF r) { set(r.left, r.top, r.right, r.bottom); }
     public RectF(float l, float t, float r, float b) { set(l, t, r, b); }
     public void inset(float dx, float dy) { left += dx; top += dy; right -= dx; bottom -= dy; }
@@ -1057,6 +1061,12 @@ public interface Editable extends CharSequence {}
 === FILE: android/text/InputFilter.java
 package android.text;
 public interface InputFilter { CharSequence filter(CharSequence s, int a, int b, Spanned d, int f, int g); class LengthFilter implements InputFilter { private final int max; public LengthFilter(int m) { max = m; } public CharSequence filter(CharSequence s, int a, int b, Spanned d, int f, int g) { return null; } public int getMax() { return max; } } }
+=== FILE: android/os/Looper.java
+package android.os;
+public class Looper { public static Looper getMainLooper() { return new Looper(); } }
+=== FILE: android/os/Handler.java
+package android.os;
+public class Handler { public Handler(Looper l) {} public boolean postDelayed(Runnable r, long ms) { return true; } public void removeCallbacksAndMessages(Object o) {} }
 === FILE: android/text/Spanned.java
 package android.text;
 public interface Spanned extends CharSequence { }
@@ -1352,6 +1362,14 @@ public class View { protected final void setMeasuredDimension(int w, int h) {} p
     public final boolean isFocusable() { return true; }
     public CharSequence getAccessibilityClassName() { return "View"; }
     protected void onLayout(boolean changed, int l, int t, int r, int b) {}
+    public static final int LAYER_TYPE_NONE = 0, LAYER_TYPE_HARDWARE = 2;
+    public void setLayerType(int type, android.graphics.Paint paint) {}
+    public android.view.accessibility.AccessibilityNodeProvider getAccessibilityNodeProvider() { return null; }
+    public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo i) {}
+    public boolean performAccessibilityAction(int a, android.os.Bundle b) { return false; }
+    protected boolean dispatchHoverEvent(MotionEvent e) { return false; }
+    public void announceForAccessibility(CharSequence t) {}
+    public void getLocationOnScreen(int[] at) { at[0] = at[1] = 0; }
     public interface OnClickListener { void onClick(View v); }
     public interface OnLongClickListener { boolean onLongClick(View v); }
     public interface OnLayoutChangeListener { void onLayoutChange(View v, int left, int top, int right, int bottom, int oldLeft, int oldTop, int oldRight, int oldBottom); }
@@ -1486,9 +1504,40 @@ public abstract class ViewGroup extends View implements ViewParent {
     public void requestDisallowInterceptTouchEvent(boolean no) {}
     public void setClipChildren(boolean clip) {}
 }
+=== FILE: android/view/accessibility/AccessibilityManager.java
+package android.view.accessibility;
+public class AccessibilityManager { public boolean isEnabled() { return false; } public boolean isTouchExplorationEnabled() { return isEnabled(); } }
+=== FILE: android/view/accessibility/AccessibilityEvent.java
+package android.view.accessibility;
+public class AccessibilityEvent {
+    public static final int TYPE_VIEW_CLICKED = 1, TYPE_VIEW_HOVER_ENTER = 128, TYPE_VIEW_HOVER_EXIT = 256, TYPE_WINDOW_CONTENT_CHANGED = 2048, TYPE_VIEW_ACCESSIBILITY_FOCUSED = 32768, TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED = 65536, CONTENT_CHANGE_TYPE_SUBTREE = 1;
+    public static AccessibilityEvent obtain(int type) { return new AccessibilityEvent(); }
+    public void setPackageName(CharSequence c) {} public void setClassName(CharSequence c) {} public void setContentDescription(CharSequence c) {}
+    public void setSource(android.view.View v, int id) {} public void setContentChangeTypes(int t) {}
+}
+=== FILE: android/view/accessibility/AccessibilityNodeInfo.java
+package android.view.accessibility;
+public class AccessibilityNodeInfo {
+    public static final int ACTION_CLICK = 16, ACTION_ACCESSIBILITY_FOCUS = 64, ACTION_CLEAR_ACCESSIBILITY_FOCUS = 128, ACTION_SCROLL_FORWARD = 4096, ACTION_SCROLL_BACKWARD = 8192, FOCUS_ACCESSIBILITY = 2;
+    public CharSequence label; public boolean click; public final android.graphics.Rect screen = new android.graphics.Rect(); public final java.util.List<Integer> kids = new java.util.ArrayList<>();
+    public static AccessibilityNodeInfo obtain(android.view.View v) { return new AccessibilityNodeInfo(); }
+    public static AccessibilityNodeInfo obtain(android.view.View v, int id) { return new AccessibilityNodeInfo(); }
+    public void addChild(android.view.View v, int id) { kids.add(id); } public void setParent(android.view.View v) {}
+    public void setPackageName(CharSequence c) {} public void setClassName(CharSequence c) {} public void setContentDescription(CharSequence c) { label = c; }
+    public void setBoundsInParent(android.graphics.Rect r) {} public void setBoundsInScreen(android.graphics.Rect r) { screen.set(r); }
+    public void setEnabled(boolean b) {} public void setVisibleToUser(boolean b) {} public void setFocusable(boolean b) {} public void setClickable(boolean b) { click = b; }
+    public void setScrollable(boolean b) {} public void setAccessibilityFocused(boolean b) {} public void addAction(int a) {}
+}
+=== FILE: android/view/accessibility/AccessibilityNodeProvider.java
+package android.view.accessibility;
+public abstract class AccessibilityNodeProvider {
+    public AccessibilityNodeInfo createAccessibilityNodeInfo(int id) { return null; }
+    public boolean performAction(int id, int action, android.os.Bundle b) { return false; }
+    public AccessibilityNodeInfo findFocus(int kind) { return null; }
+}
 === FILE: android/view/ViewParent.java
 package android.view;
-public interface ViewParent { void requestDisallowInterceptTouchEvent(boolean no); }
+public interface ViewParent { void requestDisallowInterceptTouchEvent(boolean no); default boolean requestSendAccessibilityEvent(View v, android.view.accessibility.AccessibilityEvent e) { return true; } }
 === FILE: android/view/ViewPropertyAnimator.java
 package android.view;
 import android.animation.TimeInterpolator;
@@ -2610,7 +2659,18 @@ final class Replayer {
         return run(compressed, claimedScore, claimedClassic, challenge, false);
     }
 
+    static boolean level;
+
     static Result run(byte[] compressed, int claimedScore, boolean claimedClassic, boolean challenge, boolean match) {
+        level = match;
+        Result first = runOnce(compressed, claimedScore, claimedClassic, challenge, match);
+        if (!match || first.verdict == OK) return first;
+        level = false;
+        Result second = runOnce(compressed, claimedScore, claimedClassic, challenge, match);
+        return second.verdict == OK ? second : first;
+    }
+
+    private static Result runOnce(byte[] compressed, int claimedScore, boolean claimedClassic, boolean challenge, boolean match) {
         Result result = new Result();
         Recording r;
         try {
@@ -2689,6 +2749,7 @@ final class Replayer {
         if (!same(r.speedVariation, 1f)) return result.fail(REJECTED, "the pipe speed did not match the fair settings");
         set(view, "speedVariation", 1f);
         ((Pipe.Kit) get(view, "pipeKit")).even = match;
+        ((Pipe.Kit) get(view, "pipeKit")).level = match && level;
         call(view, "applyTuning", new Class<?>[0]);
         if (!same((Float) get(view, "scale"), r.scale) || (Integer) get(view, "pipeGap") != r.pipeGap
                 || (Integer) get(view, "pipeSpacing") != r.pipeSpacing || !same((Float) get(view, "pipeSpeedPerSec"), r.pipeSpeed)
@@ -3641,7 +3702,7 @@ public final class Verifier {
         flush(update);
 
         Map<String, java.util.Set<String>> filled = new LinkedHashMap<>();
-        for (String branch : new String[] {"profiles", "skins", "friends", "modes", "inbox"}) filled.put(branch, new java.util.TreeSet<>(getMap("/" + branch + ".json?shallow=true").keySet()));
+        for (String branch : new String[] {"profiles", "skins", "friends", "modes", "inbox", "privacy", "renames"}) filled.put(branch, new java.util.TreeSet<>(getMap("/" + branch + ".json?shallow=true").keySet()));
         Map<String, Object> handles = getMap("/handles.json");
         Map<String, Object> at = getMap("/at.json");
         java.util.Set<String> wallets = new java.util.TreeSet<>(getMap("/wallet.json?shallow=true").keySet());
@@ -3726,7 +3787,7 @@ public final class Verifier {
             for (String branch : new String[] {"wallet", "buy", "codes", "friends", "inbox", "skins", "reports", "skinwait", "sessions", "replays", "verdicts", "touch", "asks"}) remove(update, branch + "/" + user);
             wallets.remove(user);
             if (famous) continue;
-            for (String branch : new String[] {"scores", "vscores", "weekly", "vweekly", "modes", "profiles", "seen", "at"}) remove(update, branch + "/" + user);
+            for (String branch : new String[] {"scores", "vscores", "weekly", "vweekly", "modes", "profiles", "seen", "at", "privacy", "renames"}) remove(update, branch + "/" + user);
             String handle = Json.string(Json.object(at.get(user)), "h");
             if (!handle.isEmpty() && user.equals(handles.get(handle))) {
                 remove(update, "handles/" + handle);
@@ -4488,11 +4549,14 @@ final class Boards {
         return found;
     }
 
-    static void handles(Map<String, Object> at) {
+    static void handles(Map<String, Object> at) throws IOException {
         if (!on()) return;
         Map<String, Object> all = new LinkedHashMap<>();
+        Map<String, Object> hidden = Verifier.getMap("/privacy.json");
         for (Map.Entry<String, Object> one : at.entrySet()) {
             String handle = Json.string(Json.object(one.getValue()), "h");
+            Map<String, Object> choices = Json.object(hidden.get(one.getKey()));
+            if (choices != null && Boolean.TRUE.equals(choices.get("h"))) continue;
             if (SettingsActivity.Leaderboard.handleProblem(handle) == null) all.put(one.getKey(), handle);
         }
         state.put("handles", all);
@@ -4614,7 +4678,7 @@ final class Boards {
             String design = Json.string(Verifier.getMap("/skins/" + Verifier.enc(user) + ".json"), "d");
             Object before = design.matches("[0-9a-f]{702}") ? part("skins").put(user, design) : part("skins").remove(user);
             if (!design.equals(before == null ? "" : before)) changed = true;
-            String handle = Json.string(Verifier.getMap("/at/" + Verifier.enc(user) + ".json"), "h");
+            String handle = Boolean.TRUE.equals(Verifier.getMap("/privacy/" + Verifier.enc(user) + ".json").get("h")) ? "" : Json.string(Verifier.getMap("/at/" + Verifier.enc(user) + ".json"), "h");
             Object known = SettingsActivity.Leaderboard.handleProblem(handle) == null ? part("handles").put(user, handle) : part("handles").remove(user);
             if (!handle.equals(known == null ? "" : known)) changed = true;
             Object words = Json.parse(Verifier.orNull(Verifier.call("GET", "/profiles/" + Verifier.enc(user) + "/b.json", null, false, null).body));
