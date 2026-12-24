@@ -221,7 +221,7 @@
     },
     "names": {
       "$key": {
-        ".write": "auth != null && !root.child('banned').child(auth.uid).exists() && (!data.exists() || data.val() === auth.uid)",
+        ".write": "auth != null && !root.child('banned').child(auth.uid).exists() && (data.val() === auth.uid || (!data.exists() && (!root.child('scores').child(auth.uid).exists() || root.child('scores').child(auth.uid).child('n').val().toLowerCase().replace(' ', '_') === $key || newData.parent().parent().child('renames').child(auth.uid).child('a').val() === now)))",
         ".validate": "newData.isString() && newData.val() === auth.uid && $key.length <= 16 && $key.matches(/^[a-z0-9_]+$/) && !$key.matches(/(fuck|fukk|fvck|phuk|shit|cunt|bitch|biatch|nigg|niga|nigr|faggot|fagot|whore|slut|asshole|arsehole|dumbass|jackass|dickhead|bigdick|cocksuck|penis|vagina|porn|retard|hitler|nazi|dildo|jizz|twat|wanker|bastard|pussy|blowjob|handjob|orgasm|molest|pedophil|kike|tranny|negro|beaner|wetback|skank|horny|titties|boobies|testicle|clitoris|killyourself|goddam|damn|piss|douche|bollock|kkk)/) && !$key.matches(/^(ass|arse|cum|cock|dick|dik|fuk|fag|tit|hoe|thot|sex|sexy|rape|raped|rapist|coon|spic|pedo|cuck|hell|butt|homo|milf|pimp|nig|wtf|stfu|gtfo|kms|kys|crap|prick|wank|anal|anus|semen|nude|nudes|boob|heil|chink|gook|sht|fck|btch)s?$/) && !$key.matches(/^(ass|arse|cum|cock|dick|dik|fuk|fag|tit|hoe|thot|sex|sexy|rape|raped|rapist|coon|spic|pedo|cuck|hell|butt|homo|milf|pimp|nig|wtf|stfu|gtfo|kms|kys|crap|prick|wank|anal|anus|semen|nude|nudes|boob|heil|chink|gook|sht|fck|btch)s?_/) && !$key.matches(/_(ass|arse|cum|cock|dick|dik|fuk|fag|tit|hoe|thot|sex|sexy|rape|raped|rapist|coon|spic|pedo|cuck|hell|butt|homo|milf|pimp|nig|wtf|stfu|gtfo|kms|kys|crap|prick|wank|anal|anus|semen|nude|nudes|boob|heil|chink|gook|sht|fck|btch)s?$/) && !$key.matches(/_(ass|arse|cum|cock|dick|dik|fuk|fag|tit|hoe|thot|sex|sexy|rape|raped|rapist|coon|spic|pedo|cuck|hell|butt|homo|milf|pimp|nig|wtf|stfu|gtfo|kms|kys|crap|prick|wank|anal|anus|semen|nude|nudes|boob|heil|chink|gook|sht|fck|btch)s?_/)",
         ".read": true
       }
@@ -405,6 +405,9 @@
             "e": {
               ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 9999999"
             },
+            "m": {
+              ".validate": "newData.isString() && newData.val().length <= 440 && newData.val().matches(/^[0-9]{1,4}[.]-?[0-9]{1,6}[.][A-Za-z0-9]*!?$/)"
+            },
             "$other": {
               ".validate": false
             }
@@ -471,6 +474,9 @@
           },
           "h": {
             ".validate": "newData.isString() && newData.val() === root.child('at').child($friend).child('h').val()"
+          },
+          "o": {
+            ".validate": "newData.val() === true && (auth.uid === $friend || data.val() === true)"
           }
         }
       }
@@ -481,7 +487,7 @@
         ".write": "auth != null && auth.uid === $uid && !newData.exists()",
         "a": {
           "$from": {
-            ".write": "auth != null && !root.child('banned').child(auth.uid).exists() && ((auth.uid === $from && $uid !== $from && !data.exists() && newData.exists() && !newData.child('x').exists() && root.child('scores').child($uid).exists() && !root.child('friends').child($uid).child($from).exists() && newData.parent().parent().parent().parent().child('asks').child($from).val() === now) || (auth.uid === $uid && data.exists()) || (auth.uid === $from && !newData.exists() && data.child('x').val() !== true))",
+            ".write": "auth != null && !root.child('banned').child(auth.uid).exists() && ((auth.uid === $from && $uid !== $from && !data.exists() && newData.exists() && !newData.child('x').exists() && root.child('privacy').child($uid).child('r').val() !== true && root.child('scores').child($uid).exists() && !root.child('friends').child($uid).child($from).exists() && newData.parent().parent().parent().parent().child('asks').child($from).val() === now) || (auth.uid === $uid && data.exists()) || (auth.uid === $from && !newData.exists() && data.child('x').val() !== true))",
             ".validate": "newData.hasChildren(['n', 't'])",
             "n": {
               ".validate": "newData.val() === data.val() || (newData.isString() && newData.val().length >= 1 && newData.val().length <= 16 && newData.val().matches(/^[A-Za-z0-9_]+( [A-Za-z0-9_]+)*$/) && root.child('names').child(newData.val().toLowerCase().replace(' ', '_')).val() === $from)"
@@ -502,7 +508,7 @@
         },
         "i": {
           "$from": {
-            ".write": "auth != null && !root.child('banned').child(auth.uid).exists() && ((auth.uid === $from && newData.exists() && root.child('friends').child($uid).child($from).exists() && (!data.exists() || now - data.child('t').val() > 2000)) || (auth.uid === $uid && !newData.exists()))",
+            ".write": "auth != null && !root.child('banned').child(auth.uid).exists() && ((auth.uid === $from && newData.exists() && root.child('friends').child($uid).child($from).exists() && root.child('privacy').child($uid).child('i').val() !== true && (!data.exists() || now - data.child('t').val() > 2000)) || (auth.uid === $uid && !newData.exists()))",
             ".validate": "newData.hasChildren(['r', 'm', 'n', 't'])",
             "r": {
               ".validate": "newData.isString() && newData.val().matches(/^[A-HJ-NP-Z2-9]{5}$/) && root.child('rooms').child(newData.val()).child('p').child($from).exists()"
@@ -570,8 +576,8 @@
     },
     "at": {
       "$uid": {
-        ".read": true,
-        ".write": "auth != null && !root.child('banned').child(auth.uid).exists() && auth.uid === $uid && (newData.exists() || newData.parent().parent().child('handles').child(data.child('h').val()).val() !== auth.uid) && (!data.exists() || !newData.exists() || (now - data.child('t').val() > 259200000 && (newData.parent().parent().child('handles').child(data.child('h').val()).val() !== auth.uid || newData.child('h').val() === data.child('h').val())))",
+        ".read": "(auth != null && auth.uid === $uid) || root.child('privacy').child($uid).child('h').val() !== true",
+        ".write": "auth != null && !root.child('banned').child(auth.uid).exists() && auth.uid === $uid && ((!data.exists() && newData.exists()) || (data.exists() && !newData.exists() && !root.child('scores').child(auth.uid).exists() && newData.parent().parent().child('handles').child(data.child('h').val()).val() !== auth.uid))",
         ".validate": "newData.hasChildren(['h', 't'])",
         "h": {
           ".validate": "newData.isString() && newData.parent().parent().parent().child('handles').child(newData.val()).val() === $uid"
@@ -581,6 +587,31 @@
         },
         "$other": {
           ".validate": false
+        }
+      }
+    },
+    "renames": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && !root.child('banned').child(auth.uid).exists() && auth.uid === $uid && (newData.exists() || !root.child('scores').child(auth.uid).exists())",
+        ".validate": "newData.child('a').val() === now && (!data.exists() ? !newData.child('b').exists() : newData.child('b').val() === data.child('a').val() && (!data.child('b').exists() || now - data.child('b').val() > 604800000))",
+        "a": {
+          ".validate": "newData.isNumber()"
+        },
+        "b": {
+          ".validate": "newData.isNumber()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "privacy": {
+      "$uid": {
+        ".read": true,
+        ".write": "auth != null && !root.child('banned').child(auth.uid).exists() && auth.uid === $uid && (!newData.exists() || root.child('scores').child($uid).exists())",
+        "$what": {
+          ".validate": "$what.matches(/^[rish]$/) && newData.val() === true"
         }
       }
     },
