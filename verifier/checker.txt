@@ -268,6 +268,7 @@ public class Intent {
     public static final int FLAG_GRANT_READ_URI_PERMISSION = 1, FLAG_ACTIVITY_NEW_TASK = 0x10000000, FLAG_ACTIVITY_CLEAR_TASK = 0x8000;
     public String simClassName; public int simFlags;
     public Intent setClassName(String pkg, String cls) { simClassName = cls; return this; }
+    public static final int FLAG_ACTIVITY_CLEAR_TOP = 0x04000000, FLAG_ACTIVITY_SINGLE_TOP = 0x20000000;
     public Intent addFlags(int flags) { simFlags |= flags; return this; }
     public Intent putExtra(String key, Uri value) { return this; }
 }
@@ -2407,6 +2408,9 @@ final class Replayer {
         int steps;
         int twist = -1;
         int restMode;
+        double slowShare = SLOW_SHARE;
+        String odd;
+        double luck = Double.NaN;
         final List<Mark> marks = new ArrayList<>();
 
         Result fail(int verdict, String why) {
@@ -2431,7 +2435,10 @@ final class Replayer {
     static final double FAST_SLACK_SEC = 8.5;
     static final double SLOW_SHARE = 1.10;
     static final double SLOW_SLACK_SEC = 6.0;
-    static final long MAX_GAP_MS = 20000L;
+    static final double SMOOTH_SLOW_SHARE = 1.025;
+    static final double SLOW_SHARE_PER_LATE_FRAME = 3.0;
+    static final int LATE_FRAME_MIN = 600;
+    static final long MAX_GAP_MS = 27000L;
     static final int MIN_PLAY_HEIGHT = 160;
     static final int MAX_PAUSES = 200;
     static final double QUICK_PAUSE_SEC = 2.0;
@@ -2715,7 +2722,7 @@ final class Replayer {
             if (twist < 0) return result.fail(SKIPPED, "its settings don't match any challenge");
             if (SettingsActivity.fairPlayMode(r.prefs) != r.mode) return result.fail(REJECTED, "the game mode did not match the settings");
             result.twist = twist;
-            result.restMode = Challenges.modeOf(twist, r.prefs);
+            result.restMode = match ? Challenges.matchModeOf(twist, r.prefs) : Challenges.modeOf(twist, r.prefs);
         } else {
             if (r.mode != SettingsActivity.FAIR_STANDARD && r.mode != SettingsActivity.FAIR_CLASSIC) {
                 return result.fail(REJECTED, "the replay has no fair game mode");
@@ -2746,6 +2753,7 @@ final class Replayer {
         prefs.clear();
         prefs.putAll(r.prefs);
         prefs.put("boardAsked", true);
+        prefs.put(SettingsActivity.KEY_PHYSICS_CHOSEN, true);
         prefs.put(SettingsActivity.PREF_BOARD_AUTO_POST, false);
         prefs.put(SettingsActivity.PREF_ACTIVITY_LOG_ENABLED, false);
         prefs.put(SettingsActivity.PREF_SOUND_ENABLED, false);
@@ -2848,6 +2856,9 @@ final class Replayer {
         int pauses = 0;
         int quickPauses = 0;
         double resumedAt = 0.0;
+        int lateFrames = 0;
+        float lastStep = 0f;
+        PlayStyle style = new PlayStyle(view);
         for (int i = 0; i < events.length; i++) {
             Object now = gameState.get(view);
             int value = events[i];
@@ -2886,6 +2897,7 @@ final class Replayer {
                     started = true;
                 } else {
                     if (now != playing) return result.fail(REJECTED, "the run did not play out the same way (the bird crashed sooner)");
+                    style.onFlap(lastStep);
                     tap.invoke(view);
                 }
                 flaps++;
@@ -2900,7 +2912,11 @@ final class Replayer {
             if (fixed && !same(dt, fixedStep)) return result.fail(REJECTED, "a frame had an impossible length");
             seconds += dt;
             frames++;
+            if (dt >= maxStep) lateFrames++;
+            lastStep = dt;
+            if (flapFollows(events, i + 1)) style.beforeFlapStep(dt);
             update.invoke(view, dt);
+            style.afterStep();
         }
         if (!fixed && frames > 600 && frames > seconds * MAX_FRAME_RATE) return result.fail(REJECTED, "the frame rate was higher than any screen can show");
         if (!ended) return result.fail(REJECTED, "the replay has no end mark");
@@ -2912,9 +2928,129 @@ final class Replayer {
         if (result.score != claimedScore) {
             return result.fail(REJECTED, "the replay scored " + result.score + ", not " + claimedScore);
         }
+        if (!fixed && frames > LATE_FRAME_MIN) {
+            result.slowShare = Math.min(SLOW_SHARE, SMOOTH_SLOW_SHARE + SLOW_SHARE_PER_LATE_FRAME * lateFrames / frames);
+        }
+        result.odd = style.problem(!match);
+        if (!match) result.luck = style.steadyLuck();
         result.verdict = OK;
         result.why = "";
         return result;
+    }
+
+    private static boolean flapFollows(int[] events, int from) {
+        for (int i = from; i < events.length; i++) {
+            if (events[i] == GameView.REPLAY_FLAP) return true;
+            if ((events[i] & GameView.REPLAY_MARK) == 0) return false;
+        }
+        return false;
+    }
+
+    static final class PlayStyle {
+        static final int PILOT_FLAPS = 40, STEADY_FLAPS = 80, LUCK_PIPES = 8, LUCK_RUN_PIPES = 12, SAMPLE_PIPES = 4000;
+        static final double PILOT_SHARE = 0.85, STEADY_RATIO = 0.8;
+        static final float STEADY_STEP_SEC = 0.021f;
+        static final String PILOT = "the bird was flown by an autopilot", STEADY = "the flaps were timed by a program",
+                LUCK = "the pipes were not random";
+        private final GameView view;
+        private final Object pilot;
+        private final Method wantsLift, nextPipe;
+        private final List<Float> offsets = new ArrayList<>(), travels = new ArrayList<>(), steps = new ArrayList<>();
+        private final List<Integer> tops = new ArrayList<>();
+        private boolean waited;
+        private int asked, agreed, score;
+
+        PlayStyle(GameView view) throws ReflectiveOperationException {
+            this.view = view;
+            pilot = get(view, "autopilot");
+            wantsLift = pilot.getClass().getDeclaredMethod("wantsLift", float.class);
+            wantsLift.setAccessible(true);
+            nextPipe = pilot.getClass().getDeclaredMethod("nextPipeAhead", float.class, float.class, float.class);
+            nextPipe.setAccessible(true);
+        }
+
+        private Pipe next() throws ReflectiveOperationException {
+            return (Pipe) nextPipe.invoke(pilot, 0f, (Float) call(view, "hitboxHalfWidth", new Class<?>[0]), (Float) get(view, "birdX"));
+        }
+
+        void beforeFlapStep(float dt) throws ReflectiveOperationException {
+            waited = !(Boolean) wantsLift.invoke(pilot, dt);
+        }
+
+        void onFlap(float dt) throws ReflectiveOperationException {
+            if (dt <= 0f) return;
+            asked++;
+            if (waited && (Boolean) wantsLift.invoke(pilot, dt)) agreed++;
+            Pipe pipe = next();
+            int pipeGap = Math.max(1, (Integer) get(view, "pipeGap"));
+            float speed = (Float) get(view, "birdVelocityY");
+            if (pipe == null || speed == 0f) return;
+            offsets.add(((Float) get(view, "birdY") - pipe.getBottomPipeY(pipeGap)) / pipeGap);
+            travels.add(Math.abs(speed) * dt / pipeGap);
+            steps.add(dt);
+        }
+
+        void afterStep() throws ReflectiveOperationException {
+            int now = (Integer) get(view, "score");
+            if (now == score) return;
+            score = now;
+            float birdX = (Float) get(view, "birdX");
+            Pipe passed = null;
+            @SuppressWarnings("unchecked")
+            List<Pipe> pipes = (List<Pipe>) get(view, "pipes");
+            for (Pipe pipe : pipes) {
+                if (pipe.isScored && (passed == null || Math.abs(pipe.x - birdX) < Math.abs(passed.x - birdX))) passed = pipe;
+            }
+            if (passed != null) tops.add(passed.topPipeY);
+        }
+
+        String problem(boolean checkLuck) throws ReflectiveOperationException {
+            if (asked >= PILOT_FLAPS && agreed >= asked * PILOT_SHARE) return PILOT;
+            if (offsets.size() >= STEADY_FLAPS && middle(steps) <= STEADY_STEP_SEC && tightestHalf(offsets) < middle(travels) * STEADY_RATIO) return STEADY;
+            return checkLuck && tops.size() >= LUCK_PIPES && luck() < -4.75 + 4.2 / Math.sqrt(tops.size() - 1) ? LUCK : null;
+        }
+
+        private static float tightestHalf(List<Float> values) {
+            List<Float> sorted = new ArrayList<>(values);
+            java.util.Collections.sort(sorted);
+            int half = sorted.size() / 2;
+            float best = Float.MAX_VALUE;
+            for (int i = 0; i + half < sorted.size(); i++) best = Math.min(best, sorted.get(i + half) - sorted.get(i));
+            return best;
+        }
+
+        private static float middle(List<Float> values) {
+            List<Float> sorted = new ArrayList<>(values);
+            java.util.Collections.sort(sorted);
+            return sorted.get(sorted.size() / 2);
+        }
+
+        double steadyLuck() throws ReflectiveOperationException {
+            return tops.size() < LUCK_RUN_PIPES ? Double.NaN : luck();
+        }
+
+        double luck() throws ReflectiveOperationException {
+            Pipe.Kit kit = (Pipe.Kit) get(view, "pipeKit");
+            kit.random.setSeed(20131224L);
+            double[] jumps = new double[SAMPLE_PIPES];
+            int last = 0;
+            for (int i = 0; i <= SAMPLE_PIPES; i++) {
+                Pipe pipe = (Pipe) call(view, "createPipe", new Class<?>[] {float.class}, 0f);
+                if (i > 0) jumps[i - 1] = Math.abs(pipe.topPipeY - last);
+                last = pipe.topPipeY;
+            }
+            double mean = 0.0, spread = 0.0, linked = 0.0;
+            for (double jump : jumps) mean += jump / jumps.length;
+            for (int i = 0; i < jumps.length; i++) {
+                spread += (jumps[i] - mean) * (jumps[i] - mean) / jumps.length;
+                if (i > 0) linked += (jumps[i] - mean) * (jumps[i - 1] - mean) / jumps.length;
+            }
+            int count = tops.size() - 1;
+            double total = 0.0;
+            for (int i = 1; i <= count; i++) total += Math.abs(tops.get(i) - tops.get(i - 1));
+            double wide = Math.sqrt(Math.max(1e-9, count * spread + 2.0 * (count - 1) * Math.max(0.0, linked)));
+            return (total - count * mean) / wide;
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -2971,7 +3107,7 @@ final class Replayer {
             }
             double real = (time - started - pausedMs) / 1000.0;
             if (mark.seconds > real + FAST_SLACK_SEC) return "the run was played faster than real time";
-            double lag = real - mark.seconds * SLOW_SHARE;
+            double lag = real - mark.seconds * result.slowShare;
             if (lag > slowest + SLOW_SLACK_SEC) return "the run was played in slow motion";
             slowest = Math.min(slowest, lag);
             previous = time;
@@ -3018,6 +3154,10 @@ public final class Verifier {
     static final long SPARE_NAME_MS = 2L * DAY_MS;
     static final int PROTECTED_TOP = 100;
     static final int BATCH = 400;
+    static final int HANDLES_VERSION = 164;
+    static final long HANDLE_TIME_MS = 21L * DAY_MS;
+    static final String OFFICIAL_REPO = "FlappyRecreator/FlappyB64bitAndroid";
+    static final String[] PLAYER_BRANCHES = {"scores", "vscores", "weekly", "vweekly", "modes", "profiles", "wallet", "seen", "friends", "inbox", "privacy", "skins", "renames", "sessions", "replays", "verdicts", "buy", "codes", "touch", "asks", "reports", "skinwait", "meta/luck"};
     static final long STRIKE_WINDOW_MS = 7L * DAY_MS;
     static final int STRIKES_TO_BAN = 3;
     static final long AUTO_BAN_MS = 14L * DAY_MS;
@@ -3046,7 +3186,7 @@ public final class Verifier {
         String account = System.getenv("FIREBASE_SERVICE_ACCOUNT");
         if (args.length > 0) account = new String(Files.readAllBytes(Paths.get(args[0])), StandardCharsets.UTF_8);
         if (account == null || account.trim().isEmpty()) {
-            System.out.println("The FIREBASE_SERVICE_ACCOUNT secret is missing. See LEADERBOARD_SETUP.md.");
+            System.out.println("The FIREBASE_SERVICE_ACCOUNT secret is missing. See OWN_SERVER.md.");
             System.exit(1);
         }
         String url = System.getenv("DATABASE_URL");
@@ -3064,7 +3204,7 @@ public final class Verifier {
             System.exit(1);
         }
         String project = Json.string(key, "project_id");
-        if (url.equals(SettingsActivity.Leaderboard.DATABASE_URL) && !"FlappyRecreator/FlappyB64bitAndroid".equalsIgnoreCase(System.getenv("GITHUB_REPOSITORY")) && project.matches("[a-z0-9-]{4,40}") && !url.contains("//" + project + "-default-rtdb.")) database = ownDatabase(project);
+        if (url.equals(SettingsActivity.Leaderboard.DATABASE_URL) && !OFFICIAL_REPO.equalsIgnoreCase(System.getenv("GITHUB_REPOSITORY")) && project.matches("[a-z0-9-]{4,40}") && !url.contains("//" + project + "-default-rtdb.")) database = ownDatabase(project);
         accessToken = signIn(key);
         try {
             call("PATCH", "/config.json?print=silent", "{\"checked\":{\".sv\":\"timestamp\"}}", false, null);
@@ -3156,18 +3296,23 @@ public final class Verifier {
     }
 
     static void stockShop() throws IOException {
-        Map<String, Object> listed = getMap("/shop.json");
-        Map<String, Object> update = new LinkedHashMap<>();
         List<Shop.Item> sold = new ArrayList<>(Arrays.asList(Shop.ITEMS));
         sold.add(Shop.ONLINE_PASS);
+        long total = 7L;
+        for (Shop.Item item : sold) if (!item.earned()) total = total * 31L + item.id.hashCode() * 17L + item.price;
+        String mark = Long.toHexString(total) + ":" + System.currentTimeMillis() / DAY_MS;
+        if (mark.equals(Json.parse(orNull(call("GET", "/meta/shopList.json", null, false, null).body)))) return;
+        Map<String, Object> listed = getMap("/shop.json");
+        Map<String, Object> update = new LinkedHashMap<>();
         for (Shop.Item item : sold) {
             if (item.earned() || item.price <= 0) continue;
             Object price = listed.remove(item.id);
             if (!(price instanceof Double) || (Double) price != item.price) update.put(item.id, (double) item.price);
         }
         for (String gone : listed.keySet()) if (gone.matches("[a-z]_[a-z0-9]{1,24}")) update.put(gone, null);
+        if (!update.isEmpty()) call("PATCH", "/shop.json?print=silent", Json.write(update), false, null);
+        call("PUT", "/meta/shopList.json?print=silent", Json.write(mark), false, null);
         if (update.isEmpty()) return;
-        call("PATCH", "/shop.json?print=silent", Json.write(update), false, null);
         report.add("Put " + update.size() + " shop price(s) online.");
     }
 
@@ -3202,10 +3347,18 @@ public final class Verifier {
         }
         int floor = SettingsActivity.Leaderboard.FORCE_VERSION;
         if (code >= floor && Json.number(config, "min") < floor) update.put("min", (double) floor);
+        long now = System.currentTimeMillis(), handleBy = Json.number(config, "handleBy");
+        if (code >= HANDLES_VERSION && handleBy <= 0 && OFFICIAL_REPO.equalsIgnoreCase(System.getenv("GITHUB_REPOSITORY"))) {
+            handleBy = now + HANDLE_TIME_MS;
+            update.put("handleBy", (double) handleBy);
+            report.add("Every account needs a handle by " + java.time.Instant.ofEpochMilli(handleBy).toString().substring(0, 16).replace('T', ' ') + " UTC.");
+        }
+        if (handleBy > 0 && now >= handleBy && Math.max(floor, Json.number(config, "min")) < HANDLES_VERSION) update.put("min", (double) HANDLES_VERSION);
+        if (update.containsKey("min")) update.put("minAt", (double) now);
         if (update.isEmpty()) return;
         call("PATCH", "/config.json?print=silent", Json.write(update), false, null);
-        report.add("Told the game that " + name + " is out" + (update.containsKey("min") ? " and that version " + floor + " or newer is needed." : "."));
         minVersion = Long.MIN_VALUE;
+        if (update.containsKey("latest") || update.containsKey("min")) report.add("Told the game that " + name + " is out" + (update.containsKey("min") ? " and that version " + Json.number(update, "min") + " or newer is needed." : "."));
     }
 
     static Map<String, Object> add(long amount) {
@@ -3214,6 +3367,11 @@ public final class Verifier {
         Map<String, Object> value = new LinkedHashMap<>();
         value.put(".sv", step);
         return value;
+    }
+
+    static long minimumChangedAt() throws IOException {
+        Object at = Json.parse(orNull(call("GET", "/config/minAt.json", null, false, null).body));
+        return at instanceof Double ? ((Double) at).longValue() : 0L;
     }
 
     static long minVersion() throws IOException {
@@ -3296,7 +3454,7 @@ public final class Verifier {
             }
             outcome = Replayer.REJECTED;
             why = "this run was already used by another player";
-        } else if (Json.number(entry, "v") < minVersion()) {
+        } else if (Json.number(entry, "v") < minVersion() && sent > minimumChangedAt()) {
             outcome = Replayer.SKIPPED;
             why = OUTDATED_WHY;
             outdated++;
@@ -3335,6 +3493,14 @@ public final class Verifier {
             }
         }
         Map<String, Object> update = new LinkedHashMap<>();
+        if (outcome == Replayer.OK && result.odd != null) {
+            outcome = Replayer.REJECTED;
+            why = result.odd;
+        }
+        if (outcome == Replayer.OK && !match && tooLucky(update, user, result.luck)) {
+            outcome = Replayer.REJECTED;
+            why = Replayer.PlayStyle.LUCK;
+        }
         Map<String, Object> verdict = new LinkedHashMap<>();
         verdict.put("s", (double) Math.max(0, score));
         verdict.put("c", classic);
@@ -3401,7 +3567,9 @@ public final class Verifier {
         }
         if (outcome == Replayer.REJECTED && !BANNED_WHY.equals(why)) {
             if (board) lowerClaim(update, user, score, week);
-            if (!match || !(why.contains("slow motion") || why.contains("timing") || why.contains("match"))) strike(update, user, why, sent > 0 ? sent : System.currentTimeMillis());
+            boolean unsure = why.equals(Replayer.PlayStyle.STEADY) || why.equals(Replayer.PlayStyle.LUCK);
+            boolean lateMatch = match && (why.contains("slow motion") || why.contains("timing") || why.contains("match"));
+            if (!unsure && !lateMatch) strike(update, user, why, sent > 0 ? sent : System.currentTimeMillis());
         }
         if (challenge && outcome != Replayer.OK) news(update, user, 0, 0, false, why);
         call("PATCH", "/.json", Json.write(update), false, null);
@@ -3426,6 +3594,25 @@ public final class Verifier {
             rejected++;
             report.add("Rejected " + score + " by " + who + ": " + why);
         }
+    }
+
+    static final int LUCK_RUNS = 10, LUCK_KEEP = 40;
+    static final double LUCK_LIMIT = -2.0;
+
+    static boolean tooLucky(Map<String, Object> update, String user, double luck) throws IOException {
+        if (Double.isNaN(luck)) return false;
+        Map<String, Object> record = getMap("/meta/luck/" + enc(user) + ".json");
+        double runs = record.get("n") instanceof Double ? (Double) record.get("n") : 0.0;
+        double total = record.get("z") instanceof Double ? (Double) record.get("z") : 0.0;
+        if (runs >= LUCK_KEEP) {
+            runs /= 2.0;
+            total /= 2.0;
+        }
+        Map<String, Object> next = new LinkedHashMap<>();
+        next.put("n", runs + 1.0);
+        next.put("z", Math.round((total + luck) * 100.0) / 100.0);
+        update.put("meta/luck/" + user, next);
+        return runs + 1.0 >= LUCK_RUNS && (total + luck) / (runs + 1.0) < LUCK_LIMIT;
     }
 
     static void lowerClaim(Map<String, Object> update, String user, int score, long week) throws IOException {
@@ -3710,7 +3897,9 @@ public final class Verifier {
     static void maintain(long now, long deadline, boolean force) throws IOException {
         Object stamp = Json.parse(orNull(call("GET", "/meta/maint.json", null, false, null).body));
         long last = stamp instanceof Double ? ((Double) stamp).longValue() : 0L;
-        if (!force && last > 0 && now - last >= 0 && now - last < MAINTAIN_EVERY_MS) return;
+        long handleBy = Json.number(getMap("/config.json"), "handleBy");
+        boolean due = handleBy > 0 && now >= handleBy && last < handleBy;
+        if (!force && !due && last > 0 && now - last >= 0 && now - last < maintainEvery()) return;
         int thisWeek = SettingsActivity.Leaderboard.week(now);
         long weekFloor = thisWeek * SettingsActivity.Leaderboard.WEEK_KEY;
         Map<String, Object> update = new LinkedHashMap<>();
@@ -3742,6 +3931,7 @@ public final class Verifier {
         String range = "?orderBy=%22k%22&startAt=" + (weekFloor + 1) + "&endAt=" + (weekFloor + SettingsActivity.Leaderboard.MAX_SCORE);
         Map<String, Object> weekly = getMap("/weekly.json" + range);
         Map<String, Object> vweekly = getMap("/vweekly.json" + range);
+        if (handleBy > 0) requireHandles(now, handleBy, at, handles, seen, wallets, filled, scores, vscores, weekly, vweekly);
         Object sweepStamp = Json.parse(orNull(call("GET", "/meta/sweepFrom.json", null, false, null).body));
         int lowered = 0;
         if (sweepStamp instanceof Double) {
@@ -3814,7 +4004,7 @@ public final class Verifier {
         for (String user : leaving) {
             boolean famous = keep.contains(user);
             for (String friend : getMap("/friends/" + enc(user) + ".json?shallow=true").keySet()) if (!left.contains(friend)) remove(update, "friends/" + friend + "/" + user);
-            for (String branch : new String[] {"wallet", "buy", "codes", "friends", "inbox", "skins", "reports", "skinwait", "sessions", "replays", "verdicts", "touch", "asks"}) remove(update, branch + "/" + user);
+            for (String branch : new String[] {"meta/luck", "wallet", "buy", "codes", "friends", "inbox", "skins", "reports", "skinwait", "sessions", "replays", "verdicts", "touch", "asks"}) remove(update, branch + "/" + user);
             wallets.remove(user);
             if (famous) continue;
             for (String branch : new String[] {"scores", "vscores", "weekly", "vweekly", "modes", "profiles", "seen", "at", "privacy", "renames"}) remove(update, branch + "/" + user);
@@ -3975,6 +4165,63 @@ public final class Verifier {
                 + scores.size() + " players.");
         if (lowered > 0) report.add("Took down " + lowered + " unverified score" + (lowered == 1 ? "" : "s") + " that had no run sent within a day.");
         if (lifted > 0) report.add("Lifted " + lifted + " automatic ban" + (lifted == 1 ? "" : "s") + " after " + (AUTO_BAN_MS / DAY_MS) + " days.");
+    }
+
+    static long maintainEvery() {
+        int players = Boards.players();
+        return players > 50000 ? 7L * DAY_MS : players > 20000 ? 3L * DAY_MS : players > 5000 ? DAY_MS : MAINTAIN_EVERY_MS;
+    }
+
+    static java.util.Set<String> handleOwners(Map<String, Object> at, Map<String, Object> handles) {
+        java.util.Set<String> owners = new java.util.HashSet<>();
+        for (Map.Entry<String, Object> one : at.entrySet()) if (!Json.string(Json.object(one.getValue()), "h").isEmpty()) owners.add(one.getKey());
+        for (Object owner : handles.values()) if (owner instanceof String) owners.add((String) owner);
+        return owners;
+    }
+
+    static void requireHandles(long now, long handleBy, Map<String, Object> at, Map<String, Object> handles, Map<String, Object> seen, java.util.Set<String> wallets, Map<String, java.util.Set<String>> filled, Map<String, Object> scores, Map<String, Object> vscores, Map<String, Object> weekly, Map<String, Object> vweekly) throws IOException {
+        java.util.Set<String> owners = handleOwners(at, handles);
+        if (owners.isEmpty()) {
+            report.add("No handles were found, so accounts without one were left alone.");
+            return;
+        }
+        Map<String, java.util.Set<String>> where = new LinkedHashMap<>(filled);
+        where.put("scores", scores.keySet());
+        where.put("vscores", vscores.keySet());
+        where.put("weekly", weekly.keySet());
+        where.put("vweekly", vweekly.keySet());
+        where.put("wallet", wallets);
+        where.put("seen", seen.keySet());
+        java.util.Set<String> without = new java.util.TreeSet<>();
+        for (java.util.Set<String> users : where.values()) for (String user : users) if (userKey(user) && !owners.contains(user)) without.add(user);
+        Map<String, Object> noticed = getMap("/meta/handleless.json"), undecided = new LinkedHashMap<>();
+        java.util.Set<String> leaving = new java.util.TreeSet<>();
+        for (String user : without) {
+            long first = Json.number(noticed, user);
+            if (first <= 0 || first > now) first = now;
+            if (now >= handleBy && now - first >= DAY_MS) leaving.add(user);
+            else undecided.put(user, (double) first);
+        }
+        if (!leaving.isEmpty()) {
+            leaving.removeAll(handleOwners(getMap("/at.json"), getMap("/handles.json")));
+            for (String branch : PLAYER_BRANCHES) if (!where.containsKey(branch)) where.put(branch, new java.util.HashSet<>(getMap("/" + branch + ".json?shallow=true").keySet()));
+            Map<String, Object> update = new LinkedHashMap<>();
+            for (Map.Entry<String, Object> claim : getMap("/names.json").entrySet()) if (claim.getValue() instanceof String && leaving.contains((String) claim.getValue())) remove(update, "names/" + claim.getKey());
+            for (String user : leaving) {
+                if (where.get("friends").contains(user)) {
+                    for (String friend : getMap("/friends/" + enc(user) + ".json?shallow=true").keySet()) if (!leaving.contains(friend)) remove(update, "friends/" + friend + "/" + user);
+                }
+                for (String branch : PLAYER_BRANCHES) if (where.get(branch).contains(user)) remove(update, branch + "/" + user);
+            }
+            flush(update);
+            for (Map<String, Object> branch : java.util.Arrays.asList(scores, vscores, weekly, vweekly, seen)) branch.keySet().removeAll(leaving);
+            wallets.removeAll(leaving);
+            for (java.util.Set<String> users : filled.values()) users.removeAll(leaving);
+            Boards.forget(leaving);
+            report.add("Deleted " + leaving.size() + " account" + (leaving.size() == 1 ? "" : "s") + " without a handle.");
+        }
+        call("PUT", "/meta/handleless.json?print=silent", undecided.isEmpty() ? "null" : Json.write(undecided), false, null);
+        report.add(owners.size() + " account" + (owners.size() == 1 ? " has" : "s have") + " a handle. " + undecided.size() + (now < handleBy ? " will be deleted in " + Math.max(1L, (handleBy - now + DAY_MS / 2L) / DAY_MS) + " days if they don't pick one." : " new ones have a day to pick one."));
     }
 
     static String nameKeyOf(Map<String, Object> branch, String user) {
@@ -4262,7 +4509,13 @@ public final class Verifier {
         for (Shop.Drop drop : Shop.DROPS) {
             Map<String, Object> asked = new LinkedHashMap<>();
             for (Map.Entry<String, Object> one : typed.entrySet()) if (drop.claim.equals(Json.string(Json.object(one.getValue()), "c"))) asked.put(one.getKey(), one.getValue());
-            Map<String, Object> given = getMap("/drops/" + drop.claim + ".json");
+            if (asked.isEmpty() && shown != null && Json.number(shown, drop.claim) >= drop.players) continue;
+            Map<String, Object> given = asked.isEmpty() ? new LinkedHashMap<>() : getMap("/drops/" + drop.claim + ".json");
+            if (asked.isEmpty()) {
+                Object total = Json.parse(orNull(call("GET", "/drops/" + drop.claim + "/n.json", null, false, null).body));
+                if (total instanceof Double) given.put("n", total);
+                else given = getMap("/drops/" + drop.claim + ".json");
+            }
             Map<String, Object> update = new LinkedHashMap<>();
             boolean ready = given.get("n") instanceof Double;
             Map<String, Object> places = Json.object(given.get("u"));
@@ -4302,7 +4555,7 @@ public final class Verifier {
             if (count > before) update.put("drops/" + drop.claim + "/n", add(count - before));
             if (shown == null || Json.number(shown, drop.claim) != count) update.put("config/drops/" + drop.claim, (double) count);
             if (!update.isEmpty()) call("PATCH", "/.json?print=silent", Json.write(update), false, null);
-            if (count > before) report.add(drop.claim + ": " + count + " of " + drop.players + " hats given out.");
+            if (count > before) report.add(drop.claim + ": " + count + " of " + drop.players + " given out.");
         }
     }
 
@@ -4504,6 +4757,17 @@ final class Boards {
 
     static boolean on() {
         return folder != null;
+    }
+
+    static int players() {
+        return state == null ? 0 : part("scores").size();
+    }
+
+    static void forget(java.util.Set<String> users) {
+        if (!on()) return;
+        for (String branch : new String[] {"apps", "skins", "handles", "modes"}) part(branch).keySet().removeAll(users);
+        waiting.removeAll(users);
+        changed = true;
     }
 
     private static boolean bare;
@@ -4939,6 +5203,14 @@ final class Matches {
         return (int) Math.max(0L, Json.number(room, "m"));
     }
 
+    private boolean isOldMatch() {
+        for (Object seat : part("p").values()) {
+            long version = Json.number(Json.object(seat), "v");
+            if (version > 0 && version < SettingsActivity.Leaderboard.CLASSIC_MATCHES_VERSION) return true;
+        }
+        return false;
+    }
+
     private boolean isRace() {
         return mode() == SettingsActivity.Leaderboard.RACE;
     }
@@ -4974,7 +5246,7 @@ final class Matches {
         long seed = SettingsActivity.Leaderboard.matchSeed(code, start());
         if (result.seed != seed) return "the run was not from this match";
         if (result.twist != SettingsActivity.Leaderboard.matchTwist(mode(), seed)) return "the run used other rules than the match";
-        if (result.restMode != SettingsActivity.FAIR_STANDARD) return "the run used other rules than the match";
+        if (result.restMode != (isOldMatch() ? SettingsActivity.FAIR_STANDARD : SettingsActivity.FAIR_CLASSIC)) return "the run used other rules than the match";
         if (started < begins - 3000L) return "the run started before the match";
         if (!attack && started > begins + 9000L) return "the run started too late for the match";
         if (attack && started + (long) (result.seconds * 1000.0) > begins + limit + 9000L) return "the run went on after the time was up";
