@@ -44,6 +44,7 @@ It's written from scratch in Java and modeled on version 1.3 of the original And
 ### Classic gameplay, modern devices
 - **Faithful by default:** Plays like the original tap-to-flap game, complete with medals, day and night skies, three bird colors, and original-style menu buttons.
 - **Classic feel preset:** An optional preset that closely matches the original 1.3 physics, including gravity, flap strength, pipe layout, hitbox, scoring, and bird tilt. Open **Settings > Game feel > See what Classic changes** to compare it with your current setup.
+- **Just the 2013 game:** One tap in **Settings > Game feel** turns on Classic feel and hides everything that was added since: coins, the shop, online matches, unlock animations, new sounds, scenery, and lighting. You keep everything you own, and **Undo** puts it all back.
 - **Fair high scores:** Your best score earned by playing fairly is tracked separately. If a score was edited or reached with help (like autopilot, Invincible mode, or extra lives), the settings screen says so.
 - **Built for today's screens:** Supports 64-bit Android up to Android 17 across phones, tablets, foldables, Chromebooks, Android TV, split-screen, and resizable windows. Handles camera cutouts and system bars automatically.
 - **High refresh rates:** Runs at your screen's full speed (60, 90, 120, 144, or 240 Hz), with an optional 30, 60, 90, or 120 fps cap to save battery without slowing down the game.
@@ -51,10 +52,11 @@ It's written from scratch in Java and modeled on version 1.3 of the original And
 ### Play with almost any controller
 - **Keyboards:** Full USB and Bluetooth support. Space flaps by default, and every key can be rebound.
 - **Mouse:** Click to flap, right-click to pause, scroll lists with the wheel, and enjoy hover highlights. The cursor hides while you fly.
-- **Gamepads and TV remotes:** Shows up in the Android TV launcher. Use OK to flap and Play/Pause to pause. Every menu, shop, and leaderboard works without touching the screen.
+- **Gamepads and TV remotes:** Shows up in the Android TV launcher. Use OK to flap and Play/Pause to pause. Every menu, shop, match screen, and leaderboard works without touching the screen.
+- **Screen readers:** The game's own menus work with TalkBack. Buttons, shop items, leaderboard rows, and match results are read out loud, and so are your score and the game over screen.
 
 ### Enhanced graphics
-Made with OpenGL (requires Android 6 or newer), Enhanced graphics adds 3D layered backgrounds, real lighting and shadows, sun rays, reflections, splashing rain, snow buildup on pipes and ground, thunderstorms, and lit menus.
+Made with OpenGL (requires Android 6 or newer), Enhanced graphics adds 3D layered backgrounds, real lighting and shadows, birds and hats that catch the light, glowing trails and rockets that light up the pipes around them, sun rays, reflections, splashing rain, snow buildup on pipes and ground, thunderstorms, and lit menus.
 - Includes its own settings page with a live preview, 9 one-tap looks, a custom slot, and sliders for lighting, sun, color, depth, clouds, reflections, rain, and lightning.
 - Five quality levels: **Auto**, **XHigh**, **High**, **Mid**, and **Low**. Auto tests your device's speed and only picks XHigh (glossy reflections, shaped bird/hat shadows, bounced pipe light, and glowing highlights) when there's plenty of headroom.
 - Replays and exported videos keep your Enhanced graphics too.
@@ -74,7 +76,7 @@ Settings are grouped into clear categories with plain-English descriptions and a
 - **Screen and menus:** Optional live blur behind menus, score size/position, live best score and clock, screen shake, motion blur, screen dimming, crash flash, FPS counter, and hitbox outlines.
 - **Sound and vibration:** Over 60 optional extra sounds (menus, coins, hats, trails, crashes, matches), separate volume sliders, and vibration toggles for flaps, points, crashes, medals, and menus.
 - **Controls and online tweaks:** Keybindings, mouse options, resizable pause button on either side, auto-pause with countdown, hiding other players' names, see-through online birds, and toggling quick messages.
-- **Helpful settings tools:** Typo-friendly search (press `/` or `Ctrl + F`) with switches right in the results, a **What you changed** list, one-tap reset arrows on changed items, warnings on settings that block leaderboard posting, 3 save slots, file/text sharing, **Undo** for resets and bulk changes, 3 text sizes, and a less-motion option.
+- **Helpful settings tools:** Search that understands everyday words and typos (press `/` or `Ctrl + F`) with switches right in the results, shortcuts to popular and recently used settings, a **What you changed** list, one-tap reset arrows on changed items, warnings on settings that block leaderboard posting, 3 save slots, file/text sharing, **Undo** for resets and bulk changes, 3 text sizes, and a less-motion option.
 - **Activity log:** Keeps a local log of rounds, setting changes, and crashes under **Settings > Help > Activity log** for bug reports. You can view, export, share, or turn it off there.
 
 </details>
@@ -86,27 +88,36 @@ Settings are grouped into clear categories with plain-English descriptions and a
 You only need to pick a display name and an `@handle` to play online. Everything works offline too if you just want to play solo.
 
 ### Online matches
-Tap **ONLINE** on the home screen to fly against other people. Everyone gets the exact same pipes, map, and weather at the same time, and you can see other birds flying right beside you.
+Tap **ONLINE** on the home screen to fly against other people. Friends who are online show up right there, so you can invite them with one tap. Everyone gets the exact same pipes, map, and weather at the same time, and the other birds you see are the players' real flights, tap for tap.
 
 - **1 vs 1:** Quick match against one other player.
 - **Bird royale:** Up to 20 birds at once. Last one flying wins.
-- **Private rooms:** Pick any mode and map, then send the room code to your friends.
-- **Friends:** Add people by `@handle`, name, or leaderboard profile, see who's online, and invite them to rooms.
+- **Private rooms:** Pick any of the 13 modes and 78 maps, chat a little, and send the room code to your friends. Bad words are filtered, you can tap a player to mute them, and **Settings > Online > Room chat** turns the chat off.
+- **Friends:** Add people by their `@handle` or from their leaderboard profile, see who's online, and invite them to rooms. New requests and invites show up on the main screen, with a red dot (requests) or a blue dot (invites) on the **ONLINE** button.
 - **Practice:** Race computer birds anytime, even offline.
 
 | Mode | How it works |
 | :--- | :--- |
 | **Last bird** | Speeds up as you go. Last player flying wins. |
+| **Surprise** | One of 28 special rules, shared by everyone in the match. This is what you get most often in 1 vs 1. |
 | **Time attack** | 90 seconds and unlimited tries. Best single run wins. |
+| **First to 15** | First player to get 15 points in one run wins. |
+| **Three lives** | Two crashes are okay. Last one flying wins. |
+| **Team battle** | Red against blue. The best team average wins. |
+| **Lights out** | It's dark, and you only see what's around your bird. |
+| **Wild pipes** | The pipes don't hold still. |
+| **Thick fog** | You see each pipe at the last moment. |
+| **Moon jump** | Low gravity and slow, floaty jumps. |
 | **Squeeze** | Pipe gaps get tighter as you go. |
-| **Surprise** | A random special setup, shared by everyone in the match. |
-| **Standard** | Normal Flappy Bird rules. |
 | **Turbo** | Fast pipes right from the start. |
+| **Standard** | Normal Flappy Bird rules. |
 
-Matches always use normal physics so your personal settings don't give an advantage and won't get changed. Checked wins pay Flight Coins (up to 10 wins a day) and count on the **Matches won** leaderboard. If your connection drops, you can keep flying while the game tries to reconnect; if it can't, the match ends as cut off instead of naming the wrong winner. You can hide Online matches anytime in **Settings > Online**.
+Every match has its own map, and the pipes and the ground match it. Racing other players costs 20 Flight Coins **once**, and then it's yours forever. Practice against computer birds is always free, and so is everything on [your own server](#your-own-server).
+
+Matches always use normal physics so your personal settings don't give an advantage and won't get changed. Checked wins pay Flight Coins (up to 10 wins a day) and count on the **Matches won** leaderboard. If your connection drops, you can keep flying while the game reconnects and catches up; if it can't, the match ends as cut off instead of naming the wrong winner. After a match you get a podium, everyone's scores, and buttons to say something quick, add the people you played with, or go again. You can hide Online matches anytime in **Settings > Online**.
 
 ### Online leaderboard
-Your best fair rounds post automatically once you choose a name (1 to 16 characters, or tap **Random name** for an unused one) and an `@handle` (changeable once every 3 days in **Settings > Profile**).
+Your best fair rounds post automatically once you choose a name (1 to 16 characters, or tap **Random name** for an unused one) and an `@handle` (yours for good, so choose well). You can change your name twice a week in **Settings > Profile**.
 
 - **Boards and views:** **Weekly** and **All time** boards showing the top 10, 25, 50, or 100 players, filtered by **Everyone**, **Normal**, **Classic**, or **TV**. Your own rank always shows even if you're outside the top list.
 - **13 special mode boards:** Thunderstorm, Upside down, Dizzy bird, Reverse pipes, Speed ramp, Fast pipes, Shrinking gaps, Tight gaps, Close pipes, Wide pipes, Giant bird, Tiny bird, and Moon gravity. Pick one from the top bar and tap **Play this** to compete without changing your own settings.
@@ -134,7 +145,7 @@ Every posted score is checked by replaying your round exactly as you played it. 
 Complete daily challenges to earn gold Flight Coins, then spend them in the shop to customize your bird, game, and leaderboard spot. Tap the coin button in the top left of the home screen (or press `C`) to open it.
 
 > [!NOTE]
-> Flight Coins are only earned by playing and can never be bought with real money. Want the game strictly like 2013? Pick **Original** on first launch, or turn off **Flight Coins and shop** (or just daily challenges) in **Settings > Online**. Nothing you own is lost.
+> Flight Coins are only earned by playing and can never be bought with real money. Want the game strictly like 2013? Pick **Original** on first launch, tap **Just the 2013 game** in **Settings > Game feel**, or turn off **Flight Coins and shop**, daily challenges, or just the **Unlock animations** in **Settings > Online**. Nothing you own is lost.
 
 ### Daily challenges
 Four new challenges appear every 8 hours (midnight, 8 AM, and 4 PM UTC). Everyone gets the same set.
@@ -147,16 +158,16 @@ Four new challenges appear every 8 hours (midnight, 8 AM, and 4 PM UTC). Everyon
 | **Extreme** | 600 coins | Special challenge setups never overwrite your own settings |
 
 ### Shop
-A full-screen market stall with **14 shelves** and **over 700 items**, laid out specifically for phones, tablets, foldables, and TVs.
+A full-screen market stall with **14 shelves** and **over 800 items**, laid out specifically for phones, tablets, foldables, and TVs.
 
 - **For your leaderboard row:** Name styles, banners, glows, motion effects, and badges.
-- **For your bird:** 23 detailed outfit skins (business suit, chef, firefighter, astronaut, scuba diver, and more), hats, trails, flap effects, and crash effects. Your skin and hat show in gameplay, replays, and next to your name on the leaderboard.
-- **For your game:** Custom skies, pipes, ground, and score numbers (only visible to you).
+- **For your bird:** 30 detailed outfit skins (business suit, chef, firefighter, astronaut, scuba diver, marching band, and more), hats, trails, flap effects, and crash effects. Your skin and hat show in gameplay, replays, and next to your name on the leaderboard.
+- **For your game:** 76 custom skies (from a quiet countryside to a **Stormy lighthouse**, **Clockwork city**, and **Jellyfish sea**), pipes, ground, and score numbers (only visible to you). Most skies have their own life in them, like falling leaves, fireflies, embers, bubbles, or paper planes, and a few have their own weather.
 - **Purely visual:** Nothing in the shop ever changes hitboxes, pipe gaps, or gameplay. Try anything on before buying, filter by **Mine**, or hit shuffle to mix a new look. Items over 20,000 coins ask once more before buying.
-- **Rare and milestone items:** Some items can only be earned through long streaks, big coin totals, Extreme challenges, or VIP tiers. Limited early-player items include the **First flight cap** (first 100 players on V1.6.0) and the **Rocket ace** (first 75 players on V1.6.2 or newer), which are never given out again.
+- **Rare and milestone items:** Some items can only be earned through long streaks, big coin totals, Extreme challenges, or VIP tiers. Limited early-player items include the **First flight cap** (first 100 players on V1.6.0), the **Rocket ace** (first 75 players on V1.6.2 or newer), and the **Nova stream** trail (first 1,000 players on V1.6.3 or newer), which are never given out again.
 
 ### Make your own skin
-Open **Shop > My bird > Skin** and choose **Make your own**. You can test the editor before buying it (10,000 coins once, free to edit forever after).
+Open the shop and tap **Make a skin** on the preview, or tap the blue **Make your own skin** banner under **My bird > Skin**. You can test the editor before buying it (10,000 coins once, free to edit forever after).
 
 1. Pick colors and paint the pixels, or use **Fill** to color whole sections.
 2. Paint all three wing frames (up, middle, down) separately, or turn on **All wings** to paint them together.
@@ -224,6 +235,7 @@ Want a private leaderboard, shop, and multiplayer server just for you and your f
 - Send friends a single code so they can join by pasting it.
 - Run your own copy of the score checker, or turn checking off for a small group you trust.
 - Each server keeps its own names, coins, items, and scores, so switching back to the official server never loses anything.
+- Don't want a server at all? Pick **Just this device**. Challenges, the shop, your records, and computer birds all work without internet, starting with a copy of your coins and items.
 
 **[Read the setup guide (`OWN_SERVER.md`)](OWN_SERVER.md)** for full instructions and required files.
 
@@ -235,6 +247,9 @@ Want a private leaderboard, shop, and multiplayer server just for you and your f
 2. Open the file on your device (on Android TV, use a file manager or `adb install`).
 3. If Android asks, allow your browser or file manager to install apps from unknown sources.
 4. Follow the prompts to finish installing.
+
+### Will it keep working?
+Yes. The leaderboard, challenges, and score checker run on their own, and the game doesn't depend on them. If the online servers ever close, the game offers to move your coins, items, and records to your device, and everything except playing with other people keeps working. Looking after the project yourself? Read **[`MAINTAINING.md`](MAINTAINING.md)**. Want to change something in the code? **[`CODE_GUIDE.md`](CODE_GUIDE.md)** shows you where everything is.
 
 ### Updating and safety
 - **Updating:** Install the new APK right over your old one to keep your settings, high score, leaderboard name, and replays. If Android says "App not installed," save your setup first in **Settings > Save and reset > Save to a file**, uninstall the old version, install the new one, and import your file back.
@@ -250,6 +265,7 @@ Want a private leaderboard, shop, and multiplayer server just for you and your f
 
 - No ads, no in-app purchases, no analytics, and no tracking.
 - No sign-up, email address, or password needed.
+- **Settings > Privacy** lets you turn off friend requests and match invites, hide when you're online, and choose what other players see on your profile.
 - Your settings, local high score, activity log, replays, and saved videos stay on your device. Nothing is sent online until you pick a leaderboard name.
 
 <details>
@@ -261,8 +277,8 @@ Want a private leaderboard, shop, and multiplayer server just for you and your f
 When you choose a leaderboard name, the game creates an anonymous Google Firebase ID (not linked to your Google account, email, or phone number). While online features are turned on, the game sends:
 
 - **Account and scores:** Your display name, `@handle`, the day you last opened the app (for cleaning up inactive accounts), your best weekly and all-time scores, and basic round info (length, flap count, time paused, whether Classic feel was on, and app version).
-- **Anti-cheat recordings:** Tap recordings and timing marks for leaderboard runs, daily challenges, special modes, and online matches. Recordings are deleted once checked, and match rooms are deleted after a few hours.
-- **Multiplayer, friends, and shop:** Your live score, height, and style during matches; your custom skin image (visible to everyone); your friends list and requests; and your Flight Coins balance, streaks, and owned items.
+- **Anti-cheat recordings:** Tap recordings and timing marks for leaderboard runs, daily challenges, special modes, and online matches. Recordings are deleted once checked, and match rooms, including their chat, are deleted after a few hours.
+- **Multiplayer, friends, and shop:** Your live score, flight path, and style during matches; your custom skin image (visible to everyone); your friends list and requests; when you were last online (friends only, can be turned off); and your Flight Coins balance, streaks, and owned items.
 - **Optional profile details:** Your short profile message, device model, Android version, last played time, and install date. Turn any of these off in **Settings > Profile** to remove them.
 
 Leaderboard names, handles, scores, styles, custom skins, and anonymous IDs are published to this repository's `boards` branch, where the app loads the lists from. If you join someone else's server in **Settings > Server**, all of this goes to their server instead.

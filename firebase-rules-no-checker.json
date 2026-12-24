@@ -339,11 +339,11 @@
         },
         "m": {
           ".write": "auth != null && !root.child('banned').child(auth.uid).exists() && data.exists() && newData.exists() && data.parent().child('h').val() === auth.uid && data.parent().child('q').val() === false && !data.parent().child('st').exists()",
-          ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 5"
+          ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 40"
         },
         "b": {
           ".write": "auth != null && !root.child('banned').child(auth.uid).exists() && data.parent().exists() && newData.exists() && data.parent().child('h').val() === auth.uid && data.parent().child('q').val() === false && !data.parent().child('st').exists()",
-          ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 60"
+          ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 200"
         },
         "c": {
           ".validate": "newData.isNumber() && (newData.val() === now || newData.val() === data.val())"
@@ -364,7 +364,7 @@
         },
         "p": {
           "$uid": {
-            ".write": "auth != null && !root.child('banned').child(auth.uid).exists() && auth.uid === $uid && !data.parent().parent().child('st').exists() && data.parent().parent().child('h').exists()",
+            ".write": "auth != null && !root.child('banned').child(auth.uid).exists() && auth.uid === $uid && !data.parent().parent().child('st').exists() && data.parent().parent().child('h').exists() && ((newData.child('v').isNumber() && newData.child('v').val() >= 163) || ((!data.parent().parent().child('m').exists() || data.parent().parent().child('m').val() <= 5) && (!data.parent().parent().child('b').exists() || data.parent().parent().child('b').val() <= 27)))",
             ".validate": "newData.hasChildren(['n', 't', 'j'])",
             "n": {
               ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 16 && newData.val().matches(/^[A-Za-z0-9_]+( [A-Za-z0-9_]+)*$/) && root.child('names').child(newData.val().toLowerCase().replace(' ', '_')).val() === $uid"
@@ -383,6 +383,9 @@
             },
             "$other": {
               ".validate": false
+            },
+            "v": {
+              ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 163 && newData.val() < 100000"
             }
           }
         },
@@ -413,6 +416,23 @@
             }
           }
         },
+        "ch": {
+          "$uid": {
+            "$slot": {
+              ".write": "auth != null && !root.child('banned').child(auth.uid).exists() && auth.uid === $uid && $slot.matches(/^[0-3]$/) && newData.exists() && data.parent().parent().parent().child('q').val() === false && data.parent().parent().parent().child('p').child($uid).exists() && (!data.exists() || now - data.child('t').val() > 3000)",
+              ".validate": "newData.hasChildren(['x', 't'])",
+              "x": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 60 && newData.val().matches(/^[A-Za-z0-9 .,!?_&+:;()-]+$/) && !newData.val().matches(/(fuck|fukk|fvck|phuk|shit|cunt|bitch|biatch|nigg|niga|nigr|faggot|fagot|whore|slut|asshole|arsehole|dumbass|jackass|dickhead|bigdick|cocksuck|penis|vagina|porn|retard|hitler|nazi|dildo|jizz|twat|wanker|bastard|pussy|blowjob|handjob|orgasm|molest|pedophil|kike|tranny|negro|beaner|wetback|skank|horny|titties|boobies|testicle|clitoris|killyourself|goddam|damn|piss|douche|bollock|kkk)/i) && !newData.val().matches(/^(ass|arse|cum|cock|dick|dik|fuk|fag|tit|hoe|thot|sex|sexy|rape|raped|rapist|coon|spic|pedo|cuck|hell|butt|homo|milf|pimp|nig|wtf|stfu|gtfo|kms|kys|crap|prick|wank|anal|anus|semen|nude|nudes|boob|heil|chink|gook|sht|fck|btch)s?$/i) && !newData.val().matches(/^(ass|arse|cum|cock|dick|dik|fuk|fag|tit|hoe|thot|sex|sexy|rape|raped|rapist|coon|spic|pedo|cuck|hell|butt|homo|milf|pimp|nig|wtf|stfu|gtfo|kms|kys|crap|prick|wank|anal|anus|semen|nude|nudes|boob|heil|chink|gook|sht|fck|btch)s?[^a-z]/i) && !newData.val().matches(/[^a-z](ass|arse|cum|cock|dick|dik|fuk|fag|tit|hoe|thot|sex|sexy|rape|raped|rapist|coon|spic|pedo|cuck|hell|butt|homo|milf|pimp|nig|wtf|stfu|gtfo|kms|kys|crap|prick|wank|anal|anus|semen|nude|nudes|boob|heil|chink|gook|sht|fck|btch)s?$/i) && !newData.val().matches(/[^a-z](ass|arse|cum|cock|dick|dik|fuk|fag|tit|hoe|thot|sex|sexy|rape|raped|rapist|coon|spic|pedo|cuck|hell|butt|homo|milf|pimp|nig|wtf|stfu|gtfo|kms|kys|crap|prick|wank|anal|anus|semen|nude|nudes|boob|heil|chink|gook|sht|fck|btch)s?[^a-z]/i) && !newData.val().matches(/(www|http|[a-z0-9-][.][a-z][a-z]|[0-9][0-9][0-9][0-9][0-9][0-9])/i)"
+              },
+              "t": {
+                ".validate": "newData.val() === now"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          }
+        },
         "v": {
           ".validate": false
         },
@@ -434,7 +454,7 @@
     "open": {
       "$kind": {
         ".read": "auth != null",
-        ".write": "auth != null && !root.child('banned').child(auth.uid).exists() && newData.exists() && $kind.matches(/^[dr]$/)",
+        ".write": "auth != null && !root.child('banned').child(auth.uid).exists() && newData.exists() && $kind.matches(/^[dres]$/)",
         ".validate": "newData.hasChildren(['r', 't'])",
         "r": {
           ".validate": "newData.isString() && newData.val().matches(/^[A-HJ-NP-Z2-9]{5}$/) && root.child('rooms').child(newData.val()).child('h').val() === auth.uid && root.child('rooms').child(newData.val()).child('q').val() === true && !root.child('rooms').child(newData.val()).child('st').exists()"
@@ -514,7 +534,7 @@
               ".validate": "newData.isString() && newData.val().matches(/^[A-HJ-NP-Z2-9]{5}$/) && root.child('rooms').child(newData.val()).child('p').child($from).exists()"
             },
             "m": {
-              ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 5"
+              ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 40"
             },
             "n": {
               ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 16 && newData.val().matches(/^[A-Za-z0-9_]+( [A-Za-z0-9_]+)*$/) && root.child('names').child(newData.val().toLowerCase().replace(' ', '_')).val() === $from"
