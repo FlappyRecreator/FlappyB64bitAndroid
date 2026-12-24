@@ -3731,6 +3731,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "uniform float uClouds;\n"
             + "uniform vec2 uGround;\n"
             + "const vec3 SPARK = vec3(0.74, 0.84, 1.0);\n"
+            + "uniform float uAiry;\n"
             + "uniform float uLow;\n"
             + "uniform vec4 uBand;\n"
             + "uniform float uStars;\n"
@@ -3873,6 +3874,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "    float thick = a * 0.30 + b * 0.35 + d * 0.35;\n"
             + "    float lit = 1.0 - thick;\n"
             + "    vec3 ambient = mix(vec3(0.60, 0.67, 0.78), vec3(0.42, 0.50, 0.70), uDim);\n"
+            + "    ambient = mix(ambient, vec3(0.95, 0.93, 0.98), uAiry * (1.0 - uDim));\n"
             + "    ambient *= mix(1.0, 0.40, uStorm) * mix(1.0, 0.80, uWet);\n"
             + "    ambient *= mix(vec3(1.0), vec3(1.12, 0.84, 0.86), uLow * 0.75);\n"
             + "    vec3 key = uWarm * uPower * calm * mix(0.55, 0.45, uNight);\n"
@@ -6178,6 +6180,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             backdrop.set("uTwin", s.artMix);
         }
         backdrop.set("uLow", s.low);
+        backdrop.set("uAiry", s.airy);
         backdrop.set("uBand", s.band[0], s.band[1], s.band[2], s.band[3] * (1f - s.storm));
         backdrop.set("uStars", s.stars * (1f - s.storm) * (1f - 0.9f * s.wet));
         backdrop.bind("uSky", 2, textures[SKY]);

@@ -4686,7 +4686,7 @@ public class SettingsActivity extends AppCompatActivity {
         static final String[] MATCH_NOTES = {"It gets faster. Last one flying wins", "90 seconds, as many tries as you want. Best run wins",
                 "The gaps keep shrinking. Last one flying wins", "A random special mode for everyone", "Normal speed. Last one flying wins", "Fast from the start. Last one flying wins"};
         static final String[] MATCH_MAPS = {"*", "=", "@day", "@night", "k_meadow", "k_beach", "k_forest", "k_snow", "k_night", "k_sunset", "k_blossom", "k_candy", "k_sea", "k_rainbow", "k_desert",
-                "k_jungle", "k_neon", "k_space", "k_windmills", "k_lake", "k_balloons", "k_volcano", "k_isles", "k_fair", "k_bamboo", "k_harbor"};
+                "k_jungle", "k_neon", "k_space", "k_windmills", "k_lake", "k_balloons", "k_volcano", "k_isles", "k_fair", "k_bamboo", "k_harbor", "k_whales", "k_ringed"};
         static final int DUEL_SEATS = 2, ROYALE_SEATS = 20, WINS = 5;
         static final long COUNTDOWN_MS = 6000L, ATTACK_MS = 90000L, MATCH_MAX_MS = 15L * 60000L, SEAT_LOST_MS = 25000L;
         private static final String ROOM_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -9937,7 +9937,7 @@ public class SettingsActivity extends AppCompatActivity {
                 + "This recreation was made out of deep respect and admiration for the original game. It is a free, non-commercial fan project "
                 + "and is not affiliated with, endorsed by or connected to the original creator or the owner of the Flappy Bird name.\n\n"
                 + "If the creator or the owner of the name or assets has any concern, the project will be taken down, "
-                + "or handed over in full if they ask.").words("credits original legal");
+                + "or may possibly be handed over in full if they ask.").words("credits original legal");
         info("about_sounds", "Weather sounds", "Rain by alex36917 (freesound.org/s/524605) and thunderstorm by digifishmusic (freesound.org/s/41739). "
                 + "Both are shared under a Creative Commons Attribution license and were edited for this game.").words("credits rain thunder");
     }

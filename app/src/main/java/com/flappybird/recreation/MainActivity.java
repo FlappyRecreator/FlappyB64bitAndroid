@@ -970,7 +970,7 @@ final class LightLook {
         scene.dust = dust;
         scene.puffs = clouds;
         float most = clouds <= 0.01f ? 0f : 1f;
-        scene.clouds = scene.style == 2 || scene.style == 3 || scene.style == 17 || scene.style == 18 || scene.style == 23 || scene.style == 33 || scene.style == 41 || scene.style == 43 || scene.style == 52 || scene.style == 53 ? scene.storm : Math.max(scene.storm, scene.style == 14 ? most * 0.5f : most);
+        scene.clouds = scene.style == 2 || scene.style == 3 || scene.style == 17 || scene.style == 18 || scene.style == 23 || scene.style == 33 || scene.style == 41 || scene.style == 43 || scene.style == 52 || scene.style == 53 || scene.style == 55 ? scene.storm : Math.max(scene.storm, scene.style == 14 || scene.style == 54 ? most * 0.5f : most);
         scene.lens = drops && scene.wet > 0.3f;
         float[] grade = GRADES[color];
         scene.grade[0] = grade[0] * saturation;
@@ -1402,10 +1402,10 @@ final class LightScene {
     static final int PIPES = 24;
     static final int LAYERS = 6;
     static final int BOLTS = 120;
-    private static final float[] SUN_X = {96f, 108f, 118f, 34f, 112f, 34f, 112f, 110f, 34f, 34f, 112f, 112f, 72f, 72f, 110f, 32f, 38f, 34f, 108f, 34f, 34f, 28f, 72f, 72f, 116f, 38f, 124f, 30f, 112f, 98f, 34f, 118f, 108f, 72f, 26f, 112f, 100f, 38f, 72f, 110f, 28f, 108f, 110f, 40f, 72f, 38f, 112f, 108f, 34f, 106f, 30f, 38f, 114f, 104f};
-    private static final float[] SUN_Y = {150f, 48f, 26f, 8f, 40f, 60f, 24f, 40f, 46f, 34f, 74f, 46f, 95f, 146f, 38f, 46f, 48f, 30f, 56f, 32f, 140f, 44f, 146f, 60f, 58f, 128f, 40f, 40f, 40f, 34f, 42f, 38f, 40f, 8f, 54f, 36f, 104f, 58f, 126f, 60f, 46f, 56f, 50f, 44f, 40f, 40f, 40f, 48f, 58f, 128f, 42f, 40f, 44f, 52f};
-    private static final String OWN_SUN = "YYNNNYNNNNNYNYNNNNYNYYYNYYY" + "YNYYYYNYYYYYNYNYYNYNYYYYNYY";
-    private static final String SHOWN_DISK = "NNNNYNNYYNYNNNYYYNNNNNNNNNN" + "NNNNNNNNNNNNNNNNNNNNNNNNNNN";
+    private static final float[] SUN_X = {96f, 108f, 118f, 34f, 112f, 34f, 112f, 110f, 34f, 34f, 112f, 112f, 72f, 72f, 110f, 32f, 38f, 34f, 108f, 34f, 34f, 28f, 72f, 72f, 116f, 38f, 124f, 30f, 112f, 98f, 34f, 118f, 108f, 72f, 26f, 112f, 100f, 38f, 72f, 110f, 28f, 108f, 110f, 40f, 72f, 38f, 112f, 108f, 34f, 106f, 30f, 38f, 114f, 104f, 112f, 124f};
+    private static final float[] SUN_Y = {150f, 48f, 26f, 8f, 40f, 60f, 24f, 40f, 46f, 34f, 74f, 46f, 95f, 146f, 38f, 46f, 48f, 30f, 56f, 32f, 140f, 44f, 146f, 60f, 58f, 128f, 40f, 40f, 40f, 34f, 42f, 38f, 40f, 8f, 54f, 36f, 104f, 58f, 126f, 60f, 46f, 56f, 50f, 44f, 40f, 40f, 40f, 48f, 58f, 128f, 42f, 40f, 44f, 52f, 72f, 34f};
+    private static final String OWN_SUN = "YYNNNYNNNNNYNYNNNNYNYYYNYYY" + "YNYYYYNYYYYYNYNYYNYNYYYYNYY" + "YY";
+    private static final String SHOWN_DISK = "NNNNYNNYYNYNNNYYYNNNNNNNNNN" + "NNNNNNNNNNNNNNNNNNNNNNNNNNN" + "NN";
 
     private static final WeakHashMap<ColorFilter, float[]> TINTS = new WeakHashMap<>();
     private static final WeakHashMap<Xfermode, Integer> BLENDS = new WeakHashMap<>();
@@ -1448,7 +1448,7 @@ final class LightScene {
     final float[] band = {1f, 0.45f, 0.2f, 0f};
     Bitmap plainOther;
     Bitmap plainNext;
-    float artMix, low, stars, bandX = 0.8f, falling = 1f, solid, pour;
+    float artMix, airy, low, stars, bandX = 0.8f, falling = 1f, solid, pour;
     float boost, sunny = 1f, sunSize = 1f, haze = 1f, rain = 1f, puffs = 1f, drift, pile, hitX, hitY, hitAge = 99f, hitPower;
 
     void copy(LightScene from) {
@@ -1463,6 +1463,7 @@ final class LightScene {
         plainNext = from.plainNext;
         artMix = from.artMix;
         low = from.low;
+        airy = from.airy;
         stars = from.stars;
         bandX = from.bandX;
         solid = from.solid;
@@ -1676,6 +1677,7 @@ final class LightScene {
     void still() {
         plainOther = null;
         artMix = low = band[3] = 0f;
+        airy = style == 54 ? 1f : style == 14 || style == 49 ? 0.6f : 0f;
         stars = style < 0 ? night : 0f;
     }
 
@@ -7079,12 +7081,20 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
         if (coinTab == 1 && coinFocusAction == HIT_ACTION && dx > 0) {
             for (int i = 0; i < coinHitCount; i++) {
-                if (coinHits.get(i)[4] != HIT_PAINT) continue;
+                if (coinHits.get(i)[4] != HIT_PAINT || coinHits.get(i)[5] != 0f) continue;
                 focusCoinHit(HIT_PAINT, 0);
                 return;
             }
         }
-        if (coinTab == 1 && ((coinFocusAction == HIT_KIND && dy > 0) || ((coinFocusAction == HIT_ACTION || coinFocusAction == HIT_PAINT) && (stall.wide ? dx > 0 : coinShape == SHAPE_PHONE && dy < 0)))) {
+        if (coinTab == 1 && coinFocusAction == HIT_KIND && dy > 0 && stall.offers()) {
+            focusCoinHit(HIT_PAINT, 1);
+            return;
+        }
+        if (coinTab == 1 && coinFocusAction == HIT_PAINT && coinFocusArg == 1 && dy < 0) {
+            focusCoinHit(HIT_KIND, coinKind);
+            return;
+        }
+        if (coinTab == 1 && ((coinFocusAction == HIT_KIND && dy > 0) || (coinFocusAction == HIT_PAINT && coinFocusArg == 1 && dy > 0) || ((coinFocusAction == HIT_ACTION || coinFocusAction == HIT_PAINT && coinFocusArg == 0) && (stall.wide ? dx > 0 : coinShape == SHAPE_PHONE && dy < 0)))) {
             coinFocusAction = HIT_ITEM;
             coinFocusArg = stall.selected;
             stall.reveal(stall.selected);
@@ -7560,7 +7570,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             int next = selected + dy * cols;
             if (next < 0) {
                 goal = 0f;
-                focusCoinHit(HIT_KIND, coinKind);
+                if (offers()) focusCoinHit(HIT_PAINT, 1);
+                else focusCoinHit(HIT_KIND, coinKind);
             } else if (next < count) {
                 select(next, true);
             } else if (selected / cols < rowsOf(count) - 1) {
@@ -7766,6 +7777,55 @@ class GameView extends View implements Choreographer.FrameCallback {
             return (coinShape == SHAPE_WIDE ? 34f : 41f) * unit;
         }
 
+        boolean offers() {
+            return coinKind == Shop.SKIN && wallet != null;
+        }
+
+        private float offerHeight(float unit) {
+            return offers() ? 33f * unit : 0f;
+        }
+
+        private void drawBrush(Canvas canvas, float x, float y, float p) {
+            x = Math.round(x - 4f * p);
+            y = Math.round(y - 4f * p);
+            for (int row = 0; row < BRUSH.length; row++) {
+                for (int column = 0; column < 8; column++) {
+                    char at = BRUSH[row].charAt(column);
+                    if (at == '.') continue;
+                    boardPaint.setColor(faded(at == 'o' ? BOARD_DARK : at == 'w' ? 0xFFF0B45C : at == 's' ? 0xFFE4E4EC : at == 'r' ? 0xFFFF5A5A : 0xFFFFC24A));
+                    canvas.drawRect(x + column * p, y + row * p, x + (column + 1) * p, y + (row + 1) * p, boardPaint);
+                }
+            }
+        }
+
+        private void drawOffer(Canvas canvas, float left, float top, float right, float unit) {
+            if (!offers()) return;
+            float px = pixelOf(unit), bottom = Math.round(top + 29f * unit);
+            left = Math.round(left);
+            top = Math.round(top);
+            right = Math.round(right);
+            boolean has = wallet.owned.contains(CustomSkins.ID), over = hoverHit(HIT_PAINT, 1) || pressedHit(HIT_PAINT, 1);
+            slab(canvas, left, top, right, bottom, px, BOARD_DARK);
+            slab(canvas, left + px, top + px, right - px, bottom - px, px, over ? 0xFF56B0FA : 0xFF3C9CF0);
+            polish(canvas, left + px, top + 2f * px, right - px, bottom - 2f * px, 0.7f);
+            int[] dabs = {0xFFFF5A5A, 0xFFFFA23C, 0xFFFFDC4A, 0xFF6CD85C, 0xFF46E0E8, 0xFFB07CF4, 0xFFFF8CC4};
+            float dab = (right - left - 4f * px) / dabs.length, strip = Math.max(px, Math.round(2f * unit));
+            for (int i = 0; i < dabs.length; i++) {
+                boardPaint.setColor(faded(dabs[i]));
+                canvas.drawRect(Math.round(left + 2f * px + dab * i), bottom - px - strip, Math.round(left + 2f * px + dab * (i + 1)), bottom - px, boardPaint);
+            }
+            float middle = (top + bottom - px - strip) / 2f, keyWide = 52f * unit, keyLeft = right - 5f * unit - keyWide, bird = Math.max(1f, Math.round(unit * 0.95f));
+            drawStyledBird(canvas, Shop.item(CustomSkins.ID), null, left + 17f * unit, middle + demoSway(coinTime) * 1.2f * unit, bird, demoWing(coinTime), 0f, 1f, coinTime);
+            float from = left + 31f * unit, room = keyLeft - from - 5f * unit;
+            outlinedText(canvas, has ? "YOUR OWN SKIN" : "MAKE YOUR OWN SKIN", from, middle - 0.5f * unit, 9f * unit, Color.WHITE, Paint.Align.LEFT, room);
+            boardText(canvas, has ? "Change your design any time" : "Try it free, keep it for 10,000", from, middle + 9f * unit, 7f * unit, 0xFFE4F4FF, Paint.Align.LEFT, room);
+            pixelKey(canvas, keyLeft, middle - 9f * unit, keyLeft + keyWide, middle + 9f * unit, "", unit, pressedHit(HIT_PAINT, 1), over, Color.WHITE, BOARD_ORANGE);
+            float down = pressedHit(HIT_PAINT, 1) ? 2f * px : 0f;
+            drawBrush(canvas, keyLeft + 11f * unit, middle - px + down, Math.max(1f, Math.round(unit * 0.9f)));
+            boardText(canvas, has ? "EDIT" : "PAINT", keyLeft + 18f * unit, middle + 2.2f * unit + down, 8f * unit, BOARD_ORANGE, Paint.Align.LEFT, keyWide - 21f * unit);
+            coinHit(left, top - unit, right, bottom + unit, HIT_PAINT, 1);
+        }
+
         void draw(Canvas canvas, float left, float top, float width, float height, float contentTop, float unit) {
             float edge = 9f * unit;
             float l = left + edge, r = left + width - edge, b = top + height;
@@ -7780,19 +7840,22 @@ class GameView extends View implements Choreographer.FrameCallback {
                 drawCounter(canvas, item, l, windowBottom + 5f * unit, side, floor, unit);
                 float shelfLeft = side + 7f * unit;
                 drawKinds(canvas, shelfLeft, contentTop, r, unit);
-                drawShelves(canvas, shelfLeft, contentTop + kindsHeight(unit), r, floor, unit);
+                drawOffer(canvas, shelfLeft, contentTop + kindsHeight(unit), r, unit);
+                drawShelves(canvas, shelfLeft, contentTop + kindsHeight(unit) + offerHeight(unit), r, floor, unit);
             } else if (coinShape == SHAPE_TABLET) {
                 float strip = contentTop + Math.max(86f * unit, Math.min(112f * unit, (b - contentTop) * 0.24f));
                 float split = l + (r - l) * 0.6f;
                 drawWindow(canvas, item, l, contentTop, split, strip, unit);
                 drawCounter(canvas, item, split + 6f * unit, contentTop, r, strip, unit);
                 drawKinds(canvas, l, strip + 5f * unit, r, unit);
-                drawShelves(canvas, l, strip + 5f * unit + kindsHeight(unit), r, b - 8f * unit, unit);
+                drawOffer(canvas, l, strip + 5f * unit + kindsHeight(unit), r, unit);
+                drawShelves(canvas, l, strip + 5f * unit + kindsHeight(unit) + offerHeight(unit), r, b - 8f * unit, unit);
             } else {
                 float window = contentTop + (54f + Math.max(0f, Math.min(34f, (height / unit - 430f) * 0.24f))) * unit;
                 drawWindow(canvas, item, l, contentTop, r, window, unit);
                 drawKinds(canvas, l, window + 4f * unit, r, unit);
-                drawShelves(canvas, l, window + 4f * unit + kindsHeight(unit), r, b - 56f * unit, unit);
+                drawOffer(canvas, l, window + 4f * unit + kindsHeight(unit), r, unit);
+                drawShelves(canvas, l, window + 4f * unit + kindsHeight(unit) + offerHeight(unit), r, b - 56f * unit, unit);
                 drawCounter(canvas, item, left + 5f * unit, b - 52f * unit, left + width - 5f * unit, b - 5f * unit, unit);
             }
         }
@@ -7860,6 +7923,14 @@ class GameView extends View implements Choreographer.FrameCallback {
             float wearLeft = mineLeft - 4f * unit - 40f * unit;
             pixelKey(canvas, wearLeft, keyTop, mineLeft - 4f * unit, keyBottom, "OUTFIT", unit * 0.86f, pressedHit(HIT_OUTFIT, 0), hoverHit(HIT_OUTFIT, 0), Color.WHITE, BOARD_ORANGE);
             coinHit(wearLeft - 5f * unit, keyTop - 4f * unit, mineLeft - 2f * unit, keyBottom + 5f * unit, HIT_OUTFIT, 0);
+            if (wallet != null && coinKind != Shop.SKIN && (item.onBird() || !item.inGame() && bottom - top > 63f * unit)) {
+                boolean down = pressedHit(HIT_PAINT, 2);
+                float paintTop = top + 14f * unit, paintLeft = left + 5f * unit, paintRight = paintLeft + 62f * unit;
+                pixelKey(canvas, paintLeft, paintTop, paintRight, paintTop + 14f * unit, "", unit, down, hoverHit(HIT_PAINT, 2), 0xFF3C9CF0, Color.WHITE);
+                drawBrush(canvas, paintLeft + 9f * unit, paintTop + 7f * unit - px + (down ? 2f * px : 0f), Math.max(1f, Math.round(unit * 0.8f)));
+                boardText(canvas, wallet.owned.contains(CustomSkins.ID) ? "EDIT SKIN" : "MAKE A SKIN", paintLeft + 15f * unit, paintTop + 8.4f * unit + (down ? 2f * px : 0f), 6.8f * unit, Color.WHITE, Paint.Align.LEFT, 44f * unit);
+                coinHit(left, paintTop - unit, paintRight + 2f * unit, paintTop + 17f * unit, HIT_PAINT, 2);
+            }
             boolean trying = !worn(item);
             String label = trying ? "TRYING ON" : item.onBird() ? "YOUR BIRD" : item.inGame() ? "YOUR GAME" : "YOUR ROW";
             boardTextPaint.setTextSize(6.2f * unit);
@@ -7993,7 +8064,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (look[Shop.TRAIL] != null) demoTrail(canvas, look[Shop.TRAIL], birdAt, t + sky * route, 2.2f * p, 46f * p, p, coinTime + 6f);
             drawStyledBird(canvas, look[Shop.SKIN], look[Shop.HAT], birdAt, y, p, demoWing(coinTime + 6f), demoTilt(coinTime + 6f), 1f, coinTime);
             float pop = part < 0.12f ? 1f + 0.25f * (float) Math.sin(part / 0.12f * Math.PI) : 1f;
-            scoreAt(canvas, look[Shop.SCORE], Math.max(0, gate) % 100, (l + r) / 2f, t + 13f * p, p, pop);
+            scoreAt(canvas, look[Shop.SCORE], Math.max(0, gate) % 100, Math.min((l + r) / 2f, r - 124f * unit), t + 13f * p, p, pop);
         }
 
         private void drawStage(Canvas canvas, Shop.Item[] look, Shop.Item item, float l, float t, float r, float ground, float unit, float squeeze, float bump) {
@@ -8068,7 +8139,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (age < 0f) return;
             Bitmap cap = flung ? HatArt.get(hat.effect, coinTime, -1f) : null;
             if (cap != null) {
-                float rest = ground - cap.getHeight() * p / 2f;
+                float rest = ground - HatArt.rest(hat.effect, true) * p;
                 float capY = hitY - 10f * p - 34f * p * age + 95f * p * age * age;
                 boolean landed = capY >= rest;
                 canvas.save();
@@ -21837,6 +21908,31 @@ class GameView extends View implements Choreographer.FrameCallback {
                     }
                     break;
                 }
+                case 33:
+                    if (id % 9 == 0) {
+                        float glide = trailY[k] + ((float) Math.sin(age * 3.4f + id) * 5f + jitter * 5f) * p, cell = Math.max(1f, Math.round(0.8f * p));
+                        for (int row = 0; row < PLANE.length; row++) for (int i = 0; i < 8; i++) {
+                            char at = PLANE[row].charAt(i);
+                            if (at != '.') block(canvas, x + (i - 4) * cell, glide + (row - 2) * cell * lookFall, cell, at == 'w' ? item.color : at == 'g' ? item.second : 0xFF8C9CB4, show);
+                        }
+                    } else if (id % 3 == 0) block(canvas, x, trailY[k] + jitter * 5f * p, 0.9f * p, item.color, show * 0.6f);
+                    break;
+                case 34:
+                    if (id % 9 == 0) {
+                        int kind = (id / 9 & 0xFFFF) % PLANETS.length;
+                        float size = (kind % 2 == 0 ? 5.5f : 4f) * p, py = trailY[k] + (jitter * 9f + (float) Math.sin(age * 2.4f + id) * 2f) * p;
+                        block(canvas, x, py, size, mixColor(PLANETS[kind], 0xFF2A1C44, 0.35f), show);
+                        block(canvas, x, py, size * 0.72f, PLANETS[kind], show);
+                        lookPaint.setColor(faded(scaleAlpha(PLANETS[kind], show)));
+                        canvas.drawRect(x - size * 0.36f, py - size * 0.66f, x + size * 0.36f, py + size * 0.66f, lookPaint);
+                        canvas.drawRect(x - size * 0.66f, py - size * 0.36f, x + size * 0.66f, py + size * 0.36f, lookPaint);
+                        block(canvas, x + size * 0.2f, py - size * 0.2f * lookFall, size * 0.3f, 0xFFFFFFFF, show * 0.75f);
+                        if (kind % 2 == 0) {
+                            lookPaint.setColor(faded(scaleAlpha(item.second, show)));
+                            canvas.drawRect(x - size, py - 0.45f * p, x + size, py + 0.45f * p, lookPaint);
+                        }
+                    } else if (id % 2 == 0) block(canvas, x, trailY[k] + jitter * 9f * p, (id % 4 == 0 ? 1.3f : 0.8f) * p, 0xFFFFFFFF, show * (0.4f + 0.6f * Math.abs((float) Math.sin(time * 5f + id))));
+                    break;
                 case 32:
                     if (id % 8 == 0) {
                         float swim = (float) Math.sin(age * 6f + id) * 2f * p;
@@ -21863,6 +21959,10 @@ class GameView extends View implements Choreographer.FrameCallback {
             }
         }
     }
+
+    private static final String[] BRUSH = {"......oo", ".....owo", "....owo.", "...oso..", ".oosso..", "orroo...", "orryo...", "ooooo..."};
+    private static final String[] PLANE = {"ww......", ".wwww...", "..wwwwww", ".gggww..", "ddd....."};
+    private static final int[] PLANETS = {0xFFE8A46C, 0xFF6CC8E8, 0xFFB07CF4, 0xFFFF8C7C, 0xFF7CDCA0};
 
     private void drawWornCrash(Canvas canvas) {
         if (wornCrash == null || crashAge >= 98f) return;
@@ -22199,6 +22299,10 @@ class GameView extends View implements Choreographer.FrameCallback {
         return Math.max(1f, birdBitmaps[1].getWidth() * Math.abs(settingBirdSize) / BirdArt.WIDE);
     }
 
+    private float hatRest(float pixel) {
+        return HatArt.rest(wornHat.effect, settingUpsideDownEnabled == settingBirdSize < 0f) * pixel;
+    }
+
     private void stepHat(float dt) {
         if (wornHat == null) return;
         float flow = gameState == GameState.PLAYING ? Math.max(-1f, Math.min(1f, -birdVelocityY / Math.max(1f, 130f * wornPixel()))) : -demoTilt(pathClock) / 13f;
@@ -22215,8 +22319,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             hatX += hatMoveX * dt;
             hatY += hatMoveY * dt;
             hatTurn += hatSpin * dt;
-            Bitmap art = HatArt.get(wornHat.effect, pathClock, 0f);
-            float rest = art == null ? 0f : art.getHeight() * pixel / 2f;
+            if (hatBounces > 0) hatTurn -= hatTurn * Math.min(1f, dt * 16f);
+            float rest = hatRest(pixel);
             float floor = settingUpsideDownEnabled ? systemBarTop + rest : groundTopY() - rest;
             if ((hatY - floor) * down >= 0f && hatMoveY * down > 0f) {
                 hatY = floor;
@@ -22224,7 +22328,8 @@ class GameView extends View implements Choreographer.FrameCallback {
                 hatMoveY = hatBounces > 2 ? 0f : -hatMoveY * 0.38f;
                 hatMoveX *= 0.5f;
                 hatSpin = 0f;
-                hatTurn = 0f;
+                hatTurn = hatBounces > 2 ? 0f : hatTurn - 360f * Math.round(hatTurn / 360f);
+                if (Math.abs(hatTurn) > 40f) hatTurn = 40f * Math.signum(hatTurn);
             }
             return;
         }
@@ -22298,8 +22403,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             hatTurn = Math.max(-38f, Math.min(38f, steer)) * down;
         } else {
             float t = clamp01((age - BURST_AT) / (REST_AT - BURST_AT)), sway = (float) Math.sin((age - BURST_AT) * 3.1f) * (1f - t);
-            Bitmap art = HatArt.get(wornHat.effect, pathClock, 0f);
-            float rest = art == null ? 0f : art.getHeight() * pixel / 2f;
+            float rest = hatRest(pixel);
             float floor = settingUpsideDownEnabled ? systemBarTop + rest : groundTopY() - rest;
             float fromX = rocketX(BURST_AT, pixel), fromY = rocketY(BURST_AT, pixel, down);
             hatX = fromX + sway * 13f * pixel;
@@ -23173,6 +23277,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     private static final String[] HOUSE = {".....##.....", "....####.##.", "...########.", "..########..", ".##########.", "############", "..########..", "..###..###..", "..###..###..", "..###..###.."};
     private static final int[] KEY_CORNER = {4, 2, 1, 1};
     private Bitmap homeKeyArt;
+    private float homeKeyPixel;
 
     private static Bitmap homeKey() {
         int wide = 22, tall = 18, ink = 0xFF543847, face = 0xFFFAFAFA, shade = 0xFFEBEBEB, lip = 0xFFD6BE9B, house = 0xFFFC7858;
@@ -23196,8 +23301,14 @@ class GameView extends View implements Choreographer.FrameCallback {
             overHomeRect.setEmpty();
             return;
         }
-        if (homeKeyArt == null) homeKeyArt = homeKey();
-        float pixel = 2f * scale, x = safeInsetLeft + cornerMargin, y = systemBarTop + cornerMargin, wide = homeKeyArt.getWidth() * pixel, tall = homeKeyArt.getHeight() * pixel;
+        float pixel = 2f * scale, x = Math.round(safeInsetLeft + cornerMargin), y = Math.round(systemBarTop + cornerMargin);
+        if (homeKeyArt == null || homeKeyPixel != pixel) {
+            Bitmap small = homeKey();
+            homeKeyArt = Bitmap.createScaledBitmap(small, Math.max(1, Math.round(small.getWidth() * pixel)), Math.max(1, Math.round(small.getHeight() * pixel)), false);
+            homeKeyArt.setDensity(Bitmap.DENSITY_NONE);
+            homeKeyPixel = pixel;
+        }
+        float wide = homeKeyArt.getWidth(), tall = homeKeyArt.getHeight();
         overHomeRect.set((int) x, (int) y, (int) (x + wide), (int) (y + tall));
         overHomePress += ((pressedButtonRect == overHomeRect ? 1f : 0f) - overHomePress) * 0.35f;
         float grow = (float) Math.sin(gameOverSettingsAnimProgress * Math.PI / 2);
@@ -27631,7 +27742,7 @@ final class Shop {
 
     private static String nightSkies() {
         StringBuilder all = new StringBuilder();
-        for (int style : new int[] {1, 2, 9, 12, 13, 17, 19, 23, 28, 30, 33, 39, 42, 44, 45, 51, 53}) all.append((char) (style + 200));
+        for (int style : new int[] {1, 2, 9, 12, 13, 17, 19, 23, 28, 30, 33, 39, 42, 44, 45, 51, 53, 55}) all.append((char) (style + 200));
         return all.toString();
     }
 
@@ -28468,6 +28579,45 @@ final class Shop {
             new Item("k_observatory", "Shooting stars", 36500, 0xFF504C88, 0, 51),
             new Item("k_blocks", "Block world", 25500, 0xFF6CC048, 0, 52),
             new Item("k_movie", "Old movie", 28500, 0xFF7C7C7C, 0, 53),
+            new Item("k_whales", "Sky whales", 43000, 0xFF4A74A4, 0, 54),
+            new Item("s_aviator", "Aviator jacket", 28000, 0xFF8C5A34, 0, 132),
+            new Item("s_skijacket", "Ski jacket", 21000, 0xFF18B8AC, 0, 133),
+            new Item("s_western", "Western vest", 22000, 0xFFF4E4C4, 0, 134),
+            new Item("s_band", "Marching band", 30000, 0xFFE03444, 0, 135),
+            new Item("s_mechanic", "Mechanic", 19000, 0xFFC4CCD8, 0, 136),
+            new Item("s_cardigan", "Cozy cardigan", 18000, 0xFFE0A43C, 0, 137),
+            new Item("s_sequin", "Sequin jacket", 35000, 0xFFB45CF0, 0, 138),
+            new Item("s_circuit", "Circuit board", 27000, 0xFF1E7850, 0, 139),
+            new Item("s_honey", "Honeycomb", 16500, 0xFFFFB82E, 0, 140),
+            new Item("s_sunup", "Sunrise", 26000, 0xFFFF9C7C, 0, 141),
+            new Item("s_giant", "Gas giant", 33000, 0xFFE8A46C, 0, 142),
+            new Item("s_whale", "Blue whale", 17500, 0xFF3E6492, 0, 143),
+            new Item("s_turtle", "Turtle", 9500, 0xFF4C9C5C, 0, 144),
+            new Item("s_otter", "Otter", 7000, 0xFF845C40, 0, 145),
+            new Item("s_polar", "Polar bear", 8000, 0xFFF4F4EC, 0, 146),
+            new Item("s_lobster", "Lobster", 10500, 0xFFE03C2C, 0, 147),
+            new Item("s_hedgehog", "Hedgehog", 8500, 0xFF94704C, 0, 148),
+            new Item("s_jade", "Jade", 28000, 0xFF3CAC7C, 0, 149),
+            new Item("s_pearl", "Pearl", 25000, 0xFFF4E8EC, 0, 150),
+            new Item("h_whale", "Tiny whale", 26000, 0xFF5C8CF0, 0, 78),
+            new Item("h_planet", "Ringed planet", 30000, 0xFFFF9A2A, 0, 79),
+            new Item("h_sailboat", "Sailboat", 14000, 0xFFF0503C, 0, 80),
+            new Item("h_balloon", "Hot air balloon", 19500, 0xFFF0503C, 0, 81),
+            new Item("h_snail", "Snail", 9500, 0xFFFF9CC0, 0, 82),
+            new Item("h_kettle", "Tea kettle", 11500, 0xFF4AC8B8, 0, 83),
+            new Item("t_planes", "Paper planes", 12000, 0xFFFFFFFF, 0xFFC4D0E4, 33),
+            new Item("t_planets", "Tiny planets", 23000, 0xFFE8A46C, 0xFFFFE4BC, 34),
+            new Item("p_giant", "Gas giant", 27000, 0xFFE8A46C, 0, 62),
+            new Item("p_fishskin", "Rainbow scales", 21500, 0xFF2C9CB0, 0, 63),
+            new Item("p_sprouts", "Glowing vines", 24500, 0xFF8C5CA8, 0, 64),
+            new Item("l_bulbs", "Glowing moss", 19500, 0xFF8C4494, 0, 39),
+            new Item("l_shells", "Seashells", 12500, 0xFFFF9C8C, 0, 40),
+            new Item("d_peach", "Peach glow", 9000, 0xFFE8845C, 0, 29),
+            new Item("d_rosegold", "Rose gold", 17500, 0xFFE88C94, 0, 30),
+            new Item("d_whale", "Deep blue", 9500, 0xFF3E6492, 0, 31),
+            new Item("b_whales", "Sky whales", 36000, 0xFF4A74A4, 0xFFFFE8C8, 94),
+            new Item("b_ringed", "Ringed world", 39000, 0xFFE8A46C, 0xFFFFFFFF, 95),
+            new Item("k_ringed", "Ringed world", 45000, 0xFFE8A46C, 0, 55),
     };
 
     static {
@@ -28810,7 +28960,7 @@ final class BirdArt {
     private static final int PLAIN = 0, BANDS = 1, ZEBRA = 2, TIGER = 3, SPOTS = 4, BLOTCH = 5, CAMO = 6, RAINBOW = 7, GALAXY = 8, METAL = 9, GHOST = 10,
             LAVA = 11, GLITCH = 12, MELON = 13, ROBOT = 14, MALLARD = 15, EMBER = 16, DIAMOND = 17, PENGUIN = 18,
             SEEDS = 19, WAVES = 20, SUNSET = 21, DISCO = 22, NEON = 23, PLAID = 24, PARROT = 25,
-            FADE = 26, FLOW = 27, STRIPE = 28, STORMY = 29, TWINKLE = 30, CHECKS = 31, SCALES = 32, OPAL = 33, STATIC = 34, FIT = 35;
+            FADE = 26, FLOW = 27, STRIPE = 28, STORMY = 29, TWINKLE = 30, CHECKS = 31, SCALES = 32, OPAL = 33, STATIC = 34, FIT = 35, CIRCUIT = 36, HONEY = 37, SUNUP = 38, GIANT = 39, WHALE = 40;
     private static final int[][] SKINS = {
             {PLAIN, 0xFFC9FFE6, 0xFF7FE8B8, 0xFF46BE8C, WHITE, SHADE, 0xFFFC9A30, 0},
             {PLAIN, 0xFFFFD3E8, 0xFFFF8CC2, 0xFFE8609E, WHITE, 0xFFFFD9EA, 0xFFFFC23C, 0},
@@ -28944,6 +29094,25 @@ final class BirdArt {
             {FIT, 0xFFFFC890, 0xFFF89440, 0xFFD87020, 0xFFB8503C, 0xFF943828, 0xFFFC9A30, 0xFFF4E4C4},
             {FIT, 0xFFFFD3E8, 0xFFFF8CC2, 0xFFE8609E, 0xFFA8C8F8, 0xFF88A8E0, 0xFFFC9A30, 0xFFFFFFFF},
             {FIT, 0xFF6A6A86, 0xFF3C3C52, 0xFF26263A, 0xFF3C3C48, 0xFF2A2A34, 0xFFFC9A30, 0xFFFFFFFF},
+            {FIT, 0xFFFFE98A, 0xFFF8C82C, 0xFFE8A020, 0xFF8C5A34, 0xFF6C4226, 0xFFFC9A30, 0xFFF4E4C4},
+            {FIT, 0xFFB8F08A, 0xFF6CC84A, 0xFF409838, 0xFF18B8AC, 0xFF10948C, 0xFFFC9A30, 0xFFFF6CA4},
+            {FIT, 0xFFFFC890, 0xFFF89440, 0xFFD87020, 0xFFF4E4C4, 0xFFD0BC94, 0xFFFC9A30, 0xFFC8945C},
+            {FIT, 0xFF9CD0FF, 0xFF4C9CE8, 0xFF2C78C8, 0xFFE03444, 0xFFB02034, 0xFFFC9A30, 0xFFF8D048},
+            {FIT, 0xFFFF9A7A, 0xFFF0583A, 0xFFC83820, 0xFFC4CCD8, 0xFF98A4B4, 0xFFFC9A30, 0xFF8894A8},
+            {FIT, 0xFFFFF4DC, 0xFFF0DCB0, 0xFFD0B888, 0xFFE0A43C, 0xFFB87C24, 0xFFFC9A30, 0xFFFFF0D0},
+            {FIT, 0xFF6A6A86, 0xFF3C3C52, 0xFF26263A, 0xFFB45CF0, 0xFF8C38C8, 0xFFFC9A30, 0xFFFFE0FF},
+            {CIRCUIT, 0xFF3CA874, 0xFF1E7850, 0xFF2C9060, 0xFF2C9464, 0xFF1A6844, 0xFFFFD45C, 0xFFFFE27A},
+            {HONEY, 0xFFFFE07C, 0xFFFFB82E, 0xFFFFD25A, 0xFFFFE8A8, 0xFFF0C050, 0xFF8A5010, 0xFFD88A18},
+            {SUNUP, 0xFF5C6CD0, 0xFFFF9C7C, 0xFF3C5CB0, 0xFFFFC49C, 0xFFF08C8C, 0xFFFFD45C, 0xFFFFF4B8},
+            {GIANT, 0xFFFCE8C8, 0xFFE8A46C, 0xFFD87C5C, 0xFFF8D8A4, 0xFFC86454, 0xFFFFE4BC, 0xFFC86454},
+            {WHALE, 0xFF7CA8C8, 0xFF3E6492, 0xFF2A4470, 0xFF5480AC, 0xFF2A4470, 0xFFC4D4E0, 0xFFF6E6D2},
+            {SCALES, 0xFF9CD47C, 0xFF4C9C5C, 0xFFF4E8B0, 0xFF6CB46C, 0xFF3C7C4C, 0xFFE8C878, 0xFF2C6C44},
+            {PLAIN, 0xFFB08460, 0xFF845C40, 0xFFE8D4B8, 0xFF9C7050, 0xFF6C4830, 0xFF4C3830, 0},
+            {PLAIN, 0xFFFFFFFF, 0xFFF4F4EC, 0xFFE0E4E4, 0xFFFFFFFF, 0xFFDCE0E4, 0xFF44444C, 0},
+            {SEEDS, 0xFFFF7C5C, 0xFFE03C2C, 0xFFFFA484, 0xFFF05840, 0xFFB42820, 0xFFFFB07C, 0xFFB82420},
+            {TIGER, 0xFFC8A078, 0xFF94704C, 0xFFF4DCB8, 0xFF7C5838, 0xFF5C4028, 0xFF4C3830, 0xFF5C4028},
+            {METAL, 0xFFC4F4D4, 0xFF3CAC7C, 0xFF1C7454, 0xFF7CDCAC, 0xFF2C9068, 0xFFF4E8B0, 0xFFFFFFFF},
+            {TWINKLE, 0xFFFFFFFF, 0xFFF4E8EC, 0xFFE4D4E0, 0xFFFFF8FA, 0xFFE8D8E4, 0xFFF0C8A8, 0xFFFFFFFF},
     };
     static final String[][] HATS = {
             {"...ooooo...", "..oyyyyyo..", "..oywyyYo..", ".oyyyyyYYo.", "oYYYYYYYYYo", ".ooooooooo."},
@@ -29012,7 +29181,7 @@ final class BirdArt {
 
     static boolean moving(int skin) {
         int pattern = SKINS[skin][0];
-        return pattern == RAINBOW || pattern == GALAXY || pattern == METAL || pattern == LAVA || pattern == GLITCH || pattern == DIAMOND || pattern == EMBER || pattern == ROBOT || pattern == WAVES || pattern == DISCO || pattern == NEON || pattern >= FLOW && pattern <= TWINKLE || pattern == OPAL || pattern == STATIC;
+        return pattern == RAINBOW || pattern == GALAXY || pattern == METAL || pattern == LAVA || pattern == GLITCH || pattern == DIAMOND || pattern == EMBER || pattern == ROBOT || pattern == WAVES || pattern == DISCO || pattern == NEON || pattern >= FLOW && pattern <= TWINKLE || pattern == OPAL || pattern == STATIC || pattern == CIRCUIT || pattern == GIANT || pattern == SUNUP;
     }
 
     static int phase(int skin, float time) {
@@ -29060,6 +29229,13 @@ final class BirdArt {
             {"D0684CF4E4C4B8503C8C3424F0B048", "....................aaaabbbbbb..........aaaaaaaaaabbb.......ccccccccccaaabccccccccccccccccccccbcccccccccbcccbcccbcccbccccccbcbcbcbcbcbcbcbcbccccccbcccbcccbcccbcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccdddedededecececececeddddedededecececececdddddddddddddddddddddddbbbbbbbbbbbbbbbbbdddddddddddddddddddddddddddddddddddddddd", ""},
             {"C8DCFFFFFFFFA8C8F8FFF08C84A4DCF8A0CC533846", "....................aaaabbbbbb..........aaaaaaaaaabbb.......ccccccddccaaabcccccccccccccccccddcbcbcccccccccccccccccccbcccccccccccccccccccbcddcccccccccccccddcbcccccccccccccccccccbcccccccccccccccccccbcccccccccccccccccccbcddeeeeeeeeeeccccccbccceeeeeeeddeccddccbccceeeeeeeeeeeeeeeebeeeeeeeeeeeeeeeeeeebeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "B2fC2fD2fE2fF2fG2fH2fI2fB3fC3fD3fE3fF3fG3fH3fI3fB4fC4fD4fE4fF4fG4fH4fI4fB5gC5gD5gE5gF5gG5gH5gI5g"},
             {"50505EFFFFFF3C3C481C6C442C8C5C8C5430282832", "....................aaaabbbbbb..........aaaaaaaaaabbb.......ccccccccccaaadcccccccccccccccccccdbccccccccccccccccceeeeeeeecccccccccccceebffbeecccccccccccceebbbbbecccccccccccceebbbbeecccccccccccceeeeeeeecccdddddddddddddddddggggggggggcceeeeeeeeggggggggggcceeeeeeeeggggggggggggddddddddggggggggggggddddddddggggggggggggddddddddggggggggggggdddddddd", ""},
+            {"A87048FFF0D4E0C8A08C5A34E04038C8D0DCF8D048F04848B02830E0B84CA8B4C4543420643C20", "....................aaabbcbbbcb.........aaabcbcbcbbbbb......dddddddddbcbcbdeeeefddddddddddddbbbeeeffdddddddgdhdgbcbieiffddddddddgggddjdkffffdddddddddddddjddkfffdddddddddddddjddkfffddddddddlllldjddkfffdddddddddddddjjdkfffmmmmmmmmmmdddjjddkffmmmmmmmmmmdddjjddkffmmmmlllllllllllllllfmmmmlllllllllllllllfmmmmmmmmmmmmmmmmmmkfmmmmmmmmmmmmmmmmmmkf", ""},
+            {"FF6CA458DCD018B8ACFFFFFFFFE45CD4E4F0E848880E8C880A706C", "...aaaaaaaaaaaa.....bbbaaaaaaaaaaaa.....bbbbbbbbbbbbbaaa....ccccccdcccbbbaaaccccccccccccccdcccceccccccccccccccccccceeccccccddddddddddddeddddcccddddddddddddeddddcccffffffffffffeffffccccaaccaaccaaceaacccccaggaaggaaggaeggaahhhghhgghhggccgeccgghhhhhhhhiiiicccecccchhhhhhhhhhhehhhehhhhhhhhhhhhhhhhhhhehhhhhhhhhhhhhhhhhhhehhhhhhhhhhhhhhhhhhhhhhhh", ""},
+            {"FFF6E0E04038FFFFFF94562CF4E4C4F8D048C88448FFF4B0B028308C6C485C3018D0BC94744020", "....................aaaabbcbbbbbbb......aaadbbbbbcbbbbbbbb.deeedddddddddcbbbbbedeeeddddddfddgebcbbedeeedddddfhfdgebbbcedeeeddddddfddgeebieedeeeddddddddddgeeeeedeeeddddddddddgejeeedeeedddkkkkkddgeeeeedeeeddddddddddgeeeeedlllddddddddddgeejeedllldddddddddddgeeeedlllmmmmmmmmmmmgllllmlllkmkmkmkmkmkgljllmlllkdkdkdkdkdkdllllmllllllllllllllllllll", ""},
+            {"F86470F8D048FFFFFFE4E8F4E03444FFF4B0C8901CA81C301C2C5C", "....................aaaabbbbbbbbbb......aaaaacdaaaaabb......eeeeecdeeeaaaebefeeeeeeeeecdeeeeebbbfbbeeeeeeecdeeeeegeefegeeeeeeeeecdeeeeeefeeeeeeeeeeecdeeebbbfbbeeeeeeeeeecdeegeefegeeeeeeeeeecdeeeeefeeeeeeeeeeeeeecdbbbfbbehhhhhhhhhhecdgeefegehhhhhhhhhheecdeefeeehhhhhhhhhhhhcdbbfbbhhhhhiiiiiiiiiibbbiiihhhhhhhhhhhhhhhhfhhhhhhhhhhhhhhhhhhhhhhh", ""},
+            {"E4ECF4C4CCD82C30402C549498A4B4F8D0485C8CD03C6CB4FFFFFFE040381E3C70", "....................aaaaaaaaaa..........aaaaaaaaaaaaa.......bbbbbbcbbbaadaeabddbbbbbbbbbbbbbdaaabddbbbbddddddddddfaddfddbbbddddddddddgaggggdbbbddddddddddhahhhhdbbbddiiiiidddhahhhhdbbbddijjjidddhhhhhhdbbbddiiiiidddhhhhhhdeeedddddddddddddddddeeedddddddddddddddddeeekkkkkkkkckkkkkkkkeeekkkkckkkcckkkkkkkeeekkkkkkkkkkkkkkkkkeeekkkkkkkkkkkkkkkkk", ""},
+            {"F8C870FFFFFFE0A43CC88C2CDCE4EC3C8C7C6C3C1CB8C4D0AC7020FFF0D0C8882C", "....................aaaabbbbbb..........aaaaaaaaaabbb.......ccccdccdccdaabebffbbccccdccdccdcccbbfbbbccccdccdccdccgebbbbbccccdccdccdcccebbhbbccccdccdccdccccebbbbccccdccdccdcccgebbbbccccdccdccdccccebbhbccccdccdccdccccebbbbiiiidiidiidccccgebbbiiiidiidiidcccccebbbiiijjjjjjjjjjjjiebbbiiijjjjjjjjjjjjgebbbiiiiiiiiiiiiiiiiiebbiiiiiiiiiiiiiiiiiiii", "B3kC3kD3kE3kF3kG3kH3kI3kA4kJ4kA5kJ5k96k:6k;6k<6k=6k>6k?6k@6kA6kJ6kA7kJ7kA8kJ8kA9kJ9kB:kC:kD:kE:kF:kG:kH:kI:k"},
+            {"D898FF1C16288CE4FFFF8CE0FFFFFFB45CF01814242A24384C1C78F8D0487C2CB8", "....................aaaabbbbbb..........aaaaacaaadbbb.c...defffcffcdffdaabfghhhhfffffdceffdceibghhhhfffffcffedffcifghhhhfffeeffccffddiighhhhffffcdffdffefficgjhhffffdffffefffciigjjhfffcffedffcffedighhhfffffdefffcfffdeghhhkkkdkkdkkeffecffcghhkkkekkdcekfdcfffdghhkkkkedkkckkedkkckghhkkkcckkddekkkckkkghhkkkkdkkekkeckkcdkkghkkkkkkkkkkkkkkkkkkgh", ""},
     };
 
     private static char fitCode(int frame, int x, int y) {
@@ -29236,6 +29412,31 @@ final class BirdArt {
                 int n = noise(x, y, 22);
                 return n < 24 ? (n + phase) % 8 < 2 ? 0xFFFFFFFF : mix(base, 0xFFFFFFFF, 0.4f) : base;
             }
+            case CIRCUIT: {
+                boolean lane = y % 3 == 1, link = x % 5 == 2 && noise(x, y / 3, 41) < 60;
+                if (lane && ((x - phase * 2) % 16 + 16) % 16 < 3) return 0xFFF0FFF4;
+                if (lane && x % 5 == 2) return skin[7];
+                return lane || link ? mix(base, skin[7], 0.55f) : base;
+            }
+            case HONEY: {
+                int row = y / 3;
+                if (y % 3 == 0 || (x + row % 2 * 2) % 4 == 0) return skin[7];
+                return noise((x + row % 2 * 2) / 4, row, 42) < 35 ? 0xFFFFE890 : base;
+            }
+            case SUNUP: {
+                double sx = x - 9.5, sy = y - 5.6;
+                if (y < 7 && sx * sx + sy * sy < 6.4) return skin[7];
+                if (y >= 7) return (x + y * 3 + phase / 2) % 5 < 2 ? 0xFFFFC890 : skin[3];
+                return mix(skin[1], skin[2], y / 6f);
+            }
+            case GIANT: {
+                double at = y + 0.9 * Math.sin(x * 0.55 + phase * Math.PI / 4.0) + 0.4 * Math.sin(x * 1.1 - phase * Math.PI / 2.0);
+                int band = ((int) Math.floor(at / 1.7) % 4 + 4) % 4;
+                return band == 0 ? skin[1] : band == 1 ? skin[2] : band == 2 ? 0xFFFFF0D4 : skin[3];
+            }
+            case WHALE:
+                if (c == '6' || y >= 7) return x % 2 == 0 ? skin[7] : mix(skin[7], 0xFF8C7C94, 0.28f);
+                return noise(x, y, 43) < 7 ? mix(base, 0xFFFFFFFF, 0.45f) : base;
             case CHECKS: return c != '6' && (x / 2 + y / 2) % 2 == 0 ? skin[7] : base;
             case SCALES: return (x + y / 2 % 2 * 2) % 4 == 0 && y % 2 == 1 || y % 2 == 0 && (x + y / 2 % 2 * 2) % 4 == 2 ? mix(base, skin[7], 0.75f) : base;
             case OPAL: return mix(hue((float) (0.5 + 0.22 * Math.sin(x * 0.5 + phase * Math.PI / 4.0) + 0.2 * Math.sin(y * 0.7 - phase * Math.PI / 4.0) + x * 0.03)), 0xFFFFFFFF, c == '1' ? 0.72f : 0.55f);
@@ -29302,19 +29503,26 @@ final class HatArt {
             {"...ooooo...", "..ohhhhEo..", ".ohWWWWWEo.", "ohWWWdWWWEo", "ohWWWdWWWEo", "ohWWWddWWEo", "ohWWWWWWWEo", ".ohWWWWWEo.", "..oEEEEEo..", "..ooooooo.."},
             {"........oooooo.", "....oooouuuuuoo", "..oouuuuuuuuuuo", ".ouuuuuuuuuuuuo", "ouuuuuuuuuuuuuo", "oGuuuuuuuuuuuGo", ".oGHuuuuuuuHGo.", "..oGHHIIHHHGo..", "..oddddddddddo.", "..ooooodJJDDdoo", ".......oooooooo"},
             {".................", ".................", ".................", ".................", ".................", ".................", ".................", ".................", ".................", ".................", ".................", ".................", ".................", "................."},
+            {"oo..oo........", "oUooUo..ooooo.", ".oUUo.ooUUUUUo", "..oUooUUUUUUUo", "..oBUUUUUUUoUo", "..oBBBBUUUWWWo", "...oBBBWWWWXo.", "....oooooooo.."},
+            {"....ooooo....", "...oaaIIIo...", "..oOOaaaaIo..", "..oIIIIIIwo..", "oHoOOOaaaaoHo", "oIHHIIHHIIHHo", ".ooAOOaaaaoo.", "...oAAOOao...", "....ooooo...."},
+            {"......oo.....", ".....oWoo....", "....oWWoro...", "...oWWWorro..", "..oXWWWorrro.", ".oXXWWWoRrrro", ".oooooookoooo", "ooooookkooooo", "okKkkkkkkkkno", ".onKkkkkknno.", "..ooooooooo.."},
+            {"....ooooo....", "..oorwwwboo..", ".orrwwwwwbbo.", ".orrwwwwwbbo.", ".orrwwwwwbbo.", "..orrwwwbbo..", "..orrwwwbbo..", "...orrwbbo...", "....ooooo....", "....k...k....", "....k...k....", "....ooooo....", "....oHKHo....", "....oKHKo....", "....ooooo...."},
+            {".........o.o.", ".........o.o.", "..oooo...oooo", ".oPppPo.oIIIo", "oPpooppooIoIo", "opopPopPoIIIo", "opPoooPpoIIo.", ".oppppppoIIo.", "oIIIIIIIIIIo.", ".ooooooooooo."},
+            {".....oo......", "....oyyo.....", "..oooooooo...", "oooTTTTTToooo", "o.oTTTTTTtoTo", "o.oTwTTTTtto.", "oooTTTTTtto..", "..otTTTttto..", "...ooooooo..."},
     };
-    static final int[][] MORE_AT = {{4, -5}, {4, -7}, {4, -8}, {3, -9}, {4, -11}, {4, -10}, {4, -7}, {4, -7}, {4, -8}, {3, -5}, {2, -4}, {2, -2}, {3, -7}, {3, -10}, {4, -10}, {4, -9}, {4, -7}, {4, -5}, {3, -3}, {3, -5}, {3, -6}, {3, -5}, {2, -7}, {4, -9}, {4, -8}, {4, -6}, {4, -10}, {3, -6}, {3, -8}, {4, -8}, {2, -9}, {1, -13}};
+    static final int[][] MORE_AT = {{4, -5}, {4, -7}, {4, -8}, {3, -9}, {4, -11}, {4, -10}, {4, -7}, {4, -7}, {4, -8}, {3, -5}, {2, -4}, {2, -2}, {3, -7}, {3, -10}, {4, -10}, {4, -9}, {4, -7}, {4, -5}, {3, -3}, {3, -5}, {3, -6}, {3, -5}, {2, -7}, {4, -9}, {4, -8}, {4, -6}, {4, -10}, {3, -6}, {3, -8}, {4, -8}, {2, -9}, {1, -13}, {2, -6}, {3, -6}, {3, -9}, {3, -13}, {3, -8}, {3, -7}};
     static final int FIRST = BirdArt.FIRST, MINER = 46, HIVE = 47, BOWL = 48, CABIN = 49, CACTUS = 50, CONE = 51, BOOMBOX = 52, OCTOPUS = 53, BUTTERFLY = 54, FEATHER = 55, BANDANA = 56, RACER = 57,
-            UMBRELLA = 58, TELEVISION = 59, LIGHTHOUSE = 60, WINDMILL = 61, VOLCANO = 62, SHOWER = 63, KOALA = 64, BOWLER = 66, RAINBOW = 68, JELLY = 69, ICE = 70, CRYSTAL = 71, PALM = 72, TOASTER = 73, BASKET = 74, CLOCK = 75, COMET = 76, ROCKET = 77;
+            UMBRELLA = 58, TELEVISION = 59, LIGHTHOUSE = 60, WINDMILL = 61, VOLCANO = 62, SHOWER = 63, KOALA = 64, BOWLER = 66, RAINBOW = 68, JELLY = 69, ICE = 70, CRYSTAL = 71, PALM = 72, TOASTER = 73, BASKET = 74, CLOCK = 75, COMET = 76, ROCKET = 77, WHALE = 78, PLANET = 79, SAILBOAT = 80, BALLOON = 81, SNAIL = 82, KETTLE = 83;
     private static final int[][] MOVES = {
             {5, SHINE}, {1, SHINE}, {2, SWAY, 4, 9}, {3, SWAY, 0, 6, 4}, {4, SWAY, 0, 22, 5}, {6, EXTRA}, {7, SWAY, 0, 14, 3}, {8, SWAY, 3, 8}, {9, EXTRA}, {13, SWAY, 0, 16, 2}, {14, EARS}, {16, SHINE}, {20, EXTRA}, {21, SHINE | EXTRA}, {22, SHINE}, {23, SHINE},
             {24, SWAY, 4, 9, 2}, {26, SHINE}, {27, SHINE}, {28, SWAY, 0, 0, 0}, {30, EXTRA}, {31, SHINE}, {32, SHINE}, {34, SHINE | EXTRA}, {FIRST, EXTRA | LEAN}, {38, EXTRA}, {39, EXTRA}, {40, SWAY, 0, 11, 8}, {42, SWAY, 6, 11, 3}, {43, EARS}, {44, SWAY, 5, 9, 2}, {45, SWAY, 3, 10, 4}, {18, EXTRA}, {36, SWAY, 3, 7, 3},
             {MINER, EXTRA}, {HIVE, EXTRA}, {BOWL, EXTRA}, {CABIN, EXTRA}, {CACTUS, SWAY, 4, 10, 2}, {CONE, EXTRA}, {BOOMBOX, EXTRA}, {OCTOPUS, EXTRA | LEAN}, {BUTTERFLY, EXTRA}, {FEATHER, EXTRA | LEAN}, {BANDANA, EXTRA | LEAN}, {RACER, SHINE},
             {UMBRELLA, EXTRA}, {TELEVISION, EXTRA}, {LIGHTHOUSE, EXTRA}, {WINDMILL, EXTRA}, {VOLCANO, EXTRA}, {SHOWER, EXTRA}, {KOALA, EARS}, {BOWLER, SHINE}, {RAINBOW, EXTRA}, {JELLY, EXTRA | LEAN}, {ICE, EXTRA | SHINE}, {CRYSTAL, SHINE | EXTRA}, {PALM, SWAY | EXTRA, 4, 16, 5}, {TOASTER, EXTRA}, {BASKET, SWAY, 5, 11, 4}, {CLOCK, EXTRA}, {COMET, EXTRA | LEAN}, {ROCKET, EXTRA | LEAN},
+            {WHALE, EXTRA}, {PLANET, EXTRA}, {SAILBOAT, EXTRA}, {BALLOON, EXTRA}, {SNAIL, SHINE}, {KETTLE, EXTRA},
     };
     private static final int[][] PADS = {
             {6, 0, 0, 0, 0}, {8, 0, 0, 0, 0}, {30, 0, 5, 0, 0}, {18, 0, 4, 0, 0}, {39, 1, 5, 1, 0}, {20, 0, 0, 0, 1}, {9, 1, 0, 1, 2}, {FIRST, 11, 1, 1, 3}, {MINER, 0, 2, 9, 2}, {HIVE, 4, 3, 4, 0}, {CABIN, 3, 7, 0, 0}, {CONE, 0, 0, 0, 3}, {BOOMBOX, 2, 6, 2, 0}, {OCTOPUS, 3, 1, 3, 3}, {BUTTERFLY, 0, 0, 0, 1},
-            {FEATHER, 7, 6, 0, 0}, {BANDANA, 8, 1, 0, 2}, {LIGHTHOUSE, 9, 1, 9, 0}, {WINDMILL, 3, 5, 3, 0}, {VOLCANO, 3, 7, 3, 0}, {SHOWER, 2, 6, 2, 0}, {JELLY, 1, 1, 1, 6}, {ICE, 1, 2, 1, 0}, {CRYSTAL, 2, 5, 2, 0}, {TOASTER, 0, 6, 0, 0}, {CLOCK, 1, 2, 1, 0}, {COMET, 9, 4, 4, 2}, {ROCKET, 6, 1, 0, 1}, {21, 0, 0, 0, 0}, {34, 0, 0, 0, 0}, {38, 0, 0, 0, 0},
+            {FEATHER, 7, 6, 0, 0}, {BANDANA, 8, 1, 0, 2}, {LIGHTHOUSE, 9, 1, 9, 0}, {WINDMILL, 3, 5, 3, 0}, {VOLCANO, 3, 7, 3, 0}, {SHOWER, 2, 6, 2, 0}, {JELLY, 1, 1, 1, 6}, {ICE, 1, 2, 1, 0}, {CRYSTAL, 2, 5, 2, 0}, {TOASTER, 0, 6, 0, 0}, {CLOCK, 1, 2, 1, 0}, {COMET, 9, 4, 4, 2}, {ROCKET, 6, 1, 0, 1}, {WHALE, 0, 7, 0, 0}, {PLANET, 3, 1, 3, 1}, {KETTLE, 1, 5, 3, 0}, {SAILBOAT, 1, 0, 1, 0}, {21, 0, 0, 0, 0}, {34, 0, 0, 0, 0}, {38, 0, 0, 0, 0},
     };
     private static final int[] STILL = {0, 0, 0, 0};
     private static final int[] TIGHT = {0, 0, 0, 0, 0};
@@ -29323,6 +29531,24 @@ final class HatArt {
     private static int wide, tall, padX, padY;
 
     private HatArt() {
+    }
+
+    private static final Map<Integer, Float> RESTS = new HashMap<>();
+
+    static float rest(int effect, boolean foot) {
+        int key = effect * 2 + (foot ? 1 : 0);
+        Float known = RESTS.get(key);
+        if (known != null) return known;
+        Bitmap art = get(effect, 0f, 0f);
+        if (art == null) return 0f;
+        int across = art.getWidth(), down = art.getHeight(), most = 0, row = 0;
+        int[] cells = new int[across * down], solid = new int[down];
+        art.getPixels(cells, 0, across, 0, 0, across, down);
+        for (int i = 0; i < cells.length; i++) if (cells[i] >>> 24 > 127) most = Math.max(most, ++solid[i / across]);
+        while (row < down - 1 && solid[foot ? down - 1 - row : row] < Math.min(3, Math.max(1, most / 3))) row++;
+        float rest = down / 2f - row - 0.75f;
+        RESTS.put(key, rest);
+        return rest;
     }
 
     static int count() {
@@ -30017,6 +30243,56 @@ final class HatArt {
                 }
                 break;
             }
+            case WHALE: {
+                for (int k = 0; k < 8; k++) {
+                    float t = (loop * 2f + k / 8f) % 1f, up = 5.6f * 4f * t * (1f - t) * 0.95f;
+                    int side = k % 2 == 0 ? 1 : -1;
+                    put(9 + side * Math.round(t * t * 4.2f), 0 - Math.round(up), k % 3 == 0 ? 0xFFFFFFFF : 0xFF7CC8FF);
+                }
+                put(9, 0, 0xFFD8F8FF);
+                put(9, -1 - frame % 4 / 2, 0xFFFFFFFF);
+                if (frame > 27) put(11, 4, 'u');
+                break;
+            }
+            case PLANET: {
+                for (int x = 1; x < 12; x++) put(x, 5, (x * 2 + frame) % 11 < 2 ? 0xFFFFFFFF : x % 3 == 0 ? 0xFFE8B84C : 0xFFFFE9A8);
+                double at = turn;
+                int mx = 6 + (int) Math.round(Math.cos(at) * 7.6), my = 4 + (int) Math.round(Math.sin(at) * 3.4);
+                for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
+                    int tone = i + j == 0 ? 0xFFFFFFFF : i + j == 1 ? 0xFFD8F8FF : 0xFF7CC8FF;
+                    if (Math.sin(at) > 0) put(mx + i, my + j, tone);
+                    else behind(mx + i, my + j, tone);
+                }
+                break;
+            }
+            case SAILBOAT:
+                for (int x = -1; x < 14; x++) {
+                    int swell = (int) Math.round(Math.sin(x * 0.9 + turn * 3.0) * 0.8);
+                    if (swell < 0) put(x, 9, (x + frame / 3) % 4 == 0 ? 0xFFFFFFFF : 0xFF7CC8FF);
+                    put(x, 10, 0xFF3474D8);
+                    if (swell > 0) put(x, 10, 0xFF5CC8F4);
+                }
+                break;
+            case BALLOON: {
+                int lick = frame % 6;
+                put(6, 10, 0xFFFFE9A8);
+                put(6, 9, lick < 3 ? 0xFFFFC83C : 0xFFFF7A1F);
+                if (lick % 2 == 0) put(5, 10, 0xFFFF7A1F);
+                else put(7, 10, 0xFFFF7A1F);
+                for (int y = 1; y < 8; y++) for (int x = 2; x < 11; x++) {
+                    if ((page[(y + padY) * wide + x + padX] & 0xFFFFFF) == 0x543847 || page[(y + padY) * wide + x + padX] == 0) continue;
+                    double across = Math.asin(Math.max(-1.0, Math.min(1.0, (x - 6) / 5.4)));
+                    int rib = (int) Math.floor((across / Math.PI + 1.0) * 6.0 + loop * 6.0) % 3;
+                    put(x, y, BirdArt.mix(rib == 0 ? 0xFFF0503C : rib == 1 ? 0xFFF8F4EC : 0xFF5C8CF0, 0xFF2A1C34, across > 0.5 ? 0.2f : 0f));
+                }
+                break;
+            }
+            case KETTLE:
+                puffs(12, 1, frame, 3, 0xD8FFFFFF, 1);
+                if (frame % 8 < 3) {
+                    put(5, 1, 0xFFFFF4B0);
+                }
+                break;
             case CLOCK: {
                 for (int y = 2; y < 8; y++) for (int x = 2; x < 9; x++) if (page[(y + padY) * wide + x + padX] == tone('d')) put(x, y, 'W');
                 double minute = turn - Math.PI / 2.0, hour = turn / 4.0 + 2.2;
@@ -30053,7 +30329,7 @@ final class Scenery {
     private static final float[] BODY_LIGHT = {0.3f, 0.42f, 0.54f, 0.65f, 0.77f, 0.87f, 0.95f, 1f, 0.95f, 0.87f, 0.77f, 0.65f, 0.54f, 0.42f, 0.3f, 0.2f, 0.11f, 0.04f, 0f, 0f, 0f, 0f};
     private static final int PLAIN = 0, CANDY = 1, BRICK = 2, BAMBOO = 3, LOG = 4, DOTS = 5, CHECK = 6, ICE = 7, DRIP = 8, CACTUS = 9, CIRCUIT = 10, NEON = 11,
             LAVA = 12, SHINE = 13, GALAXY = 14, RAINBOW = 15, MARBLE = 16, STEEL = 17, WAFFLE = 18, RUINS = 19, CONE = 20, BOOKS = 21, AQUA = 22, TRELLIS = 23, HONEY = 24, KNIT = 25, LAMP = 26, CRYSTAL = 27, PENCIL = 28,
-            BOBA = 29, FIZZ = 30, GUMBALLS = 31, FILM = 32, PANES = 33, STUDS = 34, DOMINO = 35, CODE = 36, BIRCH = 37, MARQUEE = 38, SWELL = 39, SUNDOWN = 40, BOLT = 41, CORN = 42, WICKER = 43, ARROWS = 44, BLAZE = 45, FLURRY = 46, PIXELS = 47, ROPE = 48, GIRAFFE = 49, ZEBRA = 50, RIND = 51, OPAL = 52, GEARS = 53;
+            BOBA = 29, FIZZ = 30, GUMBALLS = 31, FILM = 32, PANES = 33, STUDS = 34, DOMINO = 35, CODE = 36, BIRCH = 37, MARQUEE = 38, SWELL = 39, SUNDOWN = 40, BOLT = 41, CORN = 42, WICKER = 43, ARROWS = 44, BLAZE = 45, FLURRY = 46, PIXELS = 47, ROPE = 48, GIRAFFE = 49, ZEBRA = 50, RIND = 51, OPAL = 52, GEARS = 53, SWIRL = 54, FISHSKIN = 55, SPROUTS = 56;
     private static final int[][] PIPES = {
             {PLAIN, 0xFF4A9CF0, 0, 0}, {PLAIN, 0xFFE8504A, 0, 0}, {PLAIN, 0xFFA068E0, 0, 0}, {PLAIN, 0xFFF584B4, 0, 0}, {PLAIN, 0xFFF59A3C, 0, 0}, {PLAIN, 0xFF4A5078, 0, 0},
             {PLAIN, 0xFFDCE4EE, 0, 0}, {STEEL, 0xFF96A2B4, 0xFFE4ECF6, 0xFF5C6678}, {BRICK, 0xFFC4603C, 0xFFE8C8A8, 0}, {LOG, 0xFFB07848, 0xFF7A4E2C, 0}, {BAMBOO, 0xFFB4D45C, 0xFF6E9434, 0xFFE8F4A0},
@@ -30071,9 +30347,10 @@ final class Scenery {
             {BLAZE, 0xFF5C1814, 0xFFFF6A1E, 0xFFFFC83C}, {FLURRY, 0xFF3C70B8, 0xFF7CB4E4, 0xFFD8F0FF}, {PIXELS, 0xFFFF7CA8, 0, 0}, {ROPE, 0xFFD8B47C, 0xFFA87C48, 0xFFF0D8A8},
             {GIRAFFE, 0xFFB8703C, 0xFFF8E0B0, 0}, {ZEBRA, 0xFFFAFAFA, 0xFF34303C, 0}, {RIND, 0xFF5CB04C, 0xFF2C7838, 0xFFF0505C}, {OPAL, 0xFFF0E8FF, 0, 0},
             {GEARS, 0xFFE0B04C, 0xFF8C5C2C, 0xFF5C4438},
+            {SWIRL, 0xFFE8A46C, 0xFFFCE8C8, 0xFFC86454}, {FISHSKIN, 0xFF2C9CB0, 0xFF8CF0E0, 0xFF6C5CD0}, {SPROUTS, 0xFF5C3478, 0xFFE070A0, 0xFFFFC46C},
     };
     private static final int SPECKLE = 1, PLANKS = 2, BRICKS = 3, WATER = 4, MAGMA = 5, FLOWERS = 6, STARRY = 7, ROAD = 8, RIPPLE = 9, GRID = 10, SPECTRUM = 11, GILDED = 12, ICING = 13, CARPET = 14, RAILS = 15, PIANO = 16, POND = 17, PITCH = 18, RINK = 19, GEMS = 20, COMB = 21, MOSAIC = 22,
-            CONVEYOR = 23, DANCE = 24, KOI = 25, CHIP = 26, LEAFY = 27, CHECKED = 28, PUZZLE = 29, RAKED = 30, STAGE = 31, FOSSIL = 32, CLOUDY = 33, BUBBLES = 34;
+            CONVEYOR = 23, DANCE = 24, KOI = 25, CHIP = 26, LEAFY = 27, CHECKED = 28, PUZZLE = 29, RAKED = 30, STAGE = 31, FOSSIL = 32, CLOUDY = 33, BUBBLES = 34, BULBS = 35, SHELLS = 36;
     private static final int[][] LANDS = {
             {SPECKLE, 0xFFFFD87A, 0xFFE8923C, 0xFFF5B04A, 0xFF9A4E22, 0xFFA86A3C, 0xFFD8A878, 0xFFC08A5C},
             {SPECKLE, 0xFFFFFFFF, 0xFFDCEEFA, 0xFFF4FBFF, 0xFF8CB4D4, 0xFFA8C8E0, 0xFFD4E6F2, 0xFFFFFFFF},
@@ -30114,6 +30391,8 @@ final class Scenery {
             {FOSSIL, 0xFFF0D8A0, 0xFFC09058, 0xFFD0A46C, 0xFF6C4830, 0xFF7C5438, 0xFFA87850, 0xFFF4E8CC},
             {CLOUDY, 0xFFFFFFFF, 0xFFE4F0FC, 0xFFFFFFFF, 0xFFB4D0EC, 0xFFCCE0F4, 0xFFC4DEF6, 0xFFFFFFFF},
             {BUBBLES, 0xFFFFFFFF, 0xFFFF9CC8, 0xFFFFC0DC, 0xFFC8649C, 0xFFE088B4, 0xFFFFB4D4, 0xFFFFD8EA},
+            {BULBS, 0xFFFFA8C8, 0xFF8C4494, 0xFFB45CA8, 0xFF3C1C5C, 0xFF24143C, 0xFF34205C, 0xFFFFC46C},
+            {SHELLS, 0xFFFFFCF0, 0xFF5CCCD8, 0xFF9CECEC, 0xFFC0A878, 0xFFE4CC98, 0xFFF4E4BC, 0xFFFF9C8C},
     };
     private static final int FLAT = 0, FADE = 1, STRIPE = 2, WHEEL = 3, GLEAM = 4, TUBE = 5, SPOTTY = 6, MOLTEN = 7, COSMOS = 8, FROSTED = 9, FILL = 10, SPLIT = 11, BOARD = 12, SHEEN = 13, RISE = 14, CELLS = 15;
     private static final int[][] DIGITS = {
@@ -30122,6 +30401,7 @@ final class Scenery {
             {FROSTED, 0xFFFFFFFF, 0xFF7CD0F8, 0xFF1C4A8A}, {TUBE, 0xFF241440, 0xFF46F0FF, 0xFF46F0FF}, {MOLTEN, 0xFFFF6A1E, 0xFFFFE05A, 0xFF2A1014}, {GLEAM, 0xFFF5BC34, 0xFFFFFFFF, 0xFF6A4408}, {COSMOS, 0xFF5A3CC0, 0xFFFF7AD8, 0xFF140A34},
             {WHEEL, 0, 0, 0xFF2A2038}, {GLEAM, 0xFF38C070, 0xFFF0FFF4, 0xFF0E4A2C},
             {FLAT, 0xFFC89CFF, 0, 0xFF3C1C6A}, {FLAT, 0xFF4CE0D0, 0, 0xFF0E4448}, {FADE, 0xFFFFB4D8, 0xFF6C4CD8, 0xFF2A1450}, {FADE, 0xFFFF9CB8, 0xFFC81C5C, 0xFF4C0C2C}, {SPLIT, 0xFFFF7A8C, 0xFF5CC8FF, 0xFF2A2A5C}, {BOARD, 0xFFFFFFFF, 0xFF3C3A4C, 0xFF1C1A28}, {FILL, 0xFFE4F8FF, 0xFF3CA8F0, 0xFF123C6C}, {CELLS, 0xFFFFFFFF, 0xFFFF8CC0, 0xFF3C1C50}, {RISE, 0xFF1C4CD8, 0xFFB8F4FF, 0xFF0C1448}, {RISE, 0xFFE0381C, 0xFFFFF0A0, 0xFF3C0C10}, {SHEEN, 0xFFFFFFFF, 0, 0xFF4C3C7C},
+            {FADE, 0xFFFFF0D4, 0xFFE8845C, 0xFF5A2430}, {GLEAM, 0xFFE88C94, 0xFFFFF0EC, 0xFF6A2838}, {FADE, 0xFFB8F0FF, 0xFF3E6492, 0xFF1C2C50},
     };
     private static final Bitmap[][] PIPE_CACHE = new Bitmap[PIPES.length][];
     private static final Bitmap[][] LAND_CACHE = new Bitmap[LANDS.length][];
@@ -30144,12 +30424,12 @@ final class Scenery {
 
     static int pipePhase(int style, float time) {
         int pattern = PIPES[style][0];
-        return pattern >= CIRCUIT && pattern <= RAINBOW || pattern == AQUA || pattern == LAMP || pattern == CRYSTAL || pattern >= BOBA && pattern != STUDS && pattern != DOMINO && pattern != BIRCH && pattern != CORN && pattern != WICKER && pattern < ROPE || pattern == OPAL || pattern == GEARS ? (int) (time * 8f) % PHASES : 0;
+        return pattern >= CIRCUIT && pattern <= RAINBOW || pattern == AQUA || pattern == LAMP || pattern == CRYSTAL || pattern >= BOBA && pattern != STUDS && pattern != DOMINO && pattern != BIRCH && pattern != CORN && pattern != WICKER && pattern < ROPE || pattern == OPAL || pattern >= GEARS ? (int) (time * 8f) % PHASES : 0;
     }
 
     static int landPhase(int style, float time) {
         int pattern = LANDS[style][0];
-        return pattern == WATER || pattern == MAGMA || pattern == SPECTRUM || pattern == GILDED || pattern == STARRY || pattern == POND || pattern == GEMS || pattern == CONVEYOR || pattern == DANCE || pattern == KOI || pattern == CHIP || pattern == STAGE || pattern == CLOUDY || pattern == BUBBLES ? (int) (time * 6f) % PHASES : 0;
+        return pattern == WATER || pattern == MAGMA || pattern == SPECTRUM || pattern == GILDED || pattern == STARRY || pattern == POND || pattern == GEMS || pattern == CONVEYOR || pattern == DANCE || pattern == KOI || pattern == CHIP || pattern == STAGE || pattern == CLOUDY || pattern >= BUBBLES ? (int) (time * 6f) % PHASES : 0;
     }
 
     private static int wrapped(int value, int span) {
@@ -30670,6 +30950,44 @@ final class Scenery {
                 if (glint < 5) return BirdArt.mix(color, 0xFFFFFFFF, 0.7f);
                 break;
             }
+            case SWIRL: {
+                double at = y + 1.7 * Math.sin(x * 0.21 + y * 0.05 + phase * Math.PI / 4.0) + 0.5 * Math.sin(x * 0.42 - phase * Math.PI / 4.0 + y * 0.11);
+                int band = wrapped((int) Math.floor(at / 4.0), 9);
+                color = band == 0 || band == 5 ? b : band == 2 || band == 7 ? c : band == 3 ? 0xFFF4C08C : band == 6 ? 0xFFFFF4E0 : a;
+                double sx = (x - 14) / 7.5, sy = (wrapped(y, 96) - 58) / 5.0, spot = sx * sx + sy * sy;
+                if (!lip && spot < 1.0) color = spot < 0.4 ? 0xFFB44438 : 0xFFE07858;
+                else if (!lip && spot < 1.6) color = 0xFFFFF4E0;
+                break;
+            }
+            case FISHSKIN: {
+                if (lip) {
+                    color = y > 7 ? BirdArt.mix(a, 0xFF1C2C50, 0.35f) : wrapped(x - phase * 3, 24) < 3 ? 0xFFFFFFFF : b;
+                    break;
+                }
+                int row = (y - 12) / 5, u = wrapped(x + row % 2 * 4, 8) - 4, v = (y - 12) % 5;
+                double far = Math.sqrt(u * u + v * v * 1.2);
+                float shift = (float) (0.5 + 0.5 * Math.sin(row * 0.55 + x * 0.12 - phase * Math.PI / 4.0));
+                int tone = BirdArt.mix(a, c, shift);
+                color = far > 4.0 ? BirdArt.mix(tone, 0xFF141C40, 0.45f) : far > 3.1 ? BirdArt.mix(tone, b, 0.75f) : BirdArt.mix(tone, b, 0.12f + 0.18f * (4 - v) / 4f);
+                break;
+            }
+            case SPROUTS: {
+                if (lip) {
+                    color = y < 4 ? b : y == 4 ? 0xFFFFB4C8 : BirdArt.mix(a, 0xFF1C1238, y > 8 ? 0.45f : 0.15f);
+                    break;
+                }
+                color = BirdArt.noise(x / 2, y / 6, 429) < 22 ? BirdArt.mix(a, 0xFF1C1238, 0.3f) : a;
+                double vine = 13 + 6.5 * Math.sin(y * 0.085);
+                if (Math.abs(x - vine) < 1.1) color = 0xFF8C5CA8;
+                int seat = y / 18, by = seat * 18 + 9, side = seat % 2 == 0 ? 1 : -1, bx = (int) Math.round(13 + 6.5 * Math.sin(by * 0.085)) + side * 4;
+                if (Math.abs(y - by) == 0 && (x - bx) * side < 0 && (x - bx) * side > -4) color = 0xFF8C5CA8;
+                double far = Math.sqrt((x - bx) * (x - bx) + (y - by) * (y - by));
+                boolean strong = (seat * 3 + phase) % 8 < 5;
+                if (far < 1.3) return strong ? 0xFFFFFCE8 : 0xFFFFE0A8;
+                if (far < 2.7) return strong ? c : BirdArt.mix(c, b, 0.5f);
+                if (far < 4.6 && strong) color = BirdArt.mix(color, c, 0.34f);
+                break;
+            }
             case GEARS: {
                 if (lip) {
                     color = y == 3 || y == 8 ? b : x % 6 == 3 && y > 4 && y < 7 ? 0xFFFFF0B4 : a;
@@ -30743,6 +31061,8 @@ final class Scenery {
             if (pattern == RAKED) return y < 4 ? style[3] : y == 4 ? 0xFFB09C7C : 0xFFC8B48C;
             if (pattern == LEAFY) return BirdArt.noise(x / 3, y / 2, 463) < 45 ? BirdArt.noise(x / 3, y / 2, 464) < 50 ? 0xFFC8482C : 0xFFF4B03C : first ? style[2] : style[3];
             if (pattern == RAILS) return y < 4 ? style[3] : y == 4 ? style[4] : x % 14 < 8 ? y < 8 ? 0xFF8A5A38 : 0xFF6A4228 : 0xFF6C6460;
+            if (pattern == SHELLS) return (int) (y + Math.sin((x + phase * 3) * Math.PI / 12.0) * 1.6) % 4 < 2 ? style[2] : style[3];
+            if (pattern == BULBS) return BirdArt.noise(x / 2, y, 471) < 14 ? 0xFFFFC46C : BirdArt.noise(x, y / 2, 472) < 45 ? style[3] : style[2];
             if (pattern == PIANO) return y < 4 ? style[3] : y == 5 ? 0xFFE8B84C : style[2];
             if (pattern == PITCH) return y < 3 ? 0xFFFFFFFF : x / 21 % 2 == 0 ? 0xFF6CCC50 : 0xFF58B840;
             if (pattern == RINK) return y < 4 ? 0xFFF8FCFF : x % 28 < 14 ? 0xFFE8505C : 0xFF3C7CC8;
@@ -30964,6 +31284,33 @@ final class Scenery {
                 }
                 return dirt;
             }
+            case BULBS: {
+                for (int k = 0; k < 14; k++) {
+                    int cx = k * 12 + BirdArt.noise(k, 1, 473) % 6 + 3, cy = 7 + BirdArt.noise(k, 2, 474) * 26 / 100, u = Math.abs(x - cx), v = deep - cy;
+                    boolean strong = (k * 3 + phase) % 8 < 5;
+                    double far = Math.sqrt(u * u + v * v);
+                    if (far < 1.3) return 0xFFFFFCE8;
+                    if (far < 2.5) return strong ? accent : 0xFFE070A0;
+                    if (far < 4.8 && strong) return BirdArt.mix(dirt, accent, far < 3.6 ? 0.45f : 0.22f);
+                    if (v < 0 && Math.abs(x - cx - Math.sin(deep * 0.5 + k) * 1.4) < 0.8) return 0xFF6C4488;
+                }
+                int n = BirdArt.noise(x / 4, deep / 3, 475);
+                return n < 12 ? BirdArt.mix(dirt, 0xFF100820, 0.4f) : n > 90 ? BirdArt.mix(dirt, 0xFF8C5CC8, 0.35f) : dirt;
+            }
+            case SHELLS: {
+                for (int k = 0; k < 9; k++) {
+                    int cx = k * 19 + BirdArt.noise(k, 1, 476) % 8 + 6, cy = 9 + BirdArt.noise(k, 2, 477) * 24 / 100, u = x - cx, v = deep - cy;
+                    if (k % 3 == 2) {
+                        double far = Math.sqrt(u * u + v * v), turn = Math.atan2(v, u), edge = 2.4 + 2.6 * Math.pow(Math.abs(Math.cos(turn * 2.5)), 1.5);
+                        if (far < edge) return far < 1.4 ? 0xFFFFE0B0 : 0xFFFFA85C;
+                    } else if (v <= 2 && v >= -4 && Math.abs(u) <= 4 - Math.max(0, v) && u * u + v * v < 21) {
+                        int tone = k % 3 == 0 ? accent : 0xFFFFF4EC;
+                        return v == 2 ? BirdArt.mix(tone, 0xFF8C5C4C, 0.45f) : Math.abs(u) % 2 == 1 ? BirdArt.mix(tone, 0xFF8C5C4C, 0.24f) : tone;
+                    }
+                }
+                int n = BirdArt.noise(x, deep, 478);
+                return (deep + (int) Math.round(Math.sin(x * Math.PI / 21.0) * 1.6)) % 11 == 0 ? BirdArt.mix(dirt, style[4], 0.5f) : n < 4 ? style[4] : n > 97 ? 0xFFFFFFFF : dirt;
+            }
             case BUBBLES: {
                 int column = x / 12, u = x % 12 - 6, row = deep / 11, v = deep % 11 - 5;
                 double far = Math.sqrt(u * u + v * v);
@@ -31048,12 +31395,12 @@ final class Scenery {
 }
 
 final class Skies {
-    static final String DRY = ",2,3,13,14,17,18,23,32,33,41,51,", WARM = ",5,6,11,12,22,";
+    static final String DRY = ",2,3,13,14,17,18,23,32,33,41,51,54,55,", WARM = ",5,6,11,12,22,";
     static final int WIDE = 144;
     static final int TALL = 256;
     static final int FLOOR = 200;
     static final int PHASES = 8;
-    static final int COUNT = 54;
+    static final int COUNT = 56;
     private static final Bitmap[][] STRIPS = new Bitmap[COUNT][];
     private static final Bitmap[][] FAR = new Bitmap[COUNT][];
     private static final Bitmap[] NEAR = new Bitmap[COUNT];
@@ -31063,7 +31410,7 @@ final class Skies {
     private static int level;
     private static final int[][] MOVES = {{1, 4, 2, 0}, {2, 4, 2, 0}, {9, 4, 2, 0}, {12, 4, 2, 0}, {13, 4, 2, 0}, {17, 4, 2, 0}, {19, 4, 3, 0}, {20, 4, 2, 0}, {21, 4, 3, 0}, {23, 4, 2, 0},
             {27, 8, 8, 0}, {28, 8, 12, 0}, {30, 8, 4, 0}, {31, 8, 7, 0}, {32, 8, 3, 0}, {33, 8, 5, 0}, {34, 8, 8, 0}, {35, 8, 3, 0}, {36, 8, 3, 0}, {37, 8, 5, 14}, {39, 8, 6, 0}, {40, 8, 8, 0}, {41, 8, 3, 0},
-            {42, 8, 5, 0}, {44, 8, 9, 46}, {45, 8, 5, 0}, {46, 8, 6, 0}, {47, 8, 6, 0}, {48, 8, 5, 0}, {50, 8, 8, 0}, {51, 8, 9, 12}, {53, 8, 8, 0}};
+            {42, 8, 5, 0}, {44, 8, 9, 46}, {45, 8, 5, 0}, {46, 8, 6, 0}, {47, 8, 6, 0}, {48, 8, 5, 0}, {50, 8, 8, 0}, {51, 8, 9, 12}, {53, 8, 8, 0}, {54, 8, 4, 0}, {55, 8, 4, 0}};
     private static final int SHOP_KEEPS = 18;
     private static final int[] SEEN = new int[COUNT];
     private static final ArrayList<Integer> ASKED = new ArrayList<>();
@@ -31333,6 +31680,217 @@ final class Skies {
                 }
             }
         }
+    }
+
+    private static void ball(int cx, int cy, int radius, float lx, float ly, int[] tones, float dim) {
+        for (int y = -radius; y <= radius; y++) {
+            int half = (int) Math.round(Math.sqrt(radius * radius + radius * 0.6 - y * y));
+            for (int x = -half; x <= half; x++) {
+                float light = (x * lx + y * ly) / (radius + 0.5f) * 0.5f + 0.5f - dim;
+                float at = light * tones.length + ((cx + x + cy + y & 1) == 0 ? 0.22f : -0.22f);
+                dot(cx + x, cy + y, tones[Math.max(0, Math.min(tones.length - 1, (int) at))]);
+            }
+        }
+    }
+
+    private static void billow(int base, int rise, int big, int seed, float lx, float ly, int[] tones, int fade) {
+        int each = Math.max(5, big * 2 / 3), count = WIDE / each;
+        for (int row = 0; row < 3; row++) {
+            for (int k = 0; k < count; k++) {
+                int x = k * WIDE / count + BirdArt.noise(k, row, seed) * each / 100;
+                double swell = 0.5 + 0.32 * Math.sin(x * Math.PI * 2.0 / WIDE * 2 + seed) + 0.18 * Math.sin(x * Math.PI * 2.0 / WIDE * 5 + seed * 1.7);
+                int radius = Math.max(3, big * (55 + BirdArt.noise(k, row + 5, seed) * 45 / 100) / 100 - (2 - row));
+                ball(x, base - (int) Math.round(rise * swell * (2 - row) / 2.0) + row * big / 3, radius, lx, ly, tones, 0.05f * row);
+            }
+        }
+        for (int y = base + big; y < TALL; y++) {
+            float t = Math.min(1f, (y - base - big) / 26f);
+            for (int x = 0; x < WIDE; x++) dot(x, y, BirdArt.mix(tones[Math.min(1, tones.length - 1)], fade, (float) Math.floor(t * 5f + ((x + y) % 2 == 0 ? 0.3f : 0f)) / 5f));
+        }
+    }
+
+    private static float along(float[] keys, float t) {
+        float at = Math.max(0f, Math.min(0.9999f, t)) * (keys.length - 1);
+        int i = (int) at;
+        float f = at - i;
+        f = f * f * (3f - 2f * f) * 0.5f + f * 0.5f;
+        return keys[i] + (keys[i + 1] - keys[i]) * f;
+    }
+
+    private static final float[] WHALE_BACK = {1.4f, 1.8f, 2.8f, 4.6f, 6.8f, 8.4f, 9.2f, 9.0f, 7.9f, 5.6f, 1.6f};
+    private static final float[] WHALE_BELLY = {1.2f, 1.6f, 2.4f, 4.2f, 7.0f, 9.8f, 11.8f, 12.6f, 11.6f, 8.6f, 3.2f};
+
+    private static void whale(float left, float middle, int length, float swim, float haze, int air) {
+        float size = length / 66f;
+        int back = BirdArt.mix(0xFF2A4470, air, haze), side = BirdArt.mix(0xFF3E6492, air, haze), high = BirdArt.mix(0xFF6E9CBC, air, haze), rim = BirdArt.mix(0xFFFFE6BE, air, haze * 0.7f);
+        int belly = BirdArt.mix(0xFFF6E6D2, air, haze), fold = BirdArt.mix(0xFFC4AEB4, air, haze), under = BirdArt.mix(0xFFB49CB4, air, haze), dark = BirdArt.mix(0xFF1C2C50, air, haze);
+        double turn = swim * Math.PI * 2.0;
+        float tailY = middle + (float) Math.sin(turn) * 3.6f * size, lean = (float) Math.cos(turn);
+        for (int part = 0; part < 2; part++) {
+            int reach = Math.round((part == 0 ? 15 : 17) * size);
+            for (int i = 0; i <= reach; i++) {
+                float t = i / (float) reach, wide = Math.max(1f, (float) (6.2 * Math.pow(Math.sin(Math.PI * (0.22 + 0.78 * t)), 0.8)) * size);
+                float x = left + 3f * size - i * (part == 0 ? 0.42f : 0.70f) - wide * 0.5f, y = tailY + (part == 0 ? -1f : 0.55f) * i * 0.62f - lean * i * 0.20f + (part == 0 ? t * t * 2.5f : -t * t * 1.5f) * size;
+                for (int j = 0; j < Math.round(wide); j++) {
+                    int px = Math.round(x + j), py = Math.round(y);
+                    int tone = part == 0 ? j >= Math.round(wide) - 1 ? high : side : j == 0 ? back : t > 0.2f && j > wide * 0.5f ? high : side;
+                    dot(px, py, tone);
+                    dot(px, py + 1, part == 0 ? side : back);
+                }
+            }
+        }
+        for (int i = 0; i <= length; i++) {
+            float u = i / (float) length, sway = (float) Math.sin(turn - u * 2.6) * 3.6f * size * (1f - u) * (1f - u);
+            float spine = middle + sway + (u > 0.7f ? 0f : 0f), top = along(WHALE_BACK, u) * size, low = along(WHALE_BELLY, u) * size;
+            int x = Math.round(left + i), from = Math.round(spine - top), to = Math.round(spine + low);
+            float seam = u < 0.3f ? 9f : 0.66f - 0.56f * (float) Math.sqrt(Math.min(1f, (u - 0.3f) / 0.34f)) - (u > 0.8f ? (u - 0.8f) * 1.1f : 0f);
+            for (int y = from; y <= to; y++) {
+                float v = y < spine ? (y - spine) / Math.max(0.5f, top) : (y - spine) / Math.max(0.5f, low);
+                boolean pale = v > seam;
+                int tone;
+                if (pale) tone = y >= to - Math.round(1.6f * size) ? under : u > 0.4f && u < 0.94f && (Math.round((y - spine) / Math.max(1f, size)) + 40) % 3 == 0 ? fold : belly;
+                else if (seam < 1f && u > 0.7f && v > seam - 0.13f) tone = back;
+                else tone = y == from ? rim : v < -0.62f ? high : v < -0.1f || (v < 0.12f && (x + y) % 2 == 0) ? side : back;
+                if (!pale && v < 0.2f && v > -0.6f && BirdArt.noise(Math.round(i / Math.max(1f, size)), Math.round((y - spine) / Math.max(1f, size)), 611) < 5) tone = high;
+                dot(x, y, tone);
+            }
+        }
+        int hump = Math.round(left + length * 0.30f);
+        for (int i = 0; i < Math.round(6 * size); i++) {
+            float u = 0.30f + i / (float) length, sway = (float) Math.sin(turn - u * 2.6) * 3.6f * size * (1f - u) * (1f - u);
+            int tall = Math.round((3.4f * size) * (1f - Math.abs(i / (6f * size) - 0.3f) * 1.35f));
+            for (int j = 0; j < tall; j++) dot(hump + i, Math.round(middle + sway - along(WHALE_BACK, u) * size) - j, j == tall - 1 ? rim : side);
+        }
+        float eyeX = left + length * 0.79f, eyeY = middle - 0.4f * size;
+        int eye = Math.max(1, Math.round(1.7f * size));
+        box(Math.round(eyeX - size), Math.round(eyeY - 1.4f * size), eye, eye, dark);
+        if (size > 0.7f) {
+            dot(Math.round(eyeX - size), Math.round(eyeY - 1.4f * size), 0xFFFFFFFF);
+            for (int i = 0; i < 4; i++) dot(Math.round(eyeX - 2f + i), Math.round(eyeY - 3.6f * size), high);
+        }
+        float stroke = (float) Math.sin(turn + 0.8), rootX = left + length * 0.66f, rootY = middle + 5.2f * size;
+        int reach = Math.round(22 * size);
+        for (int pass = 0; pass < 2; pass++) for (int i = 0; i <= reach; i++) {
+            float t = i / (float) reach, wide = Math.max(1f, (7.4f * (1f - 0.55f * t) * (float) Math.sqrt(1f - t * t * 0.96f)) * size);
+            float x = rootX - i * (0.52f + 0.10f * stroke), y = rootY + i * (0.62f - 0.22f * stroke) - t * t * 3.5f * size * stroke;
+            int from = Math.round(x), to = Math.round(x + wide) - 1, at = Math.round(y);
+            if (pass == 0) for (int j = from; j <= to; j++) for (int k = 0; k < 2; k++) dot(j, at + k, j - from > wide * 0.55f ? side : back);
+            else if (i > 1) {
+                dot(from, at + 1, dark);
+                dot(to, at, high);
+            }
+        }
+    }
+
+    private static void gulls(int x, int y, int seed, int count, int phase, int color) {
+        for (int k = 0; k < count; k++) {
+            int gx = x + BirdArt.noise(k, 1, seed) * 26 / 100, gy = y + BirdArt.noise(k, 2, seed) * 14 / 100, flap = (phase + k * 3) % 4;
+            dot(gx, gy, color);
+            int up = flap == 0 ? -1 : flap == 2 ? 1 : 0;
+            dot(gx - 1, gy + up, color);
+            dot(gx + 1, gy + up, color);
+            if (k % 2 == 0) {
+                dot(gx - 2, gy + up * 2, color);
+                dot(gx + 2, gy + up * 2, color);
+            }
+        }
+    }
+
+    private static double step(double deep) {
+        return Math.floor(deep / 6.0);
+    }
+
+    private static void giant(int cx, int cy, int radius) {
+        double tilt = -0.32;
+        float cos = (float) Math.cos(tilt), sin = (float) Math.sin(tilt), flat = 0.235f;
+        int[] bands = {0xFFF8D8A4, 0xFFE8A46C, 0xFFFCE8C8, 0xFFD87C5C, 0xFFF4C08C, 0xFFFFF0D4, 0xFFC86454, 0xFFF0B47C, 0xFFFFDCAC, 0xFFDC8C64, 0xFFF8CC98};
+        int[] dust = {0xFFFFE4BC, 0xFFE8BC98, 0xFFFFF0D8, 0, 0xFFD8A08C, 0xFFF4CCA8, 0xFFB47C84, 0xFFE0B09C};
+        int reach = Math.round(radius * 1.92f);
+        for (int pass = 0; pass < 2; pass++) {
+            for (int y = -reach; y <= reach; y++) for (int x = -reach; x <= reach; x++) {
+                float across = x * cos + y * sin, deep = -x * sin + y * cos, far = (float) Math.sqrt(across * across + deep * deep / (flat * flat)) / radius;
+                if (far < 1.30f || far > 1.92f || (pass == 0) != deep < 0f) continue;
+                int tone = dust[Math.min(dust.length - 1, (int) ((far - 1.30f) / 0.62f * dust.length))];
+                if (tone == 0) continue;
+                float shade = 0f;
+                if (pass == 0 && across < 0f && across > -radius * 1.75f && Math.abs(deep) < radius * 0.75f && -across > radius * 0.55f) shade = 0.62f;
+                else if (across < -radius * 1.2f) shade = 0.22f;
+                if (far > 1.80f && (x + y & 1) == 0) continue;
+                dot(cx + x, cy + y, BirdArt.mix(tone, 0xFF2A1848, cuts == null ? shade : 0.28f + 0.72f * shade));
+            }
+            if (pass == 1) break;
+            for (int y = -radius; y <= radius; y++) {
+                int half = (int) Math.round(Math.sqrt(radius * radius + radius * 0.6 - y * y));
+                for (int x = -half; x <= half; x++) {
+                    float across = x * cos + y * sin, deep = -x * sin + y * cos, up = (float) Math.sqrt(Math.max(0f, 1f - (x * x + y * y) / (float) (radius * radius + radius)));
+                    double curve = deep / (double) radius + 0.13 * up;
+                    double at = (Math.asin(Math.max(-1.0, Math.min(1.0, curve))) / Math.PI + 0.5) * bands.length + 0.16 * Math.sin(across * 0.17 + step(deep) * 1.9) + 0.07 * Math.sin(across * 0.39 + 1.3 + step(deep));
+                    int step = Math.max(0, Math.min(bands.length - 1, (int) at));
+                    int tone = bands[step];
+                    double left = at - step;
+                    if (left > 0.72 && (x + y & 1) == 0) tone = bands[Math.min(bands.length - 1, step + 1)];
+                    float sx = (across - radius * 0.24f) / (radius * 0.24f), sy = (deep - radius * 0.42f) / (radius * 0.105f), spot = sx * sx + sy * sy;
+                    if (spot < 1f) tone = spot < 0.35f ? 0xFFB84C44 : 0xFFE07858;
+                    else if (spot < 1.7f) tone = 0xFFFFF0D8;
+                    float light = (x * 0.70f - y * 0.46f) / radius * 0.72f + up * 0.55f + 0.08f + ((x + y & 1) == 0 ? 0.035f : -0.035f);
+                    float ring = deep / radius - 0.02f + 0.235f * 0.1f;
+                    if (ring > -0.21f * up - 0.10f && ring < -0.21f * up + 0.0f && up > 0.25f) light -= 0.30f;
+                    int shade = light > 0.62f ? 0 : light > 0.46f ? 1 : light > 0.30f ? 2 : light > 0.15f ? 3 : light > 0.02f ? 4 : 5;
+                    float[] deepen = {0f, 0.16f, 0.36f, 0.58f, 0.78f, 0.92f};
+                    tone = BirdArt.mix(tone, shade < 3 ? 0xFF8C3464 : 0xFF241446, deepen[shade]);
+                    if (light > 0.86f) tone = BirdArt.mix(tone, 0xFFFFFFFF, 0.24f);
+                    if (up < 0.24f && x - y > radius * 0.5f) tone = BirdArt.mix(tone, 0xFFFFF4E0, 0.55f);
+                    dot(cx + x, cy + y, cuts == null ? tone : BirdArt.mix(tone, 0xFF1C1038, 0.34f));
+                }
+            }
+        }
+    }
+
+    private static void moonlet(int cx, int cy, int radius, int light, int mid, int dark) {
+        for (int y = -radius; y <= radius; y++) {
+            int half = (int) Math.round(Math.sqrt(radius * radius + radius * 0.6 - y * y));
+            for (int x = -half; x <= half; x++) {
+                float lit = (x * 0.8f - y * 0.55f) / radius + ((x + y & 1) == 0 ? 0.1f : -0.1f);
+                int tone = lit > 0.25f ? light : lit > -0.35f ? mid : dark;
+                if (radius > 4 && BirdArt.noise((x + 40) / 2, (y + 40) / 2, 623) < 14) tone = BirdArt.mix(tone, dark, 0.45f);
+                dot(cx + x, cy + y, tone);
+            }
+        }
+    }
+
+    private static void mesa(int x, int top, int wide, int foot, int light, int body, int shade, int flare) {
+        for (int y = top; y < foot; y++) {
+            float t = (y - top) / (float) Math.max(1, foot - top);
+            int half = Math.round(wide * (0.5f + flare / 100f * t * t) - (y - top < 2 ? 2 - (y - top) : 0) + (BirdArt.noise(y / 5, x, 631) < 40 ? -1 : 0));
+            for (int i = -half; i <= half; i++) {
+                int layer = (y + BirdArt.noise(i / 6, x, 632) / 50) / 4 % 3;
+                int tone = i > half * 0.35f ? light : i > -half * 0.45f || (i + y & 1) == 0 && i > -half * 0.6f ? body : shade;
+                if (layer == 0) tone = BirdArt.mix(tone, shade, 0.35f);
+                if (y == top || (y == top + 1 && i > 0)) tone = BirdArt.mix(light, 0xFFFFE8CC, 0.5f);
+                dot(x + i, y, tone);
+            }
+        }
+    }
+
+    private static void bulbTree(int x, int foot, int tall, int size, int phase, int stem, int cap, int capLight, int glow) {
+        for (int i = 0; i < tall; i++) {
+            int bend = (int) Math.round(Math.sin(i * 0.11 + x) * 1.6);
+            box(x + bend, foot - i, size > 9 ? 3 : 2, 1, stem);
+            dot(x + bend + (size > 9 ? 2 : 1), foot - i, BirdArt.mix(stem, capLight, 0.4f));
+        }
+        int cx = x + 1 + (int) Math.round(Math.sin(tall * 0.11 + x) * 1.6), cy = foot - tall;
+        for (int y = -size * 2 / 3; y <= 1; y++) {
+            float t = (y + size * 2 / 3f) / (size * 2 / 3f + 1f);
+            int half = Math.round(size * (float) Math.pow(Math.min(1f, t * 1.05f), 0.42));
+            for (int i = -half; i <= half; i++) dot(cx + i, cy + y, y >= 1 ? BirdArt.mix(cap, 0xFF140A28, 0.4f) : i > half * 0.3f && y < -1 ? capLight : (i + y & 1) == 0 && i > 0 ? BirdArt.mix(cap, capLight, 0.5f) : cap);
+        }
+        boolean strong = (phase / 2 + x) % 4 != 0;
+        for (int i = -size + 2; i <= size - 2; i += 3) {
+            int hang = 1 + BirdArt.noise(i + 20, x, 641) * 4 / 100;
+            for (int j = 0; j < hang; j++) dot(cx + i, cy + 2 + j, BirdArt.mix(glow, cap, 0.55f));
+            dot(cx + i, cy + 2 + hang, strong || i % 2 == 0 ? glow : BirdArt.mix(glow, cap, 0.35f));
+        }
+        for (int k = 0; k < size / 3; k++) dot(cx - size / 2 + k * 4, cy - size / 4 - k % 2 * 2, glow);
     }
 
     private static void pine(int x, int foot, int tall, int leaf, int lit, int snow) {
@@ -32770,6 +33328,98 @@ final class Skies {
                 for (int k = 0; k < 12; k++) dot(BirdArt.noise(k, phase + 9, 271) * WIDE / 100, BirdArt.noise(k, phase + 3, 272) * 2, k % 2 == 0 ? 0xFFF8F8F8 : 0xFF2C2C2C);
                 break;
             }
+            case 54: {
+                int air = 0xFFF8D8B4;
+                sky(0xFF1E6A9C, 0xFF3C98BC, 0xFF86C8CC, 0xFFFFE6B8, 0xFFFFC894);
+                for (int k = 0; k < 9; k++) {
+                    int y = 16 + k * 9 + BirdArt.noise(k, 1, 601) % 5, x = BirdArt.noise(k, 2, 602) * WIDE / 100, long_ = 22 + BirdArt.noise(k, 3, 603) * 40 / 100;
+                    for (int i = 0; i < long_; i++) {
+                        int at = y * WIDE + wrap(x + i, WIDE);
+                        if (i > 3 && i < long_ - 4 || (i & 1) == 0) page[at] = BirdArt.mix(page[at], 0xFFFFF4E0, 0.34f);
+                        if (i > 8 && i < long_ - 12) page[at + WIDE] = BirdArt.mix(page[at + WIDE], 0xFFFFF4E0, 0.2f);
+                    }
+                }
+                depth(1);
+                disc(112, 72, 13, 0xFFFFEEBC);
+                disc(112, 72, 10, 0xFFFFFAE4);
+                depth(2);
+                int[] mist = {0xFFC89CB4, 0xFFE0ACB0, 0xFFF4C4AC, 0xFFFFDCB8, 0xFFFFF0D4, 0xFFFFFAEC};
+                int[][] tower = {{31, 82, 9}, {19, 91, 8}, {42, 92, 8}, {25, 90, 9}, {36, 90, 9}, {9, 104, 7}, {53, 107, 7}, {14, 102, 9}, {47, 104, 9}, {24, 101, 11}, {38, 102, 11}, {31, 106, 10}, {2, 118, 8}, {60, 119, 7}, {10, 114, 10}, {53, 117, 9}, {20, 115, 11}, {43, 115, 11}, {32, 118, 12},
+                        {-6, 130, 8}, {68, 131, 8}, {4, 128, 11}, {60, 129, 10}, {15, 130, 12}, {49, 129, 12}, {27, 131, 12}, {38, 132, 12}, {104, 118, 6}, {97, 124, 8}, {112, 124, 7}, {104, 127, 9}, {90, 133, 9}, {118, 132, 9}, {99, 135, 10}, {110, 136, 10}, {130, 137, 7}, {80, 138, 7}};
+                for (int k = 0; k < tower.length; k++) {
+                    int[] one = tower[k];
+                    float dim = k < 27 ? Math.max(0f, (31 - one[0]) * 0.0065f) + Math.max(0f, (one[1] - 96) * 0.0045f) : 0.02f;
+                    ball(one[0], one[1], one[2], 0.62f, -0.78f, mist, dim);
+                }
+                billow(141, 9, 8, 21, 0.5f, -0.86f, mist, 0xFFF0C4B0);
+                billow(152, 5, 9, 27, 0.5f, -0.86f, mist, 0xFFF0C4B0);
+                gulls(70, 58, 607, 5, phase, 0xFF5C7C94);
+                depth(3);
+                double glide = phase * Math.PI / 4.0;
+                whale(14f, 146f + (float) Math.sin(glide - 0.9) * 1.6f, 27, phase / 8f + 0.35f, 0.26f, air);
+                whale(52f, 112f + (float) Math.sin(glide) * 1.4f, 66, phase / 8f, 0.06f, air);
+                for (int k = 0; k < 9; k++) {
+                    float t = (k / 9f + phase / 72f) % 1f;
+                    int x = 105 - Math.round(t * 16f) + (k % 3 - 1) * Math.round(t * 5f), y = 101 - Math.round((float) Math.sin(t * Math.PI * 0.62) * 17f);
+                    dot(x, y, k % 2 == 0 ? 0xFFFFFFFF : 0xFFDCF4F8);
+                    if (t < 0.6f) dot(x + 1, y, 0xFFE8F8FC);
+                }
+                int[] cream = {0xFF9C8CB4, 0xFFC4A0B4, 0xFFECBCB0, 0xFFFFDCBC, 0xFFFFF4DC};
+                billow(172, 13, 12, 34, 0.55f, -0.83f, cream, 0xFFE8B4B0);
+                depth(4);
+                int[] white = {0xFF7C80B4, 0xFFA494C0, 0xFFD8B4C4, 0xFFFFDCC8, 0xFFFFF8EC, 0xFFFFFFFF};
+                billow(190, 12, 15, 45, 0.55f, -0.83f, white, 0xFFC4A8C4);
+                break;
+            }
+            case 55: {
+                sky(0xFF090B24, 0xFF181A4C, 0xFF3C2670, 0xFF8C3E86, 0xFFF08878);
+                for (int y = 0; y < 150; y++) {
+                    for (int x = 0; x < WIDE; x++) {
+                        double u = x * Math.PI * 2.0 / WIDE, fog = Math.sin(u + y * 0.045 + Math.sin(u * 2 + y * 0.05) * 0.9) * (1.0 - y / 150.0);
+                        if (fog > 0.42) page[y * WIDE + x] = BirdArt.mix(page[y * WIDE + x], fog > 0.7 ? 0xFF4A8CD0 : 0xFF6448B0, (float) Math.floor((fog - 0.42) * 9 + ((x + y) % 2 == 0 ? 0.5 : 0)) / 15f);
+                    }
+                }
+                stars(118, 84, phase / 2, 0xFFE4E4FF);
+                depth(1);
+                giant(78, 86, 33);
+                moonlet(24, 46, 6, 0xFFF4F0E4, 0xFFB4A8B8, 0xFF4C3C68);
+                moonlet(118, 118, 3, 0xFFFFE4C8, 0xFFC48C94, 0xFF5C3464);
+                disc(124, 34, 5, 0xFFFFF0C8);
+                disc(124, 34, 3, 0xFFFFFFFF);
+                depth(2);
+                int[][] far = {{14, 126, 11}, {31, 138, 15}, {52, 132, 7}, {76, 142, 17}, {98, 128, 9}, {113, 137, 13}, {134, 130, 8}};
+                for (int[] one : far) mesa(one[0], one[1], one[2], 168, 0xFFE8848C, 0xFFB05C8C, 0xFF7C4488, 60);
+                hills(159, 3, 6, 0xFFC46C8C, 0xFFA0548A);
+                depth(3);
+                for (int y = 162; y < TALL; y++) for (int x = 0; x < WIDE; x++) {
+                    float t = Math.min(1f, (y - 162) / 30f);
+                    dot(x, y, BirdArt.mix(0xFFE08484, 0xFF3A2468, (float) Math.floor(t * 7f + ((x + y) % 2 == 0 ? 0.35f : 0f)) / 7f));
+                }
+                box(0, 162, WIDE, 1, 0xFFFFC0A0);
+                for (int k = 0; k < 60; k++) {
+                    int row = BirdArt.noise(k, 1, 651) * 27 / 100, x = BirdArt.noise(k, 2, 652) * WIDE / 100, slide = Math.abs(phase - 4) / 2;
+                    boolean warm = Math.abs(wrap(x - 78, WIDE) - 0) < 30 || wrap(x - 78, WIDE) > WIDE - 30;
+                    box(wrap(x + (k % 2 == 0 ? slide : -slide), WIDE), 164 + row, 3 + row / 5 + k % 3, 1, (k + phase) % 8 == 0 ? 0xFFFFF4DC : warm ? 0xFFFFC890 : k % 3 == 0 ? 0xFF9C6CC4 : 0xFF6C4498);
+                }
+                int[][] stone = {{6, 141, 6}, {18, 150, 4}, {60, 146, 5}, {120, 138, 7}, {132, 149, 4}};
+                for (int[] one : stone) {
+                    mesa(one[0], one[1], one[2], 172, 0xFFB46494, 0xFF6C3C7C, 0xFF3C2460, 90);
+                    for (int i = -one[2]; i <= one[2]; i++) if ((i & 1) == 0) dot(one[0] + i, 173, 0xFFFFC0A0);
+                }
+                depth(4);
+                hills(187, 5, 8, 0xFF5C3478, 0xFF28184C);
+                bulbTree(26, 190, 34, 12, phase, 0xFF4A2C68, 0xFF7C3C8C, 0xFFE070A0, 0xFFFFC46C);
+                bulbTree(44, 189, 19, 7, phase + 3, 0xFF4A2C68, 0xFF8C4494, 0xFFF080A4, 0xFFFFB45C);
+                bulbTree(92, 191, 26, 9, phase + 5, 0xFF4A2C68, 0xFF6C3888, 0xFFD068A4, 0xFFFFD07C);
+                bulbTree(108, 191, 41, 14, phase + 1, 0xFF4A2C68, 0xFF843E8C, 0xFFEC78A0, 0xFFFFC46C);
+                bulbTree(137, 190, 15, 6, phase + 6, 0xFF4A2C68, 0xFF7C3C8C, 0xFFE070A0, 0xFFFFB45C);
+                for (int k = 0; k < 12; k++) {
+                    float t = (BirdArt.noise(k, 1, 661) / 100f + phase / 8f) % 1f;
+                    int x = BirdArt.noise(k, 2, 662) * WIDE / 100 + (int) Math.round(Math.sin(t * Math.PI * 2 + k) * 2), y = 186 - Math.round(t * 40f);
+                    if (t > 0.08f && t < 0.9f) dot(x, y, k % 3 == 0 ? 0xFFFFF0C4 : 0xFFFFB46C);
+                }
+                break;
+            }
             case 26: {
                 sky(0xFF58B4F0, 0xFF88CCF8, 0xFFB8E4FC, 0xFFFFF0DC);
                 depth(1);
@@ -33276,6 +33926,24 @@ final class Skies {
                 return true;
             case 53:
                 towers(204, 8, 26, 41, 0xFF1C1C1C, 0xFF2C2C2C, 0xFFFFFFFF, 20);
+                return true;
+            case 54: {
+                int[] white = {0xFF8C90C4, 0xFFB4A8D0, 0xFFE4C8D4, 0xFFFFE8DC, 0xFFFFFFFF, 0xFFFFFFFF};
+                billow(207, 7, 12, 57, 0.55f, -0.83f, white, 0xFFD0B8D0);
+                return true;
+            }
+            case 55:
+                for (int k = 0; k < 30; k++) {
+                    int x = k * 5 + BirdArt.noise(k, 1, 671) % 4, tall = 8 + BirdArt.noise(k, 2, 672) * 13 / 100, side = k % 2 == 0 ? 1 : -1;
+                    for (int i = 0; i < tall; i++) dot(x + side * i * i / 38, 205 - i, i > tall * 2 / 3 ? 0xFF5A3078 : 0xFF2C1A50);
+                    if (k % 3 == 0) {
+                        int tx = x + side * tall * tall / 38, ty = 204 - tall;
+                        box(tx - 1, ty - 1, 3, 3, 0xFFFF9C5C);
+                        dot(tx, ty - 1, 0xFFFFE8A8);
+                        dot(tx, ty, 0xFFFFE8A8);
+                    }
+                }
+                hills(204, 2, 5, 0xFF4A2A6C, 0xFF1C1238);
                 return true;
             case 26:
                 hills(192, 5, 3, 0xFF7CC860, 0xFF64B450);
