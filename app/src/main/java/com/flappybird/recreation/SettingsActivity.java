@@ -34,6 +34,8 @@ import android.net.NetworkCapabilities;
 import android.net.NetworkInfo;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -66,6 +68,7 @@ import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.view.animation.DecelerateInterpolator;
+import android.view.animation.PathInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -267,11 +270,19 @@ public class SettingsActivity extends AppCompatActivity {
     public static final String PREF_HIDE_CURSOR = "pref_hide_cursor";
     public static final String PREF_BOARD_AUTO_POST = "pref_board_auto_post";
     public static final String PREF_SHOW_COINS = "pref_show_coins";
+    public static final String PREF_SHOW_UNLOCKS = "pref_show_unlocks";
     public static final String PREF_DAILY_CHALLENGES = "pref_daily_challenges";
     public static final String PREF_BOARD_STYLES = "pref_board_styles";
     public static final String PREF_PROFILE_DEVICE = "pref_profile_device";
     public static final String PREF_PROFILE_ANDROID = "pref_profile_android";
     public static final String PREF_PROFILE_SEEN = "pref_profile_seen";
+    public static final String PREF_PROFILE_REQUESTS = "pref_profile_requests", PREF_PROFILE_INVITES = "pref_profile_invites", PREF_PROFILE_ONLINE = "pref_profile_online",
+            PREF_PROFILE_SCORE = "pref_profile_score", PREF_PROFILE_LOOK = "pref_profile_look", PREF_PROFILE_HANDLE = "pref_profile_handle", PREF_PROFILE_STATS = "pref_profile_stats",
+            PREF_PROFILE_ABOUT = "pref_profile_about", PREF_TELL_REQUESTS = "pref_profile_tell_requests", PREF_TELL_INVITES = "pref_profile_tell_invites", PREF_SEE_ABOUT = "pref_profile_see_about";
+    static final String[][] PRIVACY_ROWS = {{PREF_PROFILE_DEVICE, "row_profile_device"}, {PREF_PROFILE_ANDROID, "row_profile_android"}, {PREF_PROFILE_SEEN, "row_profile_seen"},
+            {PREF_PROFILE_REQUESTS, "row_profile_requests"}, {PREF_PROFILE_INVITES, "row_profile_invites"}, {PREF_PROFILE_ONLINE, "row_profile_online"}, {PREF_PROFILE_SCORE, "row_profile_score"},
+            {PREF_PROFILE_LOOK, "row_profile_look"}, {PREF_PROFILE_HANDLE, "row_profile_handle"}, {PREF_PROFILE_STATS, "row_profile_stats"}, {PREF_PROFILE_ABOUT, "row_profile_about"},
+            {PREF_TELL_REQUESTS, "row_tell_requests"}, {PREF_TELL_INVITES, "row_tell_invites"}, {PREF_SEE_ABOUT, "row_see_about"}};
     public static final String PREF_MENU_BLUR = "pref_menu_blur";
     public static final String PREF_LIGHTS = "pref_enhanced_graphics";
     public static final String PREF_LIGHT_QUALITY = "pref_light_quality";
@@ -434,7 +445,7 @@ public class SettingsActivity extends AppCompatActivity {
     static final String FIRST_SCENE = "firstScene";
     public static final String PREF_CUSTOM_SKINS = "pref_custom_skins";
     public static final String PREF_EXTRA_SOUNDS = "pref_extra_sounds";
-    public static final String PREF_HOME_BUTTON = "pref_home_button";
+    public static final String PREF_HOME_BUTTON = "pref_over_home";
     public static final String PREF_SCORE_SIZE = "pref_score_size", PREF_SCORE_HEIGHT = "pref_score_height", PREF_SCORE_OPACITY = "pref_score_opacity", PREF_SHOW_BEST = "pref_show_best",
             PREF_SHOW_CLOCK = "pref_show_clock", PREF_PAUSE_SIDE = "pref_pause_side", PREF_PAUSE_SIZE = "pref_pause_size", PREF_RESUME_COUNT = "pref_resume_count",
             PREF_RIVAL_NAMES = "pref_rival_names", PREF_RIVAL_FADE = "pref_rival_fade", PREF_RIVAL_CHAT = "pref_rival_chat", PREF_FLAP_VOLUME = "pref_flap_volume",
@@ -1188,14 +1199,398 @@ public class SettingsActivity extends AppCompatActivity {
         private static final String KEY_SERVER = "ownServer", SERVER_FILE = "FlappyServer_", SERVER_TAG = "FLAPSERVER1:";
         private static final String[] SERVER_KEYS = {"board", "coin", "drop", "friend", "firstGiven", "firstAsked", "profileBio", "profileSent", "profileAt", "matchWins", "birdLook", "outfitKept", "ownMaps", "versionSent", "skinDirty", "nameLater"};
         private static final String[] KEPT_KEYS = {"boardBest", "boardClassic", "boardSeconds", "boardFlaps", "boardSeal", "boardCategory", "boardShowUnverified"};
+        static final String DEVICE_URL = "https://this.device";
         private static volatile boolean awake;
         private static volatile Server own;
+
+        static boolean onDevice() {
+            Server server = own;
+            return server != null && server.url.equals(DEVICE_URL);
+        }
+
+        private static final String KEY_WALLET_KEPT = "coinWalletKept", KEY_DEVICE_ASKED = "deviceAskedAt", KEY_DEVICE_AUTO = "deviceAuto", KEY_ONLINE_BACK = "onlineBack";
+        private static final String KEY_DOWN_SINCE = "onlineDownSince", KEY_DOWN_DAY = "onlineDownDay", KEY_DOWN_DAYS = "onlineDownDays";
+        private static final String KEY_WORD = "projectWord", KEY_WORD_AT = "projectWordAt", KEY_WORD_SEEN = "projectWordSeen";
+        static String[] WORD_URLS = {"https://raw.githubusercontent.com/FlappyRecreator/FlappyB64bitAndroid/main/service.json", "https://cdn.jsdelivr.net/gh/FlappyRecreator/FlappyB64bitAndroid@main/service.json"};
+        static final int WORD_NEWS = 0, WORD_CLOSED = 1, WORD_BACK = 2;
+        private static final int DOWN_DAYS_NEEDED = 7, DOWN_SPAN = 14;
+
+        static final class Word {
+            int kind, id;
+            String title = "", text = "", note = "", button = "", foot = "", link = "";
+            Server server;
+        }
+
+        private static JSONObject word(SharedPreferences store) {
+            try {
+                return parse(text(store, KEY_WORD));
+            } catch (JSONException | RuntimeException e) {
+                return null;
+            }
+        }
+
+        private static String short_(Object raw, int most) {
+            String text = string(raw).replaceAll("[\\p{Cntrl}]+", " ").trim();
+            return text.length() > most ? text.substring(0, most).trim() : text;
+        }
+
+        static Word pending(SharedPreferences store) {
+            JSONObject said = word(store);
+            long day = System.currentTimeMillis() / DAY;
+            boolean closed = said != null && Boolean.FALSE.equals(said.opt("online"));
+            Word word = new Word();
+            if (own == null) {
+                boolean silent = number(store, KEY_DOWN_DAYS) >= DOWN_DAYS_NEEDED && day - numberPref(store, KEY_DOWN_SINCE) >= DOWN_SPAN;
+                if ((closed || silent) && day - numberPref(store, KEY_DEVICE_ASKED) >= 10L) {
+                    word.kind = WORD_CLOSED;
+                    word.title = "KEEP PLAYING";
+                    word.text = closed ? "The online servers have closed" : "The online servers stopped answering";
+                    word.note = "Nothing is lost. Your coins, items, challenges and records can move to this device, and the whole game works without a server.";
+                    word.button = "MOVE THEM";
+                    word.foot = "You can always switch back in Settings";
+                    return word;
+                }
+            } else if (onDevice()) {
+                if (!closed && yes(store, KEY_DEVICE_AUTO) && yes(store, KEY_ONLINE_BACK) && day - numberPref(store, KEY_DEVICE_ASKED) >= 1L) {
+                    word.kind = WORD_BACK;
+                    word.title = "ONLINE IS BACK";
+                    word.text = "The online servers are answering again";
+                    word.note = "Go back to the leaderboard, friends and matches? What you earned on this device stays here for next time.";
+                    word.button = "GO ONLINE";
+                    word.foot = "You can also switch in Settings";
+                    return word;
+                }
+            } else {
+                return null;
+            }
+            if (said == null) return null;
+            word.id = (int) Math.max(0L, Math.min(1000000L, number(said.opt("notice"))));
+            if (word.id == 0 || word.id <= number(store, KEY_WORD_SEEN)) return null;
+            word.kind = WORD_NEWS;
+            word.title = short_(said.opt("title"), 22).toUpperCase(Locale.US);
+            word.text = short_(said.opt("text"), 60);
+            word.note = short_(said.opt("more"), 220);
+            word.button = short_(said.opt("button"), 12).toUpperCase(Locale.US);
+            word.link = string(said.opt("link")).trim();
+            word.server = Server.read(string(said.opt("server")));
+            if (!word.link.startsWith("https://") || word.link.length() > 300) word.link = "";
+            if (word.title.isEmpty() || word.text.isEmpty()) return null;
+            if (word.button.isEmpty()) word.button = word.server != null ? "SWITCH" : word.link.isEmpty() ? "OK" : "OPEN";
+            return word;
+        }
+
+        static void wordShown(SharedPreferences store, Word word) {
+            if (word.kind == WORD_NEWS) store.edit().putInt(KEY_WORD_SEEN, word.id).apply();
+            else store.edit().putLong(KEY_DEVICE_ASKED, System.currentTimeMillis() / DAY).apply();
+        }
+
+        private static void readWord(SharedPreferences store, boolean soon) {
+            long wall = System.currentTimeMillis(), gone = wall - numberPref(store, KEY_WORD_AT);
+            if (gone >= 0L && gone < (soon ? 3600000L : 12L * 3600000L)) return;
+            for (String place : WORD_URLS) {
+                try {
+                    String raw = requestOnce("GET", place, null, null).trim();
+                    JSONObject fresh = parse(raw);
+                    SharedPreferences.Editor editor = store.edit().putLong(KEY_WORD_AT, wall);
+                    if (fresh == null || raw.length() > 6000) editor.remove(KEY_WORD);
+                    else editor.putString(KEY_WORD, fresh.toString());
+                    editor.apply();
+                    return;
+                } catch (HttpError e) {
+                    if (e.code == 404) {
+                        store.edit().putLong(KEY_WORD_AT, wall).remove(KEY_WORD).apply();
+                        return;
+                    }
+                } catch (IOException | JSONException | RuntimeException ignored) {
+                }
+            }
+        }
+
+        private static void answered(SharedPreferences store) {
+            if (store.contains(KEY_DOWN_DAYS)) store.edit().remove(KEY_DOWN_DAYS).remove(KEY_DOWN_DAY).remove(KEY_DOWN_SINCE).apply();
+        }
+
+        private static void silent(Context app, SharedPreferences store) {
+            if (own != null || !online(app)) return;
+            long day = System.currentTimeMillis() / DAY;
+            if (store.contains(KEY_DOWN_DAY) && numberPref(store, KEY_DOWN_DAY) == day) return;
+            SharedPreferences.Editor editor = store.edit().putLong(KEY_DOWN_DAY, day).putInt(KEY_DOWN_DAYS, number(store, KEY_DOWN_DAYS) + 1);
+            if (!store.contains(KEY_DOWN_SINCE)) editor.putLong(KEY_DOWN_SINCE, day);
+            editor.apply();
+        }
+
+        private static final String KEY_WALLET_COPIED = "coinWalletCopied";
+
+        private static void copyWallet(SharedPreferences store) throws IOException, JSONException {
+            if (onDevice() || uid(store).isEmpty()) return;
+            String raw = request("GET", path("wallet", uid(store), token(store, false)), null, null).trim();
+            keepWallet(store, raw);
+            store.edit().putLong(KEY_WALLET_COPIED, System.currentTimeMillis()).apply();
+        }
+
+        private static void keepWallet(SharedPreferences store, String raw) {
+            if (onDevice() || raw.length() < 3 || raw.length() > 60000 || !raw.startsWith("{") || raw.equals(text(store, KEY_WALLET_KEPT))) return;
+            store.edit().putString(KEY_WALLET_KEPT, raw).apply();
+        }
+
+        static void moveHere(final Context context, final boolean asked, final Poster poster, final Callback<Boolean> callback) {
+            fetchPool().execute(() -> {
+                SharedPreferences store = store(context);
+                if (asked || text(store, KEY_WALLET_KEPT).isEmpty()) {
+                    try {
+                        copyWallet(store);
+                    } catch (IOException | JSONException | RuntimeException ignored) {
+                    }
+                }
+                moveNow(context, asked);
+                finish(poster, callback, true, null);
+            });
+        }
+
+        private static synchronized void moveNow(Context context, boolean asked) {
+            Context app = app(context);
+            SharedPreferences store = store(app);
+            if (onDevice()) return;
+            Server device = Server.device();
+            if (!Attic.exists(app)) {
+                String user = uid(store).isEmpty() ? Attic.newUser() : uid(store), called = name(store), handle = handle(store);
+                JSONObject start = new JSONObject();
+                try {
+                    String kept = text(store, KEY_WALLET_KEPT);
+                    JSONObject wallet = kept.isEmpty() ? null : parse(kept);
+                    if (wallet == null) {
+                        wallet = new JSONObject().put("b", Math.max(0, number(store, "coinBalance"))).put("e", Math.max(0, number(store, "coinEarned")));
+                        JSONObject owned = new JSONObject(), worn = new JSONObject();
+                        for (String id : birdLook(app)) {
+                            if (id == null) continue;
+                            owned.put(id, true);
+                            worn.put(id.substring(0, 1), id);
+                        }
+                        if (owned.length() > 0) wallet.put("o", owned).put("y", worn);
+                    }
+                    if (wallet != null) {
+                        wallet.remove("n");
+                        wallet.remove("r");
+                        start.put("wallet", new JSONObject().put(user, wallet));
+                    }
+                    if (!called.isEmpty()) {
+                        start.put("names", new JSONObject().put(nameKey(called), user));
+                        int posted = posted(store);
+                        if (posted > 0) start.put("scores", new JSONObject().put(user, new JSONObject().put("n", called).put("s", posted).put("c", false).put("t", now())));
+                    }
+                    if (!handle.isEmpty()) start.put("handles", new JSONObject().put(handle, user)).put("at", new JSONObject().put(user, new JSONObject().put("h", handle).put("t", now())));
+                    String modes = text(store, KEY_MODES);
+                    if (!modes.isEmpty()) start.put("modes", new JSONObject().put(user, new JSONObject(modes)));
+                } catch (JSONException | RuntimeException ignored) {
+                }
+                Attic.begin(app, start);
+                SharedPreferences.Editor to = shelf(app, device).edit().clear();
+                for (Map.Entry<String, ?> entry : store.getAll().entrySet()) {
+                    String key = entry.getKey();
+                    if (serverKey(key) && !key.startsWith("boardConfig") && !key.equals(KEY_REFRESH) && !key.equals(KEY_WALLET_KEPT)) copyKey(to, key, entry.getValue());
+                }
+                for (Shop.Drop drop : Shop.DROPS) to.putBoolean(KEY_DROP_ASKED + drop.claim, true);
+                to.putString(KEY_UID, user).commit();
+            } else {
+                try {
+                    String kept = text(store, KEY_WALLET_KEPT), user = text(shelf(app, device), KEY_UID);
+                    if (!kept.isEmpty() && !user.isEmpty()) Attic.blend(app, user, parse(kept));
+                } catch (JSONException | RuntimeException ignored) {
+                }
+            }
+            useServer(app, device);
+            store.edit().putBoolean(KEY_DEVICE_AUTO, !asked).remove(KEY_ONLINE_BACK).apply();
+        }
+
+        private static final class Attic {
+            private static final String FILE = "device_server.json";
+            private static final String PASSING = ",ping,touch,seen,sessions,replays,inbox,verdicts,reports,codes,";
+            private static JSONObject tree;
+
+            static String newUser() {
+                return "me" + Long.toHexString(System.nanoTime() ^ System.currentTimeMillis() << 20);
+            }
+
+            static boolean exists(Context app) {
+                return new File(app.getFilesDir(), FILE).length() > 2L;
+            }
+
+            static synchronized void begin(Context app, JSONObject start) {
+                tree = start;
+                keep(app);
+            }
+
+            static synchronized void blend(Context app, String user, JSONObject from) throws JSONException {
+                if (from == null) return;
+                load(app);
+                JSONObject all = tree.optJSONObject("wallet");
+                if (all == null) tree.put("wallet", all = new JSONObject());
+                JSONObject mine = all.optJSONObject(user);
+                if (mine == null) all.put(user, mine = new JSONObject());
+                for (String key : new String[] {"b", "e", "x"}) if (number(from.opt(key)) > number(mine.opt(key))) mine.put(key, number(from.opt(key)));
+                if (number(from.opt("l")) > number(mine.opt("l"))) mine.put("l", number(from.opt("l"))).put("s", number(from.opt("s")));
+                JSONObject owned = mine.optJSONObject("o"), more = from.optJSONObject("o");
+                if (owned == null) mine.put("o", owned = new JSONObject());
+                java.util.Iterator<String> keys = more == null ? null : more.keys();
+                while (keys != null && keys.hasNext()) owned.put(keys.next(), true);
+                keep(app);
+            }
+
+            private static void load(Context app) {
+                if (tree != null) return;
+                tree = new JSONObject();
+                for (String name : new String[] {FILE, FILE + ".old"}) {
+                    File file = new File(app.getFilesDir(), name);
+                    if (file.length() < 2L) continue;
+                    try (InputStream in = new java.io.FileInputStream(file)) {
+                        tree = new JSONObject(readText(in));
+                        return;
+                    } catch (IOException | JSONException | RuntimeException ignored) {
+                    }
+                }
+            }
+
+            private static void keep(Context app) {
+                File file = new File(app.getFilesDir(), FILE), old = new File(app.getFilesDir(), FILE + ".old"), fresh = new File(app.getFilesDir(), FILE + ".tmp");
+                try (FileOutputStream out = new FileOutputStream(fresh)) {
+                    out.write(tree.toString().getBytes("UTF-8"));
+                    out.getFD().sync();
+                } catch (IOException | RuntimeException e) {
+                    fresh.delete();
+                    return;
+                }
+                if (file.exists()) {
+                    old.delete();
+                    file.renameTo(old);
+                }
+                fresh.renameTo(file);
+            }
+
+            static synchronized String answer(Context app, String method, String address, String body) throws IOException {
+                int ask = address.indexOf('?');
+                String query = ask < 0 ? "" : address.substring(ask + 1), place = address.substring(DEVICE_URL.length(), ask < 0 ? address.length() : ask);
+                if (place.endsWith(".json")) place = place.substring(0, place.length() - 5);
+                List<String> steps = new ArrayList<>();
+                for (String step : place.split("/")) if (!step.isEmpty()) steps.add(java.net.URLDecoder.decode(step, "UTF-8"));
+                try {
+                    load(app);
+                    if ("GET".equals(method)) return read(at(steps), query);
+                    if (!steps.isEmpty() && PASSING.contains("," + steps.get(0) + ",")) return "";
+                    if ("DELETE".equals(method)) {
+                        put(steps, null);
+                    } else {
+                        Object value = new JSONObject("{\"v\":" + body + "}").opt("v");
+                        if ("PATCH".equals(method)) {
+                            JSONObject parts = value instanceof JSONObject ? (JSONObject) value : new JSONObject();
+                            java.util.Iterator<String> keys = parts.keys();
+                            while (keys.hasNext()) {
+                                String key = keys.next();
+                                List<String> whole = new ArrayList<>(steps);
+                                for (String step : key.split("/")) if (!step.isEmpty()) whole.add(step);
+                                if (whole.isEmpty() || PASSING.contains("," + whole.get(0) + ",")) continue;
+                                put(whole, settle(parts.opt(key), at(whole)));
+                            }
+                        } else {
+                            put(steps, settle(value, at(steps)));
+                        }
+                    }
+                    keep(app);
+                    return query.contains("print=silent") ? "" : read(at(steps), "");
+                } catch (JSONException | RuntimeException e) {
+                    throw new IOException("This device couldn't save that");
+                }
+            }
+
+            private static Object at(List<String> steps) {
+                Object here = tree;
+                for (String step : steps) {
+                    if (!(here instanceof JSONObject)) return null;
+                    here = ((JSONObject) here).opt(step);
+                }
+                return here == JSONObject.NULL ? null : here;
+            }
+
+            private static String read(Object value, String query) throws JSONException {
+                if (value == null) return "null";
+                if (value instanceof String) return JSONObject.quote((String) value);
+                if (!(value instanceof JSONObject)) return String.valueOf(value);
+                JSONObject all = (JSONObject) value;
+                if (all.length() == 0) return "null";
+                long from = 0L;
+                int start = query.indexOf("startAt=");
+                boolean week = query.contains("orderBy=%22k%22") && start >= 0, shallow = query.contains("shallow=true");
+                if (week) from = Long.parseLong(query.substring(start + 8).split("&")[0]);
+                if (!week && !shallow) return all.toString();
+                JSONObject some = new JSONObject();
+                java.util.Iterator<String> keys = all.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    JSONObject one = all.optJSONObject(key);
+                    if (shallow) some.put(key, true);
+                    else if (one != null && number(one.opt("k")) >= from) some.put(key, one);
+                }
+                return some.length() == 0 ? "null" : some.toString();
+            }
+
+            private static Object settle(Object value, Object before) throws JSONException {
+                if (value == null || value == JSONObject.NULL) return null;
+                if (!(value instanceof JSONObject)) return value;
+                JSONObject from = (JSONObject) value;
+                if (from.has(".sv")) {
+                    JSONObject sum = from.optJSONObject(".sv");
+                    return sum == null ? now() : number(before) + number(sum.opt("increment"));
+                }
+                JSONObject to = new JSONObject();
+                java.util.Iterator<String> keys = from.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    Object part = settle(from.opt(key), before instanceof JSONObject ? ((JSONObject) before).opt(key) : null);
+                    if (part != null) to.put(key, part);
+                }
+                return to.length() == 0 ? null : to;
+            }
+
+            private static void put(List<String> steps, Object value) throws JSONException {
+                if (steps.isEmpty()) return;
+                List<JSONObject> trail = new ArrayList<>();
+                JSONObject here = tree;
+                for (int i = 0; i < steps.size() - 1; i++) {
+                    trail.add(here);
+                    JSONObject next = here.optJSONObject(steps.get(i));
+                    if (next == null) {
+                        if (value == null) return;
+                        next = new JSONObject();
+                        here.put(steps.get(i), next);
+                    }
+                    here = next;
+                }
+                String last = steps.get(steps.size() - 1);
+                if (value != null) {
+                    here.put(last, value);
+                    return;
+                }
+                here.remove(last);
+                for (int i = trail.size() - 1; i >= 0 && here.length() == 0; i--) {
+                    here = trail.get(i);
+                    here.remove(steps.get(i));
+                }
+            }
+        }
 
         static final class Server {
             String url = "", key = "", repo = "";
             boolean open;
 
+            static Server device() {
+                Server server = new Server();
+                server.url = DEVICE_URL;
+                server.key = "ThisDeviceOnly-0000000000";
+                server.open = true;
+                return server;
+            }
+
             String host() {
+                if (url.equals(DEVICE_URL)) return "this device";
                 String text = url.replaceFirst("^https?://", "");
                 int cut = text.indexOf('.');
                 return cut > 0 ? text.substring(0, cut).replace("-default-rtdb", "") : text;
@@ -1239,6 +1634,7 @@ public class SettingsActivity extends AppCompatActivity {
         static String cleanAddress(String raw) {
             String text = raw == null ? "" : raw.trim();
             while (text.endsWith("/")) text = text.substring(0, text.length() - 1);
+            if (text.equals(DEVICE_URL)) return text;
             if (!text.isEmpty() && !text.contains("://")) text = "https://" + text;
             boolean firebase = text.matches("https://[a-z0-9-]+(\\.[a-z0-9-]+)*\\.(firebaseio\\.com|firebasedatabase\\.app)");
             return firebase || allowInsecure && text.startsWith("http://127.0.0.1") ? text : "";
@@ -1958,7 +2354,7 @@ public class SettingsActivity extends AppCompatActivity {
             }
         }
 
-        static final class HttpError extends IOException {
+        static class HttpError extends IOException {
             private static final long serialVersionUID = 1L;
             final int code;
             final String body;
@@ -2027,8 +2423,28 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         private static String text(SharedPreferences store, String key) {
-            Object value = store.getAll().get(key);
-            return value instanceof String ? (String) value : "";
+            try {
+                String value = store.getString(key, "");
+                return value == null ? "" : value;
+            } catch (ClassCastException e) {
+                return "";
+            }
+        }
+
+        private static int number(SharedPreferences store, String key) {
+            try {
+                return store.getInt(key, 0);
+            } catch (ClassCastException e) {
+                return 0;
+            }
+        }
+
+        private static boolean yes(SharedPreferences store, String key) {
+            try {
+                return store.getBoolean(key, false);
+            } catch (ClassCastException e) {
+                return false;
+            }
         }
 
         private static int whole(Map<String, ?> all, String key) {
@@ -2049,16 +2465,16 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         static int best(SharedPreferences store) {
-            int best = whole(store.getAll(), KEY_BEST);
+            int best = number(store, KEY_BEST);
             return best > 0 && best <= MAX_SCORE && recordIntact(store) ? best : 0;
         }
 
         static boolean bestIsClassic(SharedPreferences store) {
-            return Boolean.TRUE.equals(store.getAll().get(KEY_CLASSIC));
+            return yes(store, KEY_CLASSIC);
         }
 
         static int posted(SharedPreferences store) {
-            return whole(store.getAll(), KEY_POSTED);
+            return number(store, KEY_POSTED);
         }
 
         static int weekPosted(SharedPreferences store) {
@@ -2067,7 +2483,7 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         static int replayBest(SharedPreferences store) {
-            return whole(store.getAll(), KEY_REPLAY_BEST);
+            return number(store, KEY_REPLAY_BEST);
         }
 
         static int replayWeekBest(SharedPreferences store) {
@@ -2095,7 +2511,7 @@ public class SettingsActivity extends AppCompatActivity {
 
         static boolean nameTaken(SharedPreferences store) {
             String name = name(store);
-            return Boolean.TRUE.equals(store.getAll().get(KEY_NAME_TAKEN)) || (!name.isEmpty() && !nameAllowed(name));
+            return yes(store, KEY_NAME_TAKEN) || (!name.isEmpty() && !nameAllowed(name));
         }
 
         static String nameKey(String name) {
@@ -2103,7 +2519,7 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         static boolean asked(SharedPreferences store) {
-            return Boolean.TRUE.equals(store.getAll().get(KEY_ASKED));
+            return yes(store, KEY_ASKED);
         }
 
         static boolean offer(SharedPreferences store, int score, boolean classic, int seconds, int flaps) {
@@ -2168,6 +2584,7 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         private static String requestOnce(String method, String address, String body, String type) throws IOException {
+            if (address.startsWith(DEVICE_URL) && home != null) return Attic.answer(home, method, address, body);
             HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
             try {
                 boolean patch = "PATCH".equals(method);
@@ -2234,8 +2651,11 @@ public class SettingsActivity extends AppCompatActivity {
         private static final String KEY_SENT_AT = "boardSentAt";
 
         private static long numberPref(SharedPreferences store, String key) {
-            Object value = store.getAll().get(key);
-            return value instanceof Long ? (Long) value : 0L;
+            try {
+                return store.getLong(key, 0L);
+            } catch (ClassCastException e) {
+                return 0L;
+            }
         }
 
         private static Page page(int category) throws IOException, JSONException {
@@ -2496,6 +2916,12 @@ public class SettingsActivity extends AppCompatActivity {
         private static synchronized String token(SharedPreferences store, boolean fresh) throws IOException, JSONException {
             long now = SystemClock.elapsedRealtime();
             if (!fresh && idToken != null && now < idTokenUntil && !uid(store).isEmpty()) return idToken;
+            if (onDevice()) {
+                if (uid(store).isEmpty()) store.edit().putString(KEY_UID, Attic.newUser()).commit();
+                idToken = "device";
+                idTokenUntil = Long.MAX_VALUE;
+                return idToken;
+            }
             String key = URLEncoder.encode(API_KEY.trim(), "UTF-8");
             String refresh = text(store, KEY_REFRESH);
             String token = "";
@@ -2630,6 +3056,21 @@ public class SettingsActivity extends AppCompatActivity {
             final long wall = System.currentTimeMillis();
             long last = store.getLong(KEY_CONFIG_AT, 0L);
             boolean soon = store.getInt(KEY_CONFIG_LATEST, 0) < Math.max(FORCE_VERSION, versionCode(app(context))) || dropAwaited(store, versionCode(app(context)));
+            if (onDevice()) {
+                if (last > 0L && wall - last >= 0L && wall - last < 12L * 3600000L) return;
+                store.edit().putLong(KEY_CONFIG_AT, wall).apply();
+                fetchPool().execute(() -> {
+                    readWord(store, false);
+                    try {
+                        requestOnce("GET", OFFICIAL_URL + "/config.json", null, null);
+                        if (!yes(store, KEY_ONLINE_BACK)) store.edit().putBoolean(KEY_ONLINE_BACK, true).apply();
+                    } catch (IOException | RuntimeException e) {
+                        if (yes(store, KEY_ONLINE_BACK)) store.edit().remove(KEY_ONLINE_BACK).apply();
+                    }
+                    if (done != null) poster.post(done);
+                });
+                return;
+            }
             if (last > 0L && wall - last >= 0L && wall - last < (soon ? 90000L : CONFIG_EVERY_MS)) return;
             fetchPool().execute(() -> {
                 try {
@@ -2650,9 +3091,24 @@ public class SettingsActivity extends AppCompatActivity {
                         }
                     }
                     editor.apply();
+                    if (own == null) {
+                        answered(store);
+                        readWord(store, false);
+                        long copied = System.currentTimeMillis() - numberPref(store, KEY_WALLET_COPIED);
+                        if (copied < 0L || copied > 20L * 3600000L) {
+                            try {
+                                copyWallet(store);
+                            } catch (IOException | JSONException | RuntimeException ignored) {
+                            }
+                        }
+                    }
                     if (done != null) poster.post(done);
                 } catch (IOException | JSONException | RuntimeException e) {
-                    return;
+                    if (own != null) return;
+                    int code = e instanceof HttpError ? ((HttpError) e).code : 0;
+                    if (code != 401 && code != 403 && code != 429) silent(app(context), store);
+                    readWord(store, true);
+                    if (done != null) poster.post(done);
                 }
             });
         }
@@ -2706,19 +3162,41 @@ public class SettingsActivity extends AppCompatActivity {
             });
         }
 
-        private static void claimName(SharedPreferences store, String token, String name) throws IOException, NameTaken {
-            String key = nameKey(name);
-            String user = uid(store);
-            String owner = nameOwner(key);
+        private static void claimName(SharedPreferences store, String token, String name) throws IOException, JSONException, NameTaken {
+            String key = nameKey(name), user = uid(store), owner = nameOwner(key);
             if (owner != null && !owner.equals(user)) throw new NameTaken(name);
-            if (owner == null) {
+            String before = string(new JSONArray("[" + request("GET", spot("scores/" + user + "/n", token), null, null) + "]").opt(0));
+            boolean change = !before.isEmpty() && !before.equals(name);
+            if (owner != null && !change) return;
+            JSONObject update = new JSONObject();
+            if (owner == null) update.put("names/" + key, user);
+            if (change && nameAllowed(before)) {
+                JSONObject past = null;
                 try {
-                    request("PUT", path("names", key, token), JSONObject.quote(user), JSON_TYPE);
+                    past = parse(request("GET", spot("renames/" + user, token), null, null));
+                } catch (HttpError e) {
+                    if (e.code != 401 && e.code != 403) throw e;
+                }
+                long latest = past == null ? 0L : number(past.opt("a")), older = past == null ? 0L : number(past.opt("b")), left = older + 7L * DAY - now();
+                if (older > 0L && left > 0L) throw new NameWait(left);
+                JSONObject note = new JSONObject().put("a", serverTime());
+                if (latest > 0L) note.put("b", latest);
+                update.put("renames/" + user, note);
+            }
+            if (update.length() == 0) return;
+            for (int tries = 0; ; tries++) {
+                try {
+                    request("PATCH", base() + "/.json?print=silent&auth=" + URLEncoder.encode(token, "UTF-8"), update.toString(), JSON_TYPE);
+                    return;
                 } catch (HttpError e) {
                     if (e.code != 401 && e.code != 403) throw e;
                     String now = nameOwner(key);
                     if (now != null && !now.equals(user)) throw new NameTaken(name);
-                    throw e;
+                    if (tries > 0 || !update.has("renames/" + user) || owner != null) {
+                        if (owner != null) return;
+                        throw e;
+                    }
+                    update.remove("renames/" + user);
                 }
             }
         }
@@ -2737,6 +3215,10 @@ public class SettingsActivity extends AppCompatActivity {
             } catch (NameTaken taken) {
                 if (name.equals(name(store))) store.edit().putBoolean(KEY_NAME_TAKEN, true).apply();
                 throw taken;
+            } catch (NameWait wait) {
+                String kept = text(store, KEY_NAME_SENT);
+                if (name.equals(name(store)) && !kept.isEmpty() && !kept.equals(name)) store.edit().putString(KEY_NAME, kept).apply();
+                throw wait;
             }
             JSONObject existing = parse(request("GET", path("scores", user, token), null, null));
             if (existing == null) {
@@ -2770,7 +3252,16 @@ public class SettingsActivity extends AppCompatActivity {
             return existing;
         }
 
+        static final class NameWait extends HttpError {
+            private static final long serialVersionUID = 1L;
+
+            NameWait(long left) {
+                super(409, left <= 0L ? "You can change your name twice a week" : "You can change your name twice a week. Next time: " + (left > 2L * DAY ? "in " + (left + DAY - 1L) / DAY + " days" : left > 2L * 3600000L ? "in " + (left + 3599999L) / 3600000L + " hours" : "in an hour or two"));
+            }
+        }
+
         private static String describe(Exception error) {
+            if (error instanceof NameWait) return ((NameWait) error).body;
             if (error instanceof HttpError) {
                 HttpError http = (HttpError) error;
                 if (http.code == 401 || http.code == 403) return "The leaderboard refused the request";
@@ -2851,7 +3342,7 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         static void reach(final Poster poster, final Callback<Boolean> callback) {
-            if (!configured()) {
+            if (!configured() || onDevice()) {
                 finish(poster, callback, true, null);
                 return;
             }
@@ -3376,6 +3867,7 @@ public class SettingsActivity extends AppCompatActivity {
                         raw = parse(request("GET", path("wallet", user, token), null, null));
                     }
                     Wallet wallet = readWallet(raw);
+                    if (raw != null) keepWallet(store, raw.toString());
                     try {
                         JSONObject buy = parse(request("GET", path("buy", user, token), null, null));
                         if (buy != null) wallet.buying = string(buy.opt("i"));
@@ -3461,7 +3953,7 @@ public class SettingsActivity extends AppCompatActivity {
             long joined;
             JSONObject modes;
             int topScore;
-            boolean classicBest;
+            boolean classicBest, noRequests, noStats;
 
             long total(String key) {
                 JSONObject all = modes == null ? null : modes.optJSONObject("all");
@@ -3502,7 +3994,7 @@ public class SettingsActivity extends AppCompatActivity {
             Map<String, ?> all = store.getAll();
             JSONObject profile = new JSONObject();
             String bio = bio(store);
-            if (!bio.isEmpty() && bioAllowed(bio)) profile.put("b", bio.replace('\'', '_'));
+            if (!Boolean.FALSE.equals(all.get(PREF_PROFILE_ABOUT)) && !bio.isEmpty() && bioAllowed(bio)) profile.put("b", bio.replace('\'', '_'));
             String device = deviceName();
             if (!Boolean.FALSE.equals(all.get(PREF_PROFILE_DEVICE)) && !device.isEmpty()) profile.put("m", device);
             if (!Boolean.FALSE.equals(all.get(PREF_PROFILE_ANDROID))) profile.put("a", androidName());
@@ -3535,6 +4027,35 @@ public class SettingsActivity extends AppCompatActivity {
             }
         }
 
+        private static final String KEY_PRIVACY_SENT = "privacySent";
+
+        static boolean allows(SharedPreferences store, String key) {
+            try {
+                return store.getBoolean(key, true);
+            } catch (ClassCastException e) {
+                return true;
+            }
+        }
+
+        private static void sharePrivacy(Context app, SharedPreferences store) {
+            String user = uid(store);
+            StringBuilder closed = new StringBuilder();
+            String[] keys = {PREF_PROFILE_REQUESTS, PREF_PROFILE_INVITES, PREF_PROFILE_STATS, PREF_PROFILE_HANDLE};
+            for (int i = 0; i < keys.length; i++) if (!allows(store, keys[i])) closed.append("rish".charAt(i));
+            String mark = user + ":" + closed, sent = text(store, KEY_PRIVACY_SENT);
+            if (mark.equals(sent) || closed.length() == 0 && !sent.startsWith(user + ":")) return;
+            try {
+                JSONObject choices = new JSONObject();
+                for (int i = 0; i < closed.length(); i++) choices.put(String.valueOf(closed.charAt(i)), true);
+                String token = token(store, false);
+                request(closed.length() == 0 ? "DELETE" : "PUT", path("privacy", user, token) + "&print=silent", closed.length() == 0 ? null : choices.toString(), JSON_TYPE);
+                touch(user, token);
+                store.edit().putString(KEY_PRIVACY_SENT, mark).apply();
+            } catch (IOException | JSONException | RuntimeException e) {
+                log(app, "Saving your privacy choices failed, trying again later (" + e.getMessage() + ")");
+            }
+        }
+
         static void syncProfile(final Context context, final boolean force, final Poster poster, final Callback<String> callback) {
             final SharedPreferences store = store(context);
             if (!ready(store) || uid(store).isEmpty()) {
@@ -3544,6 +4065,7 @@ public class SettingsActivity extends AppCompatActivity {
             final Context app = app(context);
             fetchPool().execute(() -> {
                 shareVersion(app, store);
+                sharePrivacy(app, store);
                 try {
                     JSONObject profile = ownProfile(app, store);
                     String sent = profile.toString();
@@ -3599,8 +4121,16 @@ public class SettingsActivity extends AppCompatActivity {
                         if (at != null) profile.handle = shownHandle(string(at.opt("h")));
                     } catch (HttpError ignored) {
                     }
+                    try {
+                        JSONObject closed = parse(request("GET", base() + "/privacy/" + key + ".json", null, null));
+                        if (closed != null) {
+                            profile.noRequests = Boolean.TRUE.equals(closed.opt("r"));
+                            profile.noStats = Boolean.TRUE.equals(closed.opt("s"));
+                        }
+                    } catch (HttpError ignored) {
+                    }
                     if (raw != null) {
-                        String bio = cleanBio(string(raw.opt("b")).replace('_', '\''));
+                        String bio = !allows(store, PREF_SEE_ABOUT) && !user.equals(uid(store)) ? "" : cleanBio(string(raw.opt("b")).replace('_', '\''));
                         if (bioAllowed(bio)) profile.bio = bio;
                         profile.model = string(raw.opt("m")).replaceAll("[^A-Za-z0-9 ._()+-]", "");
                         profile.android = string(raw.opt("a")).replaceAll("[^A-Za-z0-9 ._-]", "");
@@ -3610,7 +4140,7 @@ public class SettingsActivity extends AppCompatActivity {
                         profile.joined = number(raw.opt("j"));
                     }
                     try {
-                        profile.modes = parse(request("GET", base() + "/modes/" + key + ".json", null, null));
+                        if (!profile.noStats || user.equals(uid(store))) profile.modes = parse(request("GET", user.equals(uid(store)) ? path("modes", user, token(store, false)) : base() + "/modes/" + key + ".json", null, null));
                         if (profile.best(NORMAL_ONLY) == 0 || profile.best(CLASSIC_ONLY) == 0) {
                             JSONObject top = parse(request("GET", base() + "/scores/" + key + ".json", null, null));
                             if (top != null) {
@@ -3870,19 +4400,21 @@ public class SettingsActivity extends AppCompatActivity {
             JSONObject mine = parse(request("GET", path("at", user, token), null, null));
             if (mine != null) before = string(mine.opt("h"));
             if (before.equals(handle)) return;
+            if (!before.isEmpty()) {
+                store.edit().putString(KEY_HANDLE, before).apply();
+                throw new MatchError("You already have @" + before + ", and a handle can't be changed");
+            }
             String owner = handleOwner(handle);
             if (!owner.isEmpty() && !owner.equals(user)) throw new MatchError(HANDLE_TAKEN);
             JSONObject update = new JSONObject();
             update.put("at/" + user, new JSONObject().put("h", handle).put("t", serverTime()));
             update.put("handles/" + handle, user);
-            if (!before.isEmpty()) update.put("handles/" + before, JSONObject.NULL);
             try {
                 request("PATCH", base() + "/.json?print=silent&auth=" + URLEncoder.encode(token, "UTF-8"), update.toString(), JSON_TYPE);
             } catch (HttpError e) {
                 if (e.code != 401 && e.code != 403) throw e;
                 owner = handleOwner(handle);
                 if (!owner.isEmpty() && !owner.equals(user)) throw new MatchError(HANDLE_TAKEN);
-                if (!before.isEmpty()) throw new MatchError("You can change your handle once every 3 days");
                 throw e;
             }
         }
@@ -4133,7 +4665,7 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         private static String freeSlot(SharedPreferences store, String user, String auth) {
-            int next = Math.max(0, whole(store.getAll(), KEY_COIN_SLOT));
+            int next = Math.max(0, number(store, KEY_COIN_SLOT));
             try {
                 JSONObject taken = parse(request("GET", base() + "/replays/" + URLEncoder.encode(user, "UTF-8") + ".json?shallow=true&" + auth, null, null));
                 for (int i = 0; i < 8; i++) {
@@ -4169,6 +4701,7 @@ public class SettingsActivity extends AppCompatActivity {
             boolean live, out;
             int score, y, emote;
             long lasted, heard;
+            String path = "";
         }
 
         static final class Room {
@@ -4190,6 +4723,7 @@ public class SettingsActivity extends AppCompatActivity {
             String[] look;
             Object lookCache;
             long seen;
+            boolean online;
             int score;
         }
 
@@ -4263,7 +4797,7 @@ public class SettingsActivity extends AppCompatActivity {
         private static final long FRIENDS_EVERY_MS = 10L * 60000L;
 
         static boolean friendly(SharedPreferences store) {
-            return whole(store.getAll(), KEY_SEEN_FRIENDS) != 0;
+            return number(store, KEY_SEEN_FRIENDS) != 0;
         }
 
         interface Job<T> {
@@ -4391,6 +4925,7 @@ public class SettingsActivity extends AppCompatActivity {
             seat.lasted = Math.max(0L, number(one.opt("k")));
             seat.out = Boolean.TRUE.equals(one.opt("x"));
             seat.emote = (int) Math.max(0L, Math.min(9999999L, number(one.opt("e"))));
+            seat.path = string(one.opt("m"));
         }
 
         private static Room look(String code, String token) throws IOException, JSONException {
@@ -4575,30 +5110,284 @@ public class SettingsActivity extends AppCompatActivity {
             });
         }
 
-        static void roomBeat(final Context context, final Room room, final JSONObject state, final boolean listen, final Poster poster, final Callback<Map<String, Seat>> callback) {
-            work(context, poster, callback, "The match lost its connection", (token, user) -> {
-                if (state != null) {
+        static final class Wire {
+            private static final long GIVE_UP_MS = 25000L, STREAM_QUIET_MS = 45000L;
+            private final Context app;
+            private final SharedPreferences store;
+            private final String code, only;
+            private final Poster poster;
+            private final Callback<Map<String, Seat>> callback;
+            private final long pollMs;
+            private final Object lock = new Object();
+            private final JSONObject live = new JSONObject();
+            private JSONObject waiting;
+            private boolean owed, plain, closed;
+            private long owedSince;
+            private volatile long touched = SystemClock.elapsedRealtime();
+            private volatile HttpURLConnection line;
+            private volatile Thread listener;
+
+            Wire(Context context, Room room, String only, long pollMs, Poster poster, Callback<Map<String, Seat>> callback) {
+                app = app(context);
+                store = store(context);
+                code = room.code;
+                this.only = only == null ? "" : only;
+                this.pollMs = pollMs;
+                this.poster = poster;
+                this.callback = callback;
+                start("Match sender", this::sending);
+                listener = start("Match listener", this::listening);
+            }
+
+            private Thread start(String name, Runnable task) {
+                Thread thread = new Thread(task, name);
+                thread.setDaemon(true);
+                thread.start();
+                return thread;
+            }
+
+            long quiet() {
+                return SystemClock.elapsedRealtime() - touched;
+            }
+
+            void send(JSONObject state, boolean must) {
+                if (state == null) return;
+                synchronized (lock) {
+                    if (closed || owed && !must) return;
+                    if (must && !owed) owedSince = SystemClock.elapsedRealtime();
+                    waiting = state;
+                    owed = must;
+                    lock.notifyAll();
+                }
+            }
+
+            void close() {
+                synchronized (lock) {
+                    if (closed) return;
+                    closed = true;
+                    lock.notifyAll();
+                }
+                final HttpURLConnection open = line;
+                final Thread reader = listener;
+                start("Match closer", () -> {
+                    if (reader != null) reader.interrupt();
+                    if (open != null) open.disconnect();
+                });
+            }
+
+            private boolean over() {
+                synchronized (lock) {
+                    return closed;
+                }
+            }
+
+            private void sending() {
+                boolean fresh = false;
+                int refused = 0;
+                while (true) {
+                    JSONObject state;
+                    boolean must;
+                    synchronized (lock) {
+                        while (waiting == null && !closed) {
+                            try {
+                                lock.wait();
+                            } catch (InterruptedException e) {
+                                return;
+                            }
+                        }
+                        if (waiting == null || closed && !owed) return;
+                        state = waiting;
+                        must = owed;
+                        if (must && SystemClock.elapsedRealtime() - owedSince > GIVE_UP_MS) return;
+                    }
+                    boolean sent = false;
+                    long rest = 0L;
                     try {
-                        request("PUT", spot("rooms/" + room.code + "/l/" + user, token) + "&print=silent", state.toString(), JSON_TYPE);
+                        if (plain) state.remove("m");
+                        String token = token(store, fresh);
+                        fresh = false;
+                        request("PUT", spot("rooms/" + code + "/l/" + uid(store), token) + "&print=silent", state.toString(), JSON_TYPE);
+                        touched = SystemClock.elapsedRealtime();
+                        sent = true;
+                        refused = 0;
                     } catch (HttpError e) {
-                        if (e.code != 401 && e.code != 403) throw e;
+                        if (e.code == 401 && !e.body.contains("denied")) fresh = true;
+                        else if (e.code == 401 || e.code == 403) {
+                            touched = SystemClock.elapsedRealtime();
+                            if (++refused == 2 && !plain) plain = true;
+                            else if (refused > 5) sent = true;
+                        }
+                        rest = 250L;
+                    } catch (IOException e) {
+                        rest = 350L;
+                    } catch (JSONException | RuntimeException e) {
+                        log(app, "Match sender: " + e);
+                        rest = 1000L;
+                    }
+                    synchronized (lock) {
+                        if (waiting == state && (sent || !must)) {
+                            waiting = null;
+                            owed = false;
+                        }
+                        if (rest > 0L) {
+                            try {
+                                lock.wait(rest);
+                            } catch (InterruptedException e) {
+                                return;
+                            }
+                        }
                     }
                 }
-                Map<String, Seat> heard = new HashMap<>();
-                if (!listen) return heard;
-                JSONObject live = parse(request("GET", spot("rooms/" + room.code + "/l", token), null, null));
-                if (live != null) {
+            }
+
+            private void listening() {
+                int failed = 0;
+                boolean fresh = false;
+                while (!over()) {
+                    try {
+                        String token = token(store, fresh);
+                        fresh = false;
+                        if (failed < 3) {
+                            long began = SystemClock.elapsedRealtime();
+                            boolean spoke = stream(token);
+                            if (over()) return;
+                            failed = spoke && SystemClock.elapsedRealtime() - began > 5000L ? 0 : failed + 1;
+                            rest(200L);
+                            if (failed < 3) continue;
+                        }
+                        take("/", new JSONArray("[" + request("GET", spot(place(), token), null, null) + "]").opt(0));
+                        rest(pollMs);
+                    } catch (HttpError e) {
+                        failed++;
+                        fresh = e.code == 401 && !e.body.contains("denied");
+                        rest(800L);
+                    } catch (IOException e) {
+                        if (!over()) rest(500L);
+                    } catch (JSONException | RuntimeException e) {
+                        if (over()) return;
+                        failed++;
+                        rest(800L);
+                    }
+                }
+            }
+
+            private void rest(long time) {
+                synchronized (lock) {
+                    if (closed) return;
+                    try {
+                        lock.wait(time);
+                    } catch (InterruptedException ignored) {
+                    }
+                }
+            }
+
+            private String place() {
+                return "rooms/" + code + "/l" + (only.isEmpty() ? "" : "/" + only);
+            }
+
+            private boolean stream(String token) throws IOException, JSONException {
+                HttpURLConnection connection = (HttpURLConnection) new URL(spot(place(), token)).openConnection();
+                boolean spoke = false;
+                try {
+                    connection.setConnectTimeout(6000);
+                    connection.setReadTimeout((int) STREAM_QUIET_MS);
+                    connection.setUseCaches(false);
+                    connection.setRequestProperty("Accept", "text/event-stream");
+                    connection.setRequestProperty("Accept-Encoding", "identity");
+                    line = connection;
+                    if (over()) return false;
+                    int status = connection.getResponseCode();
+                    if (status >= 400) throw new HttpError(status, connection.getErrorStream() == null ? "" : readText(connection.getErrorStream()));
+                    String type = connection.getContentType();
+                    if (type == null || !type.contains("event-stream")) throw new HttpError(400, "no stream");
+                    java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(connection.getInputStream(), "UTF-8"), 1024);
+                    String kind = "", row;
+                    while (!over() && (row = reader.readLine()) != null) {
+                        if (row.startsWith("event:")) {
+                            kind = row.substring(6).trim();
+                            if (kind.equals("cancel") || kind.equals("auth_revoked")) return spoke;
+                        } else if (row.startsWith("data:")) {
+                            touched = SystemClock.elapsedRealtime();
+                            if (!kind.equals("put") && !kind.equals("patch")) continue;
+                            JSONObject news = parse(row.substring(5).trim());
+                            if (news == null) continue;
+                            String path = string(news.opt("path"));
+                            if (kind.equals("patch")) {
+                                JSONObject parts = news.optJSONObject("data");
+                                java.util.Iterator<String> keys = parts == null ? null : parts.keys();
+                                while (keys != null && keys.hasNext()) {
+                                    String key = keys.next();
+                                    put(path + "/" + key, parts.opt(key));
+                                }
+                                tell();
+                            } else {
+                                take(path, news.opt("data"));
+                            }
+                            spoke = true;
+                        }
+                    }
+                } finally {
+                    line = null;
+                    connection.disconnect();
+                }
+                return spoke;
+            }
+
+            private void take(String path, Object value) throws JSONException {
+                touched = SystemClock.elapsedRealtime();
+                put(path, value);
+                tell();
+            }
+
+            private void put(String path, Object value) throws JSONException {
+                List<String> steps = new ArrayList<>();
+                if (!only.isEmpty()) steps.add(only);
+                for (String step : path.split("/")) if (!step.isEmpty()) steps.add(step);
+                boolean gone = value == null || value == JSONObject.NULL;
+                if (steps.isEmpty()) {
+                    List<String> old = new ArrayList<>();
                     java.util.Iterator<String> keys = live.keys();
-                    while (keys.hasNext()) {
-                        String uid = keys.next();
-                        Seat seat = new Seat();
-                        seat.uid = uid;
-                        readSeat(seat, live.optJSONObject(uid));
-                        heard.put(uid, seat);
+                    while (keys.hasNext()) old.add(keys.next());
+                    for (String key : old) live.remove(key);
+                    JSONObject all = value instanceof JSONObject ? (JSONObject) value : null;
+                    keys = all == null ? null : all.keys();
+                    while (keys != null && keys.hasNext()) {
+                        String key = keys.next();
+                        live.put(key, all.opt(key));
                     }
+                    return;
                 }
-                return heard;
-            });
+                JSONObject at = live;
+                for (int i = 0; i < steps.size() - 1; i++) {
+                    JSONObject next = at.optJSONObject(steps.get(i));
+                    if (next == null) {
+                        if (gone) return;
+                        next = new JSONObject();
+                        at.put(steps.get(i), next);
+                    }
+                    at = next;
+                }
+                if (gone) at.remove(steps.get(steps.size() - 1));
+                else at.put(steps.get(steps.size() - 1), value);
+            }
+
+            private void tell() {
+                if (over()) return;
+                final Map<String, Seat> heard = new HashMap<>();
+                java.util.Iterator<String> keys = live.keys();
+                while (keys.hasNext()) {
+                    String uid = keys.next();
+                    JSONObject one = live.optJSONObject(uid);
+                    if (one == null) continue;
+                    Seat seat = new Seat();
+                    seat.uid = uid;
+                    readSeat(seat, one);
+                    heard.put(uid, seat);
+                }
+                poster.post(() -> {
+                    if (!over()) callback.done(heard, null);
+                });
+            }
         }
 
         static void roomAgain(final Context context, final Room old, final Poster poster, final Callback<Room> callback) {
@@ -4701,22 +5490,26 @@ public class SettingsActivity extends AppCompatActivity {
                     }
                     java.util.Collections.sort(crew.friends, (a, b) -> a.seen != b.seen ? Long.compare(b.seen, a.seen) : a.name.compareToIgnoreCase(b.name));
                 }
-                JSONObject asking = inbox == null ? null : inbox.optJSONObject("a");
-                if (asking != null) {
-                    java.util.Iterator<String> keys = asking.keys();
-                    while (keys.hasNext()) {
-                        String uid = keys.next();
-                        JSONObject one = asking.optJSONObject(uid);
-                        if (one == null || Boolean.TRUE.equals(one.opt("x")) || friends != null && friends.has(uid)) continue;
-                        Friend friend = readFriend(uid, one);
-                        if (friend != null) crew.asking.add(friend);
-                    }
-                    java.util.Collections.sort(crew.asking, (a, b) -> Long.compare(b.seen, a.seen));
-                }
+                readAsking(inbox == null ? null : inbox.optJSONObject("a"), friends, crew);
                 readInvites(inbox == null ? null : inbox.optJSONObject("i"), friends, crew);
-                store.edit().putInt(KEY_SEEN_FRIENDS, crew.friends.isEmpty() ? 0 : 1).apply();
+                StringBuilder who = new StringBuilder();
+                for (Friend friend : crew.friends) who.append(who.length() == 0 ? "" : ",").append(friend.uid);
+                store.edit().putInt(KEY_SEEN_FRIENDS, crew.friends.isEmpty() ? 0 : 1).putString(KEY_FRIEND_IDS, who.toString()).apply();
                 return crew;
             });
+        }
+
+        private static void readAsking(JSONObject asking, JSONObject friends, Crew crew) {
+            if (asking == null) return;
+            java.util.Iterator<String> keys = asking.keys();
+            while (keys.hasNext()) {
+                String uid = keys.next();
+                JSONObject one = asking.optJSONObject(uid);
+                if (one == null || Boolean.TRUE.equals(one.opt("x")) || friends != null && friends.has(uid)) continue;
+                Friend friend = readFriend(uid, one);
+                if (friend != null) crew.asking.add(friend);
+            }
+            java.util.Collections.sort(crew.asking, (a, b) -> Long.compare(b.seen, a.seen));
         }
 
         private static void readInvites(JSONObject raw, JSONObject friends, Crew crew) {
@@ -4739,10 +5532,15 @@ public class SettingsActivity extends AppCompatActivity {
             java.util.Collections.sort(crew.invites, (a, b) -> Long.compare(b.at, a.at));
         }
 
-        static void invitesOnly(final Context context, final Poster poster, final Callback<Crew> callback) {
+        static void mail(final Context context, final Poster poster, final Callback<Crew> callback) {
+            final SharedPreferences store = store(context);
+            if (!configured() || uid(store).isEmpty()) return;
             work(context, poster, callback, "", (token, user) -> {
                 Crew crew = new Crew();
-                readInvites(parse(request("GET", spot("inbox/" + user + "/i", token), null, null)), null, crew);
+                JSONObject inbox = parse(request("GET", spot("inbox/" + user, token), null, null));
+                if (inbox == null) return crew;
+                readAsking(inbox.optJSONObject("a"), null, crew);
+                readInvites(inbox.optJSONObject("i"), null, crew);
                 return crew;
             });
         }
@@ -4755,20 +5553,112 @@ public class SettingsActivity extends AppCompatActivity {
             if (friend.name.isEmpty()) return null;
             if (!nameAllowed(friend.name)) friend.name = "Player";
             friend.seen = number(one.opt("t"));
+            friend.online = Boolean.TRUE.equals(one.opt("o")) && Math.abs(now() - friend.seen) < HERE_MS;
             friend.score = (int) Math.max(0L, Math.min(MAX_SCORE, number(one.opt("s"))));
             friend.look = look(one.opt("y"));
             friend.handle = shownHandle(string(one.opt("h")));
             return friend;
         }
 
-        private static JSONObject friendEntry(Context app, SharedPreferences store, int less) throws JSONException {
+        private static JSONObject friendEntry(Context app, SharedPreferences store, int less, boolean fresh) throws JSONException {
             JSONObject entry = seatEntry(app);
             entry.remove("j");
             if (less > 1) entry.remove("y");
+            else if (!allows(store, PREF_PROFILE_LOOK)) {
+                if (fresh) entry.remove("y");
+                else entry.put("y", JSONObject.NULL);
+            }
             int score = posted(store);
-            if (less == 0 && score > 0) entry.put("s", score);
+            if (less == 0 && score > 0 && allows(store, PREF_PROFILE_SCORE)) entry.put("s", score);
+            else if (less == 0 && !fresh) entry.put("s", JSONObject.NULL);
             if (less < 2 && !handle(store).isEmpty()) entry.put("h", handle(store));
+            boolean shows = allows(store, PREF_PROFILE_ONLINE);
+            if (!shows) entry.put("t", 0);
+            if (less < 2 && shows && here > 0) entry.put("o", true);
+            else if (less < 2 && !fresh) entry.put("o", JSONObject.NULL);
             return entry;
+        }
+
+        private static final String KEY_FRIEND_IDS = "friendIds";
+        static final long HERE_MS = 200000L, HERE_EVERY_MS = 90000L;
+        private static volatile int here;
+        private static long hereTold = -HERE_EVERY_MS;
+        private static Handler hereClock;
+
+        static void shown(final Context context, boolean open) {
+            final Context app = app(context);
+            here = Math.max(0, here + (open ? 1 : -1));
+            if (hereClock == null) hereClock = new Handler(Looper.getMainLooper());
+            hereClock.removeCallbacksAndMessages(null);
+            if (here > 0) hereAgain(app);
+            else hereClock.postDelayed(() -> {
+                if (here == 0) tellHere(app, false);
+            }, 2500L);
+        }
+
+        private static void hereAgain(final Context app) {
+            if (here == 0) return;
+            if (SystemClock.elapsedRealtime() - hereTold >= HERE_EVERY_MS - 2000L) tellHere(app, true);
+            hereClock.postDelayed(() -> hereAgain(app), 15000L);
+        }
+
+        private static void tellHere(final Context context, final boolean open) {
+            final SharedPreferences store = store(context);
+            final String ids = text(store, KEY_FRIEND_IDS);
+            if (ids.isEmpty() || !configured() || uid(store).isEmpty() || !allows(store, PREF_PROFILE_ONLINE)) return;
+            hereTold = open ? SystemClock.elapsedRealtime() : -HERE_EVERY_MS;
+            fetchPool().execute(() -> {
+                try {
+                    String token = token(store, false), user = uid(store);
+                    if (open != here > 0) return;
+                    JSONObject all = new JSONObject();
+                    for (String id : ids.split(",")) all.put(id + "/" + user + "/t", serverTime()).put(id + "/" + user + "/o", open ? Boolean.TRUE : JSONObject.NULL);
+                    try {
+                        request("PATCH", spot("friends", token) + "&print=silent", all.toString(), JSON_TYPE);
+                    } catch (HttpError e) {
+                        if (e.code != 401 && e.code != 403) throw e;
+                        for (String id : ids.split(",")) {
+                            JSONObject one = new JSONObject().put("t", serverTime()).put("o", open ? Boolean.TRUE : JSONObject.NULL);
+                            try {
+                                request("PATCH", spot("friends/" + id + "/" + user, token) + "&print=silent", one.toString(), JSON_TYPE);
+                            } catch (HttpError ignored) {
+                            }
+                        }
+                    }
+                } catch (IOException | JSONException | RuntimeException ignored) {
+                }
+            });
+        }
+
+        static void forgetDeclined(final Context context, final Poster poster, final Callback<Integer> callback) {
+            work(context, poster, callback, "That didn't work. Try again later", (token, user) -> {
+                JSONObject asking = parse(request("GET", spot("inbox/" + user + "/a", token), null, null)), gone = new JSONObject();
+                java.util.Iterator<String> keys = asking == null ? null : asking.keys();
+                while (keys != null && keys.hasNext()) {
+                    String uid = keys.next();
+                    JSONObject one = asking.optJSONObject(uid);
+                    if (one != null && Boolean.TRUE.equals(one.opt("x"))) gone.put("inbox/" + user + "/a/" + uid, JSONObject.NULL);
+                }
+                if (gone.length() > 0) request("PATCH", base() + "/.json?print=silent&auth=" + URLEncoder.encode(token, "UTF-8"), gone.toString(), JSON_TYPE);
+                return gone.length();
+            });
+        }
+
+        static void dropFriends(final Context context, final Poster poster, final Callback<Integer> callback) {
+            final SharedPreferences store = store(context);
+            work(context, poster, callback, "That didn't work. Try again later", (token, user) -> {
+                JSONObject friends = parse(request("GET", spot("friends/" + user, token), null, null)), gone = new JSONObject();
+                java.util.Iterator<String> keys = friends == null ? null : friends.keys();
+                int count = 0;
+                while (keys != null && keys.hasNext()) {
+                    String uid = keys.next();
+                    gone.put("friends/" + uid + "/" + user, JSONObject.NULL).put("friends/" + user + "/" + uid, JSONObject.NULL);
+                    count++;
+                }
+                if (count > 0) request("PATCH", base() + "/.json?print=silent&auth=" + URLEncoder.encode(token, "UTF-8"), gone.toString(), JSON_TYPE);
+                store.edit().putString(KEY_FRIEND_IDS, "").putInt(KEY_SEEN_FRIENDS, 0).apply();
+                return count;
+            });
         }
 
         static void friendAsk(final Context context, final String rawName, final String knownUid, final Poster poster, final Callback<String> callback) {
@@ -4777,13 +5667,11 @@ public class SettingsActivity extends AppCompatActivity {
             work(context, poster, callback, "You already asked, or they can't be added", (token, user) -> {
                 ready(app, store, token);
                 String uid = knownUid;
-                String name = cleanName(rawName);
                 if (uid == null || uid.isEmpty()) {
                     String handle = cleanHandle(rawName);
-                    if (handle.isEmpty()) throw new MatchError("Type a handle or a name");
-                    uid = handle.length() < HANDLE_MIN ? "" : handleOwner(handle);
-                    if (uid.isEmpty()) uid = rawName.trim().startsWith("@") || name.isEmpty() ? null : nameOwner(nameKey(name));
-                    if (uid == null || uid.isEmpty()) throw new MatchError("No player has that handle or name");
+                    if (handle.length() < HANDLE_MIN) throw new MatchError("Type their whole @handle");
+                    uid = handleOwner(handle);
+                    if (uid.isEmpty()) throw new MatchError("No player has the handle @" + handle);
                 }
                 if (uid.equals(user)) throw new MatchError("That's you");
                 String known = request("GET", spot("friends/" + user + "/" + uid + "/n", token), null, null).trim();
@@ -4792,6 +5680,12 @@ public class SettingsActivity extends AppCompatActivity {
                 if (theirs != null) {
                     accept(app, store, token, user, uid, cleanName(string(theirs.opt("n"))));
                     return "friends";
+                }
+                try {
+                    JSONObject closed = parse(request("GET", spot("privacy/" + uid, token), null, null));
+                    if (closed != null && Boolean.TRUE.equals(closed.opt("r"))) throw new MatchError("They don't take friend requests");
+                } catch (HttpError e) {
+                    if (e.code != 401 && e.code != 403) throw e;
                 }
                 JSONObject update = new JSONObject();
                 update.put("asks/" + user, serverTime());
@@ -4806,14 +5700,19 @@ public class SettingsActivity extends AppCompatActivity {
         private static void accept(Context app, SharedPreferences store, String token, String user, String uid, String theirName) throws IOException, JSONException, MatchError {
             String owned = string(new JSONArray("[" + request("GET", spot("scores/" + uid + "/n", token), null, null) + "]").opt(0));
             if (!owned.isEmpty()) theirName = owned;
-            JSONObject theirs = parse(request("GET", spot("at/" + uid, token), null, null));
+            JSONObject theirs = null;
+            try {
+                theirs = parse(request("GET", spot("at/" + uid, token), null, null));
+            } catch (HttpError e) {
+                if (e.code != 401 && e.code != 403) throw e;
+            }
             String handle = theirs == null ? "" : string(theirs.opt("h"));
             for (int tries = 0; tries < 3; tries++) {
                 JSONObject update = new JSONObject();
                 JSONObject them = new JSONObject().put("n", theirName).put("t", 0);
                 if (!handle.isEmpty() && tries < 2) them.put("h", handle);
                 update.put("friends/" + user + "/" + uid, them);
-                update.put("friends/" + uid + "/" + user, friendEntry(app, store, tries));
+                update.put("friends/" + uid + "/" + user, friendEntry(app, store, tries, true));
                 update.put("inbox/" + user + "/a/" + uid, JSONObject.NULL);
                 try {
                     request("PATCH", base() + "/.json?print=silent&auth=" + URLEncoder.encode(token, "UTF-8"), update.toString(), JSON_TYPE);
@@ -4848,7 +5747,7 @@ public class SettingsActivity extends AppCompatActivity {
 
         static void friendInvite(final Context context, final Friend friend, final Room room, final Poster poster, final Callback<String> callback) {
             final SharedPreferences store = store(context);
-            work(context, poster, callback, "They can't be invited right now", (token, user) -> {
+            work(context, poster, callback, "They can't be invited, or they turned invites off", (token, user) -> {
                 JSONObject invite = new JSONObject().put("r", room.code).put("m", room.mode).put("n", name(store)).put("t", serverTime());
                 request("PUT", spot("inbox/" + friend.uid + "/i/" + user, token) + "&print=silent", invite.toString(), JSON_TYPE);
                 return "invited";
@@ -4867,6 +5766,7 @@ public class SettingsActivity extends AppCompatActivity {
             final Context app = app(context);
             if (friends == null || friends.isEmpty() || name(store).isEmpty()) return;
             final StringBuilder who = new StringBuilder(name(store)).append('|').append(posted(store));
+            for (String key : new String[] {PREF_PROFILE_ONLINE, PREF_PROFILE_SCORE, PREF_PROFILE_LOOK}) who.append(allows(store, key) ? '+' : '-');
             for (Friend friend : friends) who.append('|').append(friend.uid);
             Map<String, ?> all = store.getAll();
             Object at = all.get(KEY_FRIENDS_AT);
@@ -4875,7 +5775,7 @@ public class SettingsActivity extends AppCompatActivity {
             work(context, null, null, "", (token, user) -> {
                 boolean told = false;
                 for (int tries = 0; tries < 3 && !told; tries++) {
-                    JSONObject update = new JSONObject(), mine = friendEntry(app, store, tries);
+                    JSONObject update = new JSONObject(), mine = friendEntry(app, store, tries, false);
                     java.util.Iterator<String> keys = mine.keys();
                     while (keys.hasNext()) {
                         String key = keys.next();
@@ -4892,7 +5792,7 @@ public class SettingsActivity extends AppCompatActivity {
                     List<Friend> lost = new ArrayList<>();
                     for (Friend friend : friends) {
                         try {
-                            request("PATCH", spot("friends/" + friend.uid + "/" + user, token) + "&print=silent", friendEntry(app, store, 2).toString(), JSON_TYPE);
+                            request("PATCH", spot("friends/" + friend.uid + "/" + user, token) + "&print=silent", friendEntry(app, store, 2, false).toString(), JSON_TYPE);
                         } catch (HttpError e) {
                             if (e.code != 401 && e.code != 403) throw e;
                             lost.add(friend);
@@ -5131,6 +6031,13 @@ public class SettingsActivity extends AppCompatActivity {
                         if (gone.length() > 0) request("PATCH", spot("friends", token) + "&print=silent", gone.toString(), JSON_TYPE);
                     } catch (HttpError ignored) {
                     }
+                    for (String branch : new String[] {"privacy", "seen", "skins", "friends", "inbox", "replays", "verdicts", "vscores", "vweekly", "modes", "profiles", "buy", "wallet"}) {
+                        try {
+                            request("DELETE", path(branch, user, token), null, null);
+                        } catch (HttpError ignored) {
+                        }
+                    }
+                    request("DELETE", path("scores", user, token), null, null);
                     String handle = handle(store);
                     if (!handle.isEmpty()) {
                         try {
@@ -5139,19 +6046,16 @@ public class SettingsActivity extends AppCompatActivity {
                         } catch (HttpError ignored) {
                         }
                     }
-                    for (String branch : new String[] {"seen", "skins", "friends", "inbox", "replays", "verdicts", "vscores", "vweekly", "modes", "profiles", "buy", "wallet"}) {
-                        try {
-                            request("DELETE", path(branch, user, token), null, null);
-                        } catch (HttpError ignored) {
-                        }
+                    try {
+                        request("DELETE", path("renames", user, token), null, null);
+                    } catch (HttpError ignored) {
                     }
-                    request("DELETE", path("scores", user, token), null, null);
                     request("DELETE", path("weekly", user, token), null, null);
                     request("DELETE", path("sessions", user, token), null, null);
                     touch(user, token);
                     String claimed = text(store, KEY_NAME_CLAIMED);
                     if (!claimed.isEmpty()) request("DELETE", path("names", claimed, token), null, null);
-                    try {
+                    if (!onDevice()) try {
                         request("POST", DELETE_ACCOUNT_URL + "?key=" + URLEncoder.encode(API_KEY.trim(), "UTF-8"),
                                 new JSONObject().put("idToken", token).toString(), JSON_TYPE);
                     } catch (IOException ignored) {
@@ -5324,6 +6228,7 @@ public class SettingsActivity extends AppCompatActivity {
         Object calm = prefs.getAll().get(PREF_CALM), size = prefs.getAll().get(PREF_TEXT_SIZE);
         Flap.calm = Boolean.TRUE.equals(calm);
         textScale = size instanceof Integer ? textScales[Math.max(0, Math.min(2, (Integer) size))] : 1f;
+        Flap.meet(this);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         previewView = new SettingsPreviewView(this);
         bindLayout();
@@ -5360,6 +6265,7 @@ public class SettingsActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        Leaderboard.shown(this, true);
         hideSystemBars();
         awake = true;
         if (previewView != null) previewView.setHostResumed(frame.getVisibility() == View.VISIBLE);
@@ -5370,13 +6276,17 @@ public class SettingsActivity extends AppCompatActivity {
         refreshHome();
         if (sky != null) sky.invalidate();
         if (scene != null) scene.invalidate();
+        root.removeCallbacks(readyPages);
+        root.postDelayed(readyPages, 900L);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        Leaderboard.shown(this, false);
         awake = false;
         flushSave();
+        if (root != null) root.removeCallbacks(readyPages);
         if (isFinishing()) ActivityLog.add(this, "SETTINGS", "Settings closed");
         if (previewView != null) previewView.setHostResumed(false);
         if (lightView != null) {
@@ -5390,6 +6300,8 @@ public class SettingsActivity extends AppCompatActivity {
         if (root != null) {
             root.removeCallbacks(saveRunnable);
             root.removeCallbacks(hideCaptionRunnable);
+            root.removeCallbacks(readyPages);
+            root.removeCallbacks(startLight);
             stopGlide();
             dropLight();
         }
@@ -5521,10 +6433,10 @@ public class SettingsActivity extends AppCompatActivity {
     private LightView lightView;
 
     private static final int P_BIRD = 0, P_SKY = 1, P_PIPES = 2, P_GRAPHICS = 3, P_SCREEN = 4, P_FEEL = 5, P_POINTS = 6, P_FUN = 7, P_SOUND = 8, P_CONTROLS = 9,
-            P_PROFILE = 10, P_ONLINE = 11, P_SERVER = 12, P_REPLAYS = 13, P_SAVE = 14, P_ABOUT = 15, P_CLASSIC = 16, P_CHANGED = 17, PAGE_COUNT = 18, HOME = -1;
+            P_PROFILE = 10, P_ONLINE = 11, P_SERVER = 12, P_REPLAYS = 13, P_SAVE = 14, P_ABOUT = 15, P_CLASSIC = 16, P_CHANGED = 17, P_PRIVACY = 18, PAGE_COUNT = 19, HOME = -1;
     private static final int TOGGLE = 0, SLIDER = 1, CHOICE = 2, SWATCH = 3, LOOKS = 4, VALUE = 5, ACTION = 6, INFO = 7, KEYS = 8;
     private static final String[] HOME_TITLES = {"HOW IT LOOKS", "HOW IT PLAYS", "ONLINE", "THE APP"};
-    private static final int[][] HOME_PAGES = {{P_BIRD, P_SKY, P_PIPES, P_GRAPHICS, P_SCREEN}, {P_FEEL, P_POINTS, P_FUN, P_SOUND, P_CONTROLS}, {P_PROFILE, P_ONLINE, P_SERVER}, {P_REPLAYS, P_SAVE, P_ABOUT}};
+    private static final int[][] HOME_PAGES = {{P_BIRD, P_SKY, P_PIPES, P_GRAPHICS, P_SCREEN}, {P_FEEL, P_POINTS, P_FUN, P_SOUND, P_CONTROLS}, {P_PROFILE, P_PRIVACY, P_ONLINE, P_SERVER}, {P_REPLAYS, P_SAVE, P_ABOUT}};
     private static final String[] IDEAS = {"volume", "graphics", "my name", "classic", "rain", "vibration", "pipe color", "reset", "FPS", "pause", "friends server", "gravity"};
     private static final String KEY_RECENT = "settingsRecent", KEY_SMALL_VIEW = "settingsSmallView";
 
@@ -6725,7 +7637,7 @@ public class SettingsActivity extends AppCompatActivity {
             } else if (spec.icon != null) {
                 float bob = press.at * dp(2);
                 paint.setColor(Flap.INK);
-                Flap.stamp(canvas, spec.icon, 0, pad() + dp(15), middle + bob, Math.round(dp(2.4f)), paint);
+                Flap.stamp(canvas, spec.icon, 0, pad() + dp(15), middle + bob, Flap.cell(spec.icon, dp(29), dp(2.4f)), paint);
             }
             if (spec.kind == ACTION) {
                 Flap.stamp(canvas, "next", spec.usable ? titleInk() == Flap.INK ? Flap.ORANGE : titleInk() : Flap.FAINT, wide - pad() - dp(5) + press.at * dp(3), middle, Math.round(dp(1.5f)), paint);
@@ -6882,8 +7794,14 @@ public class SettingsActivity extends AppCompatActivity {
             setSmoothScrollingEnabled(true);
             column = new LinearLayout(SettingsActivity.this);
             column.setOrientation(LinearLayout.VERTICAL);
+            column.setClipChildren(false);
             column.setPadding(dp(14), dp(12), dp(14), dp(36));
             addView(column, new FrameLayout.LayoutParams(MATCH, WRAP));
+        }
+
+        @Override
+        public boolean hasOverlappingRendering() {
+            return false;
         }
 
         @Override
@@ -7096,7 +8014,7 @@ public class SettingsActivity extends AppCompatActivity {
             Flap.plate(canvas, px, px + down, wide - px, tall - px - depth + down * 0.6f, 3, px, held || isHovered() ? Flap.mix(tone, Flap.GOLD, 0.22f) : tone, paint);
             float middle = (tall - depth) / 2f + down;
             paint.setColor(Flap.INK);
-            Flap.stamp(canvas, icon, 0, dp(28), middle - hop.at * dp(5), Math.round(dp(2.6f)), paint);
+            Flap.stamp(canvas, icon, 0, dp(28), middle - hop.at * dp(5), Flap.cell(icon, dp(39), dp(2.6f)), paint);
             float high = titleLines.length * title.getTextSize() * 1.2f + noteLines.length * small.getTextSize() * 1.24f, y = middle - high / 2f;
             title.setColor(Flap.INK);
             for (String line : titleLines) {
@@ -7289,111 +8207,61 @@ public class SettingsActivity extends AppCompatActivity {
         }
     }
 
-    private final class Cloudy extends View {
-        private final Paint paint = new Paint(), ink = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final String[] names;
-        private final float[] left, top, wide;
-        private float tall;
-        private int pressed = -1, cursor;
+    private final class Flow extends ViewGroup {
+        private final int tall = dp(44), gap = dp(8);
 
-        Cloudy(String[] names) {
+        Flow() {
             super(SettingsActivity.this);
-            this.names = names;
-            left = new float[names.length];
-            top = new float[names.length];
-            wide = new float[names.length];
-            ink.setTypeface(plainFace);
-            ink.setTextAlign(Paint.Align.CENTER);
-            setFocusable(true);
-            setClickable(true);
-            setContentDescription("Search ideas");
+            setClipChildren(false);
+        }
+
+        void put(String label, final Runnable run) {
+            Flap.Key key = new Flap.Key(SettingsActivity.this, label, null, Flap.PLAIN);
+            key.setOnClickListener(view -> {
+                feel().play(Feel.TICK);
+                run.run();
+            });
+            addView(key);
+        }
+
+        private int settle(int across, boolean lay) {
+            int x = 0, y = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View view = getChildAt(i);
+                int wide = Math.min(across, Math.round(((Flap.Key) view).room()));
+                if (x > 0 && x + wide > across) {
+                    x = 0;
+                    y += tall + gap;
+                }
+                if (lay) view.layout(x, y, x + wide, y + tall);
+                else view.measure(MeasureSpec.makeMeasureSpec(wide, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(tall, MeasureSpec.EXACTLY));
+                x += wide + gap;
+            }
+            return getChildCount() == 0 ? 0 : y + tall;
         }
 
         @Override
         protected void onMeasure(int wideSpec, int tallSpec) {
-            int across = MeasureSpec.getSize(wideSpec);
-            ink.setTextSize(sp(15f));
-            tall = Math.max(dp(40), sp(15f) * 2.3f);
-            float x = 0f, y = 0f;
-            for (int i = 0; i < names.length; i++) {
-                wide[i] = ink.measureText(names[i]) + dp(26);
-                if (x > 0f && x + wide[i] > across) {
-                    x = 0f;
-                    y += tall + dp(8);
-                }
-                left[i] = x;
-                top[i] = y;
-                x += wide[i] + dp(8);
-            }
-            setMeasuredDimension(across, Math.round(y + tall + px));
-        }
-
-        private int over(float x, float y) {
-            for (int i = 0; i < names.length; i++) if (x >= left[i] && x <= left[i] + wide[i] && y >= top[i] - dp(3) && y <= top[i] + tall + dp(3)) return i;
-            return -1;
+            boolean strip = MeasureSpec.getMode(wideSpec) == MeasureSpec.UNSPECIFIED;
+            int across = strip ? 1 << 20 : MeasureSpec.getSize(wideSpec), high = settle(across, false), length = 0;
+            for (int i = 0; i < getChildCount(); i++) length += getChildAt(i).getMeasuredWidth() + (i > 0 ? gap : 0);
+            setMeasuredDimension(strip ? length : across, high);
         }
 
         @Override
-        public boolean onTouchEvent(MotionEvent event) {
-            int action = event.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) {
-                pressed = over(event.getX(), event.getY());
-            } else if (action == MotionEvent.ACTION_MOVE) {
-                if (over(event.getX(), event.getY()) != pressed) pressed = -1;
-            } else if (action == MotionEvent.ACTION_UP && pressed >= 0) {
-                int hit = pressed;
-                pressed = -1;
-                feel().play(Feel.TICK);
-                searchField.setText(names[hit]);
-                searchField.setSelection(names[hit].length());
-            } else {
-                pressed = -1;
-            }
-            invalidate();
-            return true;
-        }
-
-        @Override
-        public boolean onKeyDown(int code, KeyEvent event) {
-            int way = code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : code == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : 0;
-            if (way != 0 && cursor + way >= 0 && cursor + way < names.length) {
-                cursor += way;
-                invalidate();
-                return true;
-            }
-            if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) {
-                searchField.setText(names[cursor]);
-                return true;
-            }
-            return super.onKeyDown(code, event);
-        }
-
-        @Override
-        protected void onFocusChanged(boolean gain, int direction, Rect from) {
-            super.onFocusChanged(gain, direction, from);
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            ink.setTextSize(sp(15f));
-            ink.setColor(Flap.INK);
-            for (int i = 0; i < names.length; i++) {
-                boolean down = pressed == i;
-                Flap.slab(canvas, left[i], top[i], left[i] + wide[i], top[i] + tall, down ? 1f : 0f, Flap.PLAIN, true, px, paint);
-                canvas.drawText(names[i], left[i] + wide[i] / 2f, top[i] + tall / 2f - px + ink.getTextSize() * 0.34f + (down ? 2f * px : 0f), ink);
-                if (isFocused() && !isInTouchMode() && i == cursor) Flap.brackets(canvas, left[i], top[i], left[i] + wide[i], top[i] + tall, px, paint);
-            }
+        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            settle(right - left + 1, true);
         }
     }
 
     private final class Sky extends View {
         private final Paint paint = new Paint(), ink = new Paint(Paint.ANTI_ALIAS_FLAG), edge = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Flap.Spring fold = new Flap.Spring(520f, 24f, 0.004f), ground = new Flap.Spring(300f, 34f, 0.004f);
+        private final Flap.Spring fold = new Flap.Spring(520f, 24f, 0.004f);
         private final float dense = Flap.dense(SettingsActivity.this);
         private String text = "", next;
         private long before;
-        private boolean ribbon = true;
+        private boolean ribbon = true, onGrass;
+        private float grass;
         int inset;
 
         Sky() {
@@ -7425,7 +8293,9 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         void grounded(boolean on) {
-            ground.to = on ? 1f : 0f;
+            if (onGrass == on) return;
+            onGrass = on;
+            if (Flap.calm) grass = on ? 1f : 0f;
             invalidate();
         }
 
@@ -7434,7 +8304,8 @@ public class SettingsActivity extends AppCompatActivity {
             long now = SystemClock.uptimeMillis();
             float time = Math.max(0f, Math.min(0.04f, (now - before) / 1000f)), wide = getWidth(), tall = getHeight();
             before = now;
-            boolean moving = fold.step(time) | ground.step(time);
+            boolean moving = fold.step(time) | grass != (onGrass ? 1f : 0f);
+            grass = onGrass ? Math.min(1f, grass + time / 0.13f) : Math.max(0f, grass - time / 0.08f);
             if (next != null && fold.at < 0.12f) {
                 text = next;
                 next = null;
@@ -7455,11 +8326,12 @@ public class SettingsActivity extends AppCompatActivity {
             }
             Flap.bunting(canvas, inset, wide, now, dense, px, paint);
             if (ribbon && !text.isEmpty()) Flap.ribbon(canvas, text, wide, inset, Math.min(sp(20f), dp(25)), dp(132), fold.at, dense, px, paint, ink, edge);
-            if (ground.at > 0.01f) {
-                float high = 6f * px * ground.at, top = tall - high;
-                Flap.bar(canvas, 0f, top, wide, tall, Flap.INK, paint);
-                Flap.bar(canvas, 0f, top + px, wide, tall - px, 0xFF9CE659, paint);
-                for (float x = 0f; x < wide; x += 8f * px) Flap.bar(canvas, x, top + 2f * px, x + 4f * px, tall - px, 0xFF73BF2E, paint);
+            int rise = Math.round(6f * px * grass * (2f - grass));
+            if (rise > 0) {
+                float top = tall - rise, low = top + 6f * px;
+                Flap.bar(canvas, 0f, top, wide, low, Flap.INK, paint);
+                Flap.bar(canvas, 0f, top + px, wide, low - px, 0xFF9CE659, paint);
+                for (float x = 0f; x < wide; x += 8f * px) Flap.bar(canvas, x, top + 2f * px, x + 4f * px, low - px, 0xFF73BF2E, paint);
             }
             if (moving) postInvalidateOnAnimation();
             else if (isShown() && !Flap.calm && awake) postInvalidateDelayed(33L);
@@ -7810,8 +8682,9 @@ public class SettingsActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, backCall);
 
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, windowInsets) -> {
-            Insets safe = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
-            view.setPadding(0, 0, 0, safe.bottom);
+            Insets safe = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            int typing = windowInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom, under = Popup.keyboard(root, typing, safe.bottom) ? safe.bottom : Math.max(safe.bottom, typing);
+            if (view.getPaddingBottom() != under) view.setPadding(0, 0, 0, under);
             panes.setPadding(safe.left, 0, safe.right, 0);
             barInset(safe.top, safe.left, safe.right);
             return WindowInsetsCompat.CONSUMED;
@@ -7869,10 +8742,13 @@ public class SettingsActivity extends AppCompatActivity {
         rightSide.setLayoutParams(two);
     }
 
+    private final Runnable startLight = this::syncLight;
+
     private void showPreview(boolean on) {
         if (on && !previewSeen) {
             previewSeen = true;
-            syncLight();
+            root.removeCallbacks(startLight);
+            root.postDelayed(startLight, 380L);
         }
         if ((frame.getVisibility() == View.VISIBLE) != on) frame.setVisibility(on ? View.VISIBLE : View.GONE);
         previewView.setHostResumed(on && awake);
@@ -7884,35 +8760,69 @@ public class SettingsActivity extends AppCompatActivity {
 
     private int sceneNow;
 
-    private void swap(PageView to, int way) {
+    private int swaps;
+    private long lastSwap;
+
+    private void swap(final PageView to, final int way) {
         final PageView from = showing;
         stopGlide();
         if (from == to) return;
         showing = to;
+        lastSwap = SystemClock.uptimeMillis();
+        final int turn = ++swaps;
         if (to.getParent() == null) stack.addView(to, new FrameLayout.LayoutParams(MATCH, MATCH));
+        for (int i = 0; i < stack.getChildCount(); i++) {
+            View old = stack.getChildAt(i);
+            if (old == to || old == from) continue;
+            old.animate().cancel();
+            old.setVisibility(View.GONE);
+        }
         to.animate().cancel();
         to.setVisibility(View.VISIBLE);
+        if (Flap.calm || way == 0) {
+            if (from != null) {
+                from.animate().cancel();
+                from.setVisibility(View.GONE);
+            }
+            to.setAlpha(1f);
+            to.setTranslationX(0f);
+            return;
+        }
+        to.setAlpha(0f);
+        to.setTranslationX(way * dp(36));
         if (from != null) {
             from.animate().cancel();
-            if (Flap.calm || way == 0) from.setVisibility(View.GONE);
-            else from.animate().alpha(0f).translationX(-way * dp(24)).setInterpolator(null).setDuration(100L).withEndAction(() -> {
+            from.animate().alpha(0f).translationX(-way * dp(20)).setInterpolator(EASE).setDuration(90L).withEndAction(() -> {
                 if (from != showing) from.setVisibility(View.GONE);
             }).start();
         }
-        if (Flap.calm || way == 0) {
-            to.setAlpha(1f);
-            to.setTranslationX(0f);
-        } else {
-            to.setAlpha(0f);
-            to.setTranslationX(way * dp(40));
-            to.animate().alpha(1f).translationX(0f).setInterpolator(new DecelerateInterpolator(2.2f)).setDuration(240L).withEndAction(null).start();
-            for (int i = 0; i < Math.min(7, to.column.getChildCount()); i++) {
-                View view = to.column.getChildAt(i);
-                view.setTranslationY(dp(8 + 7 * i));
-                view.animate().translationY(0f).setInterpolator(new DecelerateInterpolator(2f)).setDuration(230L + 35L * i).start();
-            }
-        }
+        to.postOnAnimation(() -> to.postOnAnimation(() -> {
+            if (turn != swaps) return;
+            to.animate().alpha(1f).translationX(0f).setInterpolator(EASE).setDuration(220L).withEndAction(null).start();
+        }));
     }
+
+    private static final DecelerateInterpolator EASE = new DecelerateInterpolator(2f);
+    private int nextReady;
+
+    private final Runnable readyPages = new Runnable() {
+        @Override
+        public void run() {
+            if (root == null || isFinishing() || stack.getWidth() <= 0) return;
+            if (SystemClock.uptimeMillis() - lastSwap < 500L || searching) {
+                root.postDelayed(this, 300L);
+                return;
+            }
+            while (nextReady < pageList.length && (pageList[nextReady] == null || pageList[nextReady].view != null || nextReady == P_CHANGED)) nextReady++;
+            if (nextReady >= pageList.length) return;
+            PageView view = pageView(pageList[nextReady++]);
+            view.setVisibility(View.GONE);
+            stack.addView(view, new FrameLayout.LayoutParams(MATCH, MATCH));
+            view.measure(View.MeasureSpec.makeMeasureSpec(stack.getWidth(), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(stack.getHeight(), View.MeasureSpec.EXACTLY));
+            view.layout(0, 0, stack.getWidth(), stack.getHeight());
+            root.postDelayed(this, 90L);
+        }
+    };
 
     private void aimFocus(final View view) {
         if (root.isInTouchMode()) return;
@@ -8082,13 +8992,23 @@ public class SettingsActivity extends AppCompatActivity {
         home.column.addView(body, new LinearLayout.LayoutParams(MATCH, WRAP));
         body.addView(new Finder(), new LinearLayout.LayoutParams(MATCH, WRAP));
         changedTiles = new Tiles();
-        updateTile = new Tile("New version", "", "parcel", () -> openLink(Leaderboard.RELEASES_URL));
+        updateTile = new Tile("New version", "", "c_new", () -> openLink(Leaderboard.RELEASES_URL));
         updateTile.tone = Flap.PALE_GOLD;
         updateTile.setVisibility(View.GONE);
         changedTiles.addView(updateTile);
-        changedTile = new Tile("What you changed", "", "tools", () -> openPage(P_CHANGED, 1, null));
+        changedTile = new Tile("What you changed", "", "c_tools", () -> openPage(P_CHANGED, 1, null));
         changedTiles.addView(changedTile);
         homeBlock(body, null, changedTiles);
+        shortcuts = new Flow();
+        HorizontalScrollView strip = new HorizontalScrollView(this);
+        strip.setHorizontalScrollBarEnabled(false);
+        strip.setClipToPadding(false);
+        strip.setPadding(dp(14), dp(3), dp(14), dp(3));
+        strip.setFocusable(false);
+        strip.addView(shortcuts, new FrameLayout.LayoutParams(WRAP, WRAP));
+        homeBlock(body, "JUMP TO", strip);
+        LinearLayout.LayoutParams wideStrip = (LinearLayout.LayoutParams) strip.getLayoutParams();
+        wideStrip.leftMargin = wideStrip.rightMargin = -dp(14);
         for (int i = 0; i < HOME_PAGES.length; i++) {
             Tiles tiles = new Tiles();
             for (final int id : HOME_PAGES[i]) {
@@ -8102,6 +9022,33 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     private Tile serverTile;
+    private Flow shortcuts;
+    private String shortcutsFor;
+    private static final String[][] SHORTCUTS = {{"Sound", "row_sound"}, {"Vibration", "row_haptic_feedback"}, {"Weather", "row_weather"}, {"Classic feel", "button_classic_feel"}, {"Day or night", "row_background"},
+            {"Better graphics", "row_enhanced_graphics"}, {"My name", "button_board_name"}, {"Friend requests", "row_profile_requests"}, {"Pause button", "row_pause_button"}, {"Reset", "button_reset_all"}};
+
+    private void fillShortcuts() {
+        String now = TextUtils.join(",", recentNames());
+        if (now.equals(shortcutsFor)) return;
+        shortcutsFor = now;
+        shortcuts.removeAllViews();
+        List<String> used = new ArrayList<>();
+        for (String name : recentNames()) {
+            Spec spec = specs.get(name);
+            if (used.size() > 2 || spec == null || !spec.shown || spec.title.length() > 22) continue;
+            used.add(name);
+            shortcut(spec.title, spec);
+        }
+        for (String[] pick : SHORTCUTS) {
+            Spec spec = specs.get(pick[1]);
+            if (shortcuts.getChildCount() >= 8 || spec == null || !spec.shown || used.contains(pick[1])) continue;
+            shortcut(pick[0], spec);
+        }
+    }
+
+    private void shortcut(String label, final Spec spec) {
+        shortcuts.put(label, () -> openPage(spec.block.page.id, 1, spec));
+    }
 
     private void homeBlock(LinearLayout body, String title, View tiles) {
         if (title != null) {
@@ -8117,6 +9064,7 @@ public class SettingsActivity extends AppCompatActivity {
 
     private void refreshHome() {
         if (home == null) return;
+        fillShortcuts();
         int changed = changedSettings();
         changedTile.put(changed == 0 ? "Nothing yet. Everything is as it came" : changed + (changed == 1 ? " setting" : " settings") + ". See them or put them back", null);
         String newer = Leaderboard.newerVersion(this);
@@ -8255,9 +9203,9 @@ public class SettingsActivity extends AppCompatActivity {
     private Tiles foundTiles;
     private Note foundNote, recentNote, ideasNote;
     private BlockView foundBlock, recentBlock;
-    private Cloudy ideas;
+    private Flow ideas;
     private final Map<Spec, Row> foundRows = new HashMap<>();
-    private static final HashSet<String> FILLER = new HashSet<>(Arrays.asList("how", "to", "the", "change", "turn", "on", "off", "so", "that", "is", "have", "get", "make", "my", "a", "an", "i", "want", "do", "where", "set", "setting", "settings", "please", "can", "of", "in", "for", "and", "me", "it", "with"));
+    private static final HashSet<String> FILLER = new HashSet<>(Arrays.asList("how", "to", "the", "change", "turn", "on", "off", "so", "that", "is", "have", "get", "make", "my", "a", "an", "i", "want", "do", "where", "set", "setting", "settings", "please", "can", "of", "in", "for", "and", "me", "it", "with", "when", "your", "too", "more", "less", "be", "enable", "disable", "stop", "show", "option", "options", "why", "who", "no", "without", "rid", "not", "dont", "don", "t", "add", "need"));
 
     private void createSearch() {
         searchField = Flap.field(this, "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, "Search settings");
@@ -8296,7 +9244,11 @@ public class SettingsActivity extends AppCompatActivity {
         foundTiles = new Tiles();
         foundBlock = new BlockView(null);
         ideasNote = new Note("Type anything, like \"make it louder\" or \"night\". Small typos are fine.", 14.5f, Flap.INK, false);
-        ideas = new Cloudy(IDEAS);
+        ideas = new Flow();
+        for (final String idea : IDEAS) ideas.put(idea, () -> {
+            searchField.setText(idea);
+            searchField.setSelection(idea.length());
+        });
         recentNote = new Note("You changed these lately", 14.5f, Flap.INK, false);
         recentBlock = new BlockView(null);
         searchPage.add(foundNote, 0);
@@ -8427,15 +9379,59 @@ public class SettingsActivity extends AppCompatActivity {
         return best;
     }
 
-    private static int rate(String[] words, String[] title, String[] keys, String[] more, boolean all) {
-        int total = 0, missed = 0;
-        for (String word : words) {
-            int score = Math.max(best(word, title, 100, 84, 50, 46), Math.max(best(word, keys, 76, 62, 26, 34), best(word, more, 34, 26, 8, 0)));
-            if (score == 0) missed++;
-            total += score;
+    private static final String[] SAME = {"fast faster fastest quick quicker speed slow slower slowest pace", "loud louder quiet quieter volume sound sounds audio mute silent noise music", "big bigger size small smaller large larger tiny huge scale",
+            "dark darker night", "bright brighter light lighting day sun", "lag laggy lagging fps smooth stutter stuttering performance choppy freeze", "battery power hot heat", "buzz buzzing vibrate vibration vibrations haptic rumble",
+            "friend friends invite invites request requests block", "username name nickname", "handle id username", "old original classic 2013 authentic real retro", "coin coins money shop store buy", "skin skins outfit cosmetics hat costume",
+            "easy easier hard harder difficulty", "jump flap tap", "fall drop gravity heavy", "color colour colors tint hue", "lightning thunder storm bolt", "multiplayer online versus match matches 1v1", "leaderboard board rank ranking scores", "photo video record recording replay replays film",
+            "language text font letters words", "remove delete erase clear", "restore reset default undo", "device phone model", "private privacy hide hidden", "controller gamepad remote keyboard keys", "shake shaking shakes", "bird character player", "pipe pipes tube tubes obstacle"};
+    private static final HashSet<String> SOFT = new HashSet<>(Arrays.asList("bird", "game", "screen", "play", "playing", "hide", "remove", "bigger", "smaller", "faster", "slower", "button", "color", "new", "mode", "phone", "app", "thing", "stuff", "all"));
+    private static HashMap<String, List<String>> kin;
+
+    private static List<String> kin(String word) {
+        if (kin == null) {
+            kin = new HashMap<>();
+            for (String group : SAME) {
+                String[] all = group.split(" ");
+                for (String one : all) {
+                    List<String> known = kin.get(one);
+                    if (known == null) kin.put(one, known = new ArrayList<>());
+                    for (String other : all) if (!other.equals(one) && !known.contains(other)) known.add(other);
+                }
+            }
         }
-        if (all && missed > 0 || missed == words.length) return 0;
-        return total / words.length - missed * 20 + (words.length >= title.length && missed == 0 && Arrays.asList(words).containsAll(Arrays.asList(title)) ? 40 : 0);
+        List<String> found = kin.get(word);
+        return found == null ? Collections.<String>emptyList() : found;
+    }
+
+    private static int hit(String word, String[] title, String[] keys, String[] more) {
+        int score = Math.max(best(word, title, 100, 84, 50, 46), Math.max(best(word, keys, 76, 62, 26, 34), best(word, more, 34, 26, 8, 0)));
+        if (score >= 76) return score;
+        for (String other : kin(word)) {
+            for (String one : title) if (one.equals(other)) return Math.max(score, 78);
+            for (String one : keys) if (one.equals(other)) score = Math.max(score, 50);
+        }
+        return score;
+    }
+
+    private static int rate(String[] words, String[] title, String[] keys, String[] more, boolean all) {
+        float total = 0f, weight = 0f;
+        int missed = 0, strong = 0, soft = 0;
+        for (String word : words) if (SOFT.contains(word)) soft++;
+        for (String word : words) {
+            boolean light = soft < words.length && SOFT.contains(word);
+            int score = hit(word, title, keys, more);
+            if (score == 0 && light) {
+                total -= 6f;
+                continue;
+            }
+            float share = light ? 0.45f : 1f;
+            if (score == 0) missed++;
+            else if (!light) strong++;
+            total += score * share;
+            weight += share;
+        }
+        if (weight <= 0f || strong == 0 && soft < words.length || all && missed > 0 || missed == words.length) return 0;
+        return Math.round(total / weight) - missed * 20 + (words.length >= title.length && missed == 0 && Arrays.asList(words).containsAll(Arrays.asList(title)) ? 40 : 0);
     }
 
     private void find(String text) {
@@ -8561,13 +9557,13 @@ public class SettingsActivity extends AppCompatActivity {
 
     private static final String[] HOME_NOTES = {"Color, size, wings, tilt", "Day, night, rain, snow", "Color, gaps, movement", "Lights, shadows, quality", "Score, buttons, shake, flash, frame rate",
             "Classic or normal, gravity, speed", "Speeds up, points, medals", "Lives, jetpack, autopilot", "Volume and vibration", "Pausing, keyboard, controller, mouse",
-            "Name, @handle, privacy", "Scores, matches, coins, shop", "Play on the official server or your own", "Watch rounds, save videos", "Setups, sharing, starting over", "Updates, bug reports, credits"};
+            "Name, @handle, about you", "Scores, matches, coins, shop", "Play on the official server or your own", "Watch rounds, save videos", "Setups, sharing, starting over", "Updates, bug reports, credits", "", "", "Requests, invites, who sees what"};
     private static final String[] PAGE_WORDS = {"character flappy", "world background weather time", "obstacles tubes", "enhanced lights opengl quality lighting", "display hud interface ui", "physics original 2013 standard",
             "hard harder challenge score medal", "modes hacks twist", "audio music noise haptic volume loud", "keys remote controller gamepad keyboard", "account username", "scores friends shop multiplayer coins",
-            "firebase database host", "recording video", "backup export import setups presets", "info credits version update", "", "modified different edited"};
+            "firebase database host", "recording video", "backup export import setups presets", "info credits version update", "", "modified different edited", "private hide block friends security safety"};
 
     private void buildPages() {
-        page(P_BIRD, "Bird", "bird", true, "How your bird looks, how big it is and how it leans while it flies.");
+        page(P_BIRD, "Bird", "c_bird", true, "How your bird looks, how big it is and how it leans while it flies.");
         block("Look");
         choice("row_bird_color", "Bird color", "Skins from the shop are worn over this", "yellow blue red random", "Yellow", "Blue", "Red", "Random");
         slider("row_bird_hue", "Tint", "Shifts the color. 0 is the normal color", "hue shade recolor");
@@ -8593,7 +9589,7 @@ public class SettingsActivity extends AppCompatActivity {
         slider("row_max_tilt_down", "Dive angle", "How far it points down when falling", "rotation degrees").need(tilts, () -> flag(PREF_BIRD_TILT_ENABLED));
         slider("row_tilt_speed", "Tilt speed", "How quickly it turns", "rotation").need(tilts, () -> flag(PREF_BIRD_TILT_ENABLED));
 
-        page(P_SKY, "Sky", "sun", true, "What's behind the game. Only the storm changes how it plays.");
+        page(P_SKY, "Sky", "c_sky", true, "What's behind the game. Only the storm changes how it plays.");
         block("Changing sky");
         toggle("row_scenery", "Changing sky", "Day, night, rain, snow and storms come and go by themselves. Your scores still count", "dynamic scenery weather map automatic");
         toggle("row_scenery_maps", "Switch between my maps", "A different background you own every round", "random backgrounds scenery");
@@ -8608,7 +9604,7 @@ public class SettingsActivity extends AppCompatActivity {
         value("row_lightning_scores", "Lightning strikes", "Scores where a bolt hits the bird", "thunder bolt").need(row("row_weather"), () -> weather.value == WEATHER_STORM);
         slider("row_mega_strike_score", "Mega strike", "The score that calls down the big one", "thunder bolt lightning").need(row("row_weather"), () -> weather.value == WEATHER_STORM);
 
-        page(P_PIPES, "Pipes", "pipe", true, "How the pipes look, how far apart they are and whether they move.");
+        page(P_PIPES, "Pipes", "c_pipe", true, "How the pipes look, how far apart they are and whether they move.");
         block("Look");
         Spec colors = new Spec(blocking, SWATCH, "row_pipe_color", "Pipe color", null).words("tube paint skin");
         colors.options = PIPE_COLOR_NAMES;
@@ -8630,7 +9626,7 @@ public class SettingsActivity extends AppCompatActivity {
         slider("row_golden_pipe_bonus", "Bonus", "Extra points for passing one", "gold").need(row("row_golden_pipe"), () -> flag(PREF_GOLDEN_PIPE_ENABLED));
 
         Check lit = () -> flag(PREF_LIGHTS);
-        page(P_GRAPHICS, "Graphics", "gem", true, "Lighting, shadows, weather and color. Watch the preview while you change things.");
+        page(P_GRAPHICS, "Graphics", "c_light", true, "Lighting, shadows, weather and color. Watch the preview while you change things.");
         block("Start");
         toggle("row_enhanced_graphics", "Enhanced graphics", lightsFit(this) ? "Lighting, shadows and better weather. Uses more battery" : "Needs Android 6 or newer and a graphics chip with OpenGL ES 2", "lights shaders ray hd realistic opengl better");
         Spec lights = row("row_enhanced_graphics");
@@ -8670,7 +9666,7 @@ public class SettingsActivity extends AppCompatActivity {
         slider("row_light_rain", "Rain amount", null, "drops heavy").need(lights, lit);
         toggle("row_light_drops", "Raindrops on the screen", "Drops on the glass and the pipes when it rains", "wet water").need(lights, lit);
 
-        page(P_SCREEN, "Screen", "screen", true, "What you see while playing, and the effects when things happen.");
+        page(P_SCREEN, "Screen", "c_screen", true, "What you see while playing, and the effects when things happen.");
         block("Score");
         toggle("row_show_score", "Score while playing", "Turn off to play without watching the count", "hide number hud points counter");
         Spec count = row("row_show_score");
@@ -8683,7 +9679,7 @@ public class SettingsActivity extends AppCompatActivity {
         toggle("row_show_tap_guide", "Tap guide", "The tap hint under the bird", "tutorial help hand");
         block("Buttons");
         toggle("row_hide_settings_icon", "Hide settings button", "Tapping the top right corner still opens settings", "gear icon remove");
-        toggle("row_home_button", "Home button after a crash", "Goes to the home screen from the score screen", "menu");
+        toggle("row_home_button", "Home button after a crash", "Takes you back to the main screen from the score screen", "menu game over");
         toggle("row_classic_menu", "Original menu buttons", "The Rate button, and a leaderboard button after a crash", "classic rate");
         toggle("row_show_clock", "Clock while playing", "The time in small in the top corner", "hour time watch");
         block("Effects");
@@ -8709,10 +9705,12 @@ public class SettingsActivity extends AppCompatActivity {
         choice("row_text_size", "Text size in settings", null, "font bigger letters read accessibility", "Small", "Normal", "Big");
         toggle("row_calm", "Less motion in settings", "Pages and switches change without sliding around", "animation reduce accessibility");
 
-        page(P_FEEL, "Game feel", "rocket", true, "How the bird flies and how fast the game runs.");
+        page(P_FEEL, "Game feel", "c_feel", true, "How the bird flies and how fast the game runs.");
         block("Quick pick");
-        action("button_classic_feel", "Classic feel", CLASSIC_SUMMARY, "2013 original old real physics authentic").icon("moon");
-        action("button_standard_feel", "Standard feel", "This game's own smoother physics", "normal default modern physics").icon("sun");
+        action("button_classic_feel", "Classic feel", CLASSIC_SUMMARY, "2013 original old real physics authentic").icon("c_classic");
+        action("button_original_style", "Just the 2013 game", "Classic feel, and hides everything that was added: coins, the shop, online, unlock animations, new sounds, scenery and lighting. You keep all you own",
+                "original style authentic old real pure vanilla hide new stuff no extras").icon("c_pipe");
+        action("button_standard_feel", "Standard feel", "This game's own smoother physics", "normal default modern physics").icon("c_feel");
         action("button_classic_list", "See what Classic changes", "Every Classic value next to yours", "compare list 2013");
         block("Flight");
         slider("row_gravity", "Gravity", "How hard the bird is pulled down", "fall heavy light moon");
@@ -8733,7 +9731,7 @@ public class SettingsActivity extends AppCompatActivity {
         choice("row_fixed_step_timing", "Step timing", "Smooth fills in the motion between steps. Original is the v1.5.1 timing", "", "Smooth", "Original").need(row("row_fixed_step"), () -> flag(PREF_FIXED_STEP_ENABLED));
         toggle("row_pixel_steps", "Whole-pixel movement", "The bird moves a whole number of game pixels per step", "").need(row("row_fixed_step"), () -> flag(PREF_FIXED_STEP_ENABLED));
 
-        page(P_POINTS, "Difficulty", "trophy", true, "Make it harder as you go, and choose what points and medals take.");
+        page(P_POINTS, "Difficulty", "c_medal", true, "Make it harder as you go, and choose what points and medals take.");
         block("Gets harder");
         slider("row_speed_ramp", "Speeds up", "Faster for every 10 points you score", "ramp difficulty hard");
         slider("row_ramp_top_speed", "Top speed", "Where the speeding up stops", "limit").need(row("row_speed_ramp"), () -> number(PREF_SPEED_RAMP) > 0f);
@@ -8748,7 +9746,7 @@ public class SettingsActivity extends AppCompatActivity {
         slider("row_medal_gold", "Gold", "Score needed for a gold medal", "").icon("medal1");
         slider("row_medal_platinum", "Platinum", "Score needed for a platinum medal", "");
 
-        page(P_FUN, "Cheats", "heart", true, "Twists for fun rounds. Turning one on keeps scores off the main leaderboard.");
+        page(P_FUN, "Cheats", "c_fun", true, "Twists for fun rounds. Turning one on keeps scores off the main leaderboard.");
         block("Cheats");
         toggle("row_no_clip", "Invincible mode", "Nothing can stop the bird", "god noclip immortal cannot die hack");
         toggle("row_god_fall", "Fall out to end the run", "Leaving the screen for too long ends the round", "").need(row("row_no_clip"), () -> flag(PREF_NO_CLIP_ENABLED));
@@ -8764,7 +9762,7 @@ public class SettingsActivity extends AppCompatActivity {
         block("Mix it up");
         action("button_randomize_all", "Surprise me", "Shuffles looks, physics and twists. You can undo it", "random randomize shuffle");
 
-        page(P_SOUND, "Sound", "note", false, "How loud things are, and when your phone buzzes.");
+        page(P_SOUND, "Sound", "c_sound", false, "How loud things are, and when your phone buzzes.");
         block("Volume");
         toggle("row_sound", "Sound", "Everything you hear in the game", "mute audio silent noise quiet effects");
         Spec sounds = row("row_sound");
@@ -8787,7 +9785,7 @@ public class SettingsActivity extends AppCompatActivity {
         toggle("row_haptic_best", "On new bests and medals", "A happy buzz", "vibration haptic").need(buzz, felt);
         toggle("row_haptic_menus", "On buttons and menus", "Clicks for buttons, switches and sliders", "vibration haptic").need(buzz, felt);
 
-        page(P_CONTROLS, "Controls", "gamepad", false, "Pausing, keyboards, controllers, TV remotes and the mouse.");
+        page(P_CONTROLS, "Controls", "c_tap", false, "Pausing, keyboards, controllers, TV remotes and the mouse.");
         block("Pausing");
         toggle("row_pause_button", "Pause button", "Shows a pause button while you play", "stop");
         Spec stop = row("row_pause_button");
@@ -8808,19 +9806,36 @@ public class SettingsActivity extends AppCompatActivity {
         toggle("row_right_click_pause", "Right click pauses", "The right mouse button pauses and resumes", "");
         toggle("row_hide_cursor", "Hide the pointer", "Hidden during a round until you move the mouse", "cursor");
 
-        page(P_PROFILE, "Profile", "person", false, "Who you are online, and what other players can see.");
+        page(P_PROFILE, "Profile", "c_person", false, "Who you are online, and what other players can see.");
         block("You");
-        action("button_board_name", "Name", "Not set", "username nickname rename change my").icon("person");
-        action("button_board_handle", "Handle", "Not set", "username @ friends id at").icon("link");
-        action("button_board_bio", "About you", "Not set", "bio message status description").icon("book");
-        block("Privacy");
-        toggle("row_profile_device", "Show my device", "Players see which phone, tablet or TV you play on", "model hide private");
-        toggle("row_profile_android", "Show my Android version", "Players see which Android version you use", "hide private");
-        toggle("row_profile_seen", "Show when I play", "Players see when you last played and when you started", "last seen online hide private");
+        action("button_board_name", "Name", "Not set", "username nickname rename change my").icon("c_person");
+        action("button_board_handle", "Handle", "Not set", "username @ friends id at").icon("c_at");
+        action("button_board_bio", "About you", "Not set", "bio message status description").icon("c_note");
         block("Leave");
         action("about_board_leave", "Delete my online profile", "Your name, score, coins and items are deleted. Your local high score stays", "remove account erase entry").tone(Flap.BAD);
 
-        page(P_ONLINE, "Online", "crown", false, "The leaderboard, online matches, Flight Coins and the shop.");
+        page(P_PRIVACY, "Privacy", "c_lock", false, "You decide who can reach you and what other players can see.");
+        block("Friends");
+        toggle("row_profile_requests", "Friend requests", "Off means nobody can send you one. You can still add people yourself", "block add stop disable invites");
+        toggle("row_profile_invites", "Match invites", "Off means your friends can't invite you to a match", "block stop disable multiplayer");
+        toggle("row_profile_online", "Show friends when I'm online", "Off hides when you're here and when you last were", "status last seen offline invisible");
+        toggle("row_profile_score", "Show friends my best score", "The number next to your name in their list", "hide");
+        toggle("row_profile_look", "Show friends what I wear", "Your skin and hat in their list", "hide outfit cosmetics");
+        action("privacy_declined", "Let declined players ask again", "Players you said no to can't ask twice until you tap this", "unblock forgive requests");
+        action("privacy_friends", "Remove all friends", "Empties your friends list, and takes you off theirs", "delete clear unfriend").tone(Flap.BAD);
+        block("Your profile");
+        toggle("row_profile_handle", "Show my @handle", "Off hides it on the leaderboard and your profile. Friends still see it", "hide username");
+        toggle("row_profile_stats", "Show my statistics", "Rounds, flaps, play time and your bests in every mode", "hide stats numbers");
+        toggle("row_profile_about", "Show my About you text", "Off keeps the text, but only you see it", "hide bio message");
+        toggle("row_profile_seen", "Show when I play", "Players see when you last played and when you started", "last seen online hide private");
+        toggle("row_profile_device", "Show my device", "Players see which phone, tablet or TV you play on", "model hide private");
+        toggle("row_profile_android", "Show my Android version", "Players see which Android version you use", "hide private");
+        block("What you see");
+        toggle("row_tell_requests", "Tell me about friend requests", "A note on the main screen. The red dot shows either way", "notification alert");
+        toggle("row_tell_invites", "Tell me about match invites", "A note on the main screen. The blue dot shows either way", "notification alert");
+        toggle("row_see_about", "Show other players' About text", "Off hides what others wrote about themselves", "bio hide message");
+
+        page(P_ONLINE, "Online", "c_online", false, "The leaderboard, online matches, Flight Coins and the shop.");
         block("Posting scores");
         toggle("row_board_auto_post", "Post scores automatically", "Fair rounds go to the leaderboard when you're connected", "upload submit automatic leaderboard");
         action("button_board_rules", "Do my scores count?", "Checking your settings...", "fair rules why not posted verified");
@@ -8834,6 +9849,8 @@ public class SettingsActivity extends AppCompatActivity {
         toggle("row_rival_chat", "Quick messages", "GG, NICE! and the others over birds", "chat emote mute").need(online, meets);
         block("Coins and shop");
         toggle("row_show_coins", "Flight Coins and shop", "Off hides coins, the shop and what you're wearing. You keep it all", "money items cosmetics store");
+        Spec coins = row("row_show_coins");
+        toggle("row_show_unlocks", "Unlock animations", "The show when you get a rare hat or a new item. Off, new items just appear in the shop", "reveal gift box comet rocket hat popup hide unlocked").need(coins, () -> flag(PREF_SHOW_COINS));
         toggle("row_daily_challenges", "Daily challenges", "Four new ones every 8 hours that pay Flight Coins", "tasks goals");
         toggle("row_custom_skins", "Custom skins", "Shows the skins other players made", "painted");
         block("Leaderboard screen");
@@ -8842,10 +9859,10 @@ public class SettingsActivity extends AppCompatActivity {
         choice("row_board_tab", "Opens on", null, "leaderboard weekly", "Weekly", "All time");
         choice("row_board_size", "Players shown", null, "leaderboard top list amount", "10", "25", "50", "100");
 
-        page(P_SERVER, "Server", "server", false, "Online play needs a server. The official one just works. You can also run your own, only for you and your friends.");
+        page(P_SERVER, "Server", "c_server", false, "Online play needs a server. The official one just works. You can also run your own, only for you and your friends.");
         buildServerPage();
 
-        page(P_REPLAYS, "Replays", "film", false, "Watch your rounds again and save them as videos.");
+        page(P_REPLAYS, "Replays", "c_film", false, "Watch your rounds again and save them as videos.");
         block("Watch");
         Spec hero = action("button_replays", "Watch replays", "Every round is recorded. Watch it again or save it as a video", "recording film last round");
         hero.pictured = true;
@@ -8860,7 +9877,7 @@ public class SettingsActivity extends AppCompatActivity {
         toggle("row_replay_sound", "Sound in videos", "Mixes the game's sounds into saved videos", "audio");
         toggle("row_replay_credit", "Credit on videos", "A small tag with the game's name and version in the corner", "watermark logo");
 
-        page(P_SAVE, "Save and reset", "disk", false, "Keep setups you like, send them to friends, or start over.");
+        page(P_SAVE, "Save and reset", "c_disk", false, "Keep setups you like, send them to friends, or start over.");
         block("Saved setups");
         for (int slot = 1; slot <= PROFILE_COUNT; slot++) {
             final int which = slot;
@@ -8870,7 +9887,7 @@ public class SettingsActivity extends AppCompatActivity {
             spec.keyOn = new boolean[] {false, true, false};
         }
         block("Reset");
-        action("button_reset_all", "Reset all settings", "Your scores, items and saved setups are kept", "default restore factory start over undo").icon("hotflame");
+        action("button_reset_all", "Reset all settings", "Your scores, items and saved setups are kept", "default restore factory start over undo").icon("c_reset");
         choice("row_reset_to", "Reset goes back to", "First picks", "default", "First picks", "Standard", "My setup");
         action("button_keep_reset", "Use my settings now as My setup", "Reset will bring back exactly how the game is right now", "default");
         toggle("row_reset_keep_graphics", "Keep graphics when resetting", "Leaves enhanced graphics, looks and menu blur alone", "");
@@ -8887,16 +9904,16 @@ public class SettingsActivity extends AppCompatActivity {
 
         buildAboutPage();
 
-        page(P_CLASSIC, "Classic values", "moon", true, "What Classic feel sets, next to your own values. Change any of them here too.");
-        page(P_CHANGED, "What you changed", "tools", false, "Only the settings that are different from how the game came. Tap a curved arrow to put one back.");
+        page(P_CLASSIC, "Classic values", "c_classic", true, "What Classic feel sets, next to your own values. Change any of them here too.");
+        page(P_CHANGED, "What you changed", "c_tools", false, "Only the settings that are different from how the game came. Tap a curved arrow to put one back.");
         block(null);
         action("button_reset_all_quick", "Put everything back", "Goes back to your first picks", "reset all default");
     }
 
     private void buildAboutPage() {
-        page(P_ABOUT, "Help", "help", false, null);
+        page(P_ABOUT, "Help", "c_help", false, null);
         block(null);
-        info("about_header", APP_NAME, "Made by " + MADE_BY).icon("bird");
+        info("about_header", APP_NAME, "Made by " + MADE_BY).icon("c_bird");
         action("about_update", "Check for updates", "You have version " + appVersion(this), "new version download latest");
         block("Something wrong?");
         action("about_report", "Report a bug", "Opens the issues page. Attach your activity log if you can", "help problem crash broken contact support");
@@ -8940,6 +9957,7 @@ public class SettingsActivity extends AppCompatActivity {
             announce("High score reset", null, null);
         }));
         row("button_classic_feel").go(() -> applyBulkChange(this::applyClassicFeel, "Classic feel is on"));
+        row("button_original_style").go(() -> applyBulkChange(this::applyOriginal, "It's just the 2013 game now"));
         row("button_standard_feel").go(() -> applyBulkChange(this::applyStandardFeel, "Standard feel is on"));
         row("button_classic_list").go(() -> openPage(P_CLASSIC, 1, null));
         row("button_reset_graphics").go(() -> applyBulkChange(() -> applyLook(lookValues(0)), "Graphics reset"));
@@ -8959,6 +9977,8 @@ public class SettingsActivity extends AppCompatActivity {
         row("button_board_rules").go(this::showScoreRules);
         row("button_board_bio").go(this::showBioDialog);
         row("button_board_handle").go(this::showHandleDialog);
+        row("privacy_declined").go(() -> Leaderboard.forgetDeclined(this, this::runOnUiThread, (count, error) -> announce(error != null ? error : count == 0 ? "Nobody is waiting on that" : count == 1 ? "1 player can ask again" : count + " players can ask again", null, null)));
+        row("privacy_friends").go(() -> confirm("Remove all friends?", "Your list will be empty. To be friends again, someone has to send a new request.", "Remove", () -> Leaderboard.dropFriends(this, this::runOnUiThread, (count, error) -> announce(error != null ? error : count == 0 ? "You have no friends to remove" : "Your friends list is empty now", null, null))));
         row("button_board_name").go(this::showNameDialog);
         row("about_board_leave").go(() -> confirm("Delete your online profile?", "Your name, handle, score, Flight Coins and items are deleted from the server. This can't be undone. Your local high score is kept.", "Delete", this::leaveLeaderboard));
         row("about_update").go(this::checkUpdates);
@@ -9115,7 +10135,7 @@ public class SettingsActivity extends AppCompatActivity {
         if (specs.isEmpty()) return;
         String name = Leaderboard.name(prefs), handle = Leaderboard.handle(prefs), bio = Leaderboard.bio(prefs);
         row("button_board_name").say(name.isEmpty() ? "Not set. Tap to pick one" : Leaderboard.nameRefused(prefs) ? name + ". Not allowed, choose another" : Leaderboard.nameTaken(prefs) ? name + ". Taken, choose another" : name);
-        row("button_board_handle").say(name.isEmpty() ? "Choose a name first" : handle.isEmpty() ? "Not set. Tap to pick one" : "@" + handle + ". Friends can add you with it");
+        row("button_board_handle").say(name.isEmpty() ? "Choose a name first" : handle.isEmpty() ? "Not set. Tap to pick one" : "@" + handle + ". Yours for good. Tap to copy it");
         row("button_board_bio").say(name.isEmpty() ? "Choose a name first" : bio.isEmpty() ? "Other players see this on your profile" : bio);
         row("button_board_rules").say(leaderboardStatus());
     }
@@ -9234,7 +10254,7 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     private void showNameDialog() {
-        askText("Your name", "This is what people see. Letters, numbers, spaces and _.", Leaderboard.name(prefs), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_PERSON_NAME,
+        askText("Your name", "This is what people see. Letters, numbers, spaces and _. You can change it twice a week.", Leaderboard.name(prefs), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_PERSON_NAME,
                 Leaderboard.NAME_MAX, "Your name", (text, done) -> {
                     String name = Leaderboard.cleanName(text);
                     if (name.isEmpty()) done.done(null, "Use at least one letter or number");
@@ -9248,11 +10268,26 @@ public class SettingsActivity extends AppCompatActivity {
             return;
         }
         String current = Leaderboard.handle(prefs);
-        askText("Your @handle", "Only one player can have each handle, and friends type it to find you. You can change it once every 3 days.", current.isEmpty() ? Leaderboard.handleIdea(Leaderboard.name(prefs), 0) : current,
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_PERSON_NAME, Leaderboard.HANDLE_MAX + 1, "yourhandle", (text, done) -> {
-                    String wanted = Leaderboard.cleanHandle(text), problem = Leaderboard.handleProblem(wanted);
-                    if (problem != null) done.done(null, problem);
-                    else Leaderboard.setHandle(this, wanted, this::runOnUiThread, (status, error) -> done.done("You're @" + status + " now", error));
+        if (!current.isEmpty()) {
+            copyText("@" + current);
+            return;
+        }
+        askText("Your @handle", "Friends type this to add you, and only one player can have it. Choose well: you can never change it.", Leaderboard.handleIdea(Leaderboard.name(prefs), 0),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_PERSON_NAME, Leaderboard.HANDLE_MAX + 1, "yourhandle", new Submit() {
+                    private String sure = "";
+
+                    @Override
+                    public void send(String text, Leaderboard.Callback<String> done) {
+                        String wanted = Leaderboard.cleanHandle(text), problem = Leaderboard.handleProblem(wanted);
+                        if (problem != null) {
+                            done.done(null, problem);
+                        } else if (!wanted.equals(sure)) {
+                            sure = wanted;
+                            done.done(null, "@" + wanted + " is yours for good. Tap Save again if you're sure");
+                        } else {
+                            Leaderboard.setHandle(SettingsActivity.this, wanted, SettingsActivity.this::runOnUiThread, (status, error) -> done.done("You're @" + status + " now", error));
+                        }
+                    }
                 });
     }
 
@@ -9392,13 +10427,14 @@ public class SettingsActivity extends AppCompatActivity {
 
     private void buildServerPage() {
         block("Right now");
-        info("server_now", "Connected to", "").icon("server").words("server connection status firebase");
-        action("server_test", "Check the connection", "Sees if the server answers", "test ping online status");
-        Check mineOnly = Leaderboard::ownServer;
+        info("server_now", "Connected to", "").icon("c_server").words("server connection status firebase");
+        action("server_test", "Check the connection", "Sees if the server answers", "test ping online status").need(null, () -> !Leaderboard.onDevice());
+        Check mineOnly = () -> Leaderboard.ownServer() && !Leaderboard.onDevice();
         action("server_share", "Invite friends", "Sends a code that puts them on this server", "share code link").need(null, mineOnly);
         action("server_edit", "Change this server", "Its address, key or checker", "edit").need(null, mineOnly);
-        action("server_back", "Back to the official server", "Your official name, coins and items are waiting there", "default leave").need(null, mineOnly);
+        action("server_back", "Back to the official server", "Your official name, coins and items are waiting there", "default leave").need(null, Leaderboard::ownServer);
         block("Use another server");
+        action("server_device", "Just this device", "No server and no internet needed. Coins, challenges, the shop and records stay on this device, starting with a copy of what you have now", "offline local alone without internet private no server").need(null, () -> !Leaderboard.onDevice());
         action("server_join", "Join a friend's server", "Paste the code they sent you", "code paste private");
         action("server_new", "Set up my own", "Free with Firebase, in about 15 minutes. Only you and your friends play on it", "firebase host private database create");
         action("server_guide", "Read the guide", "Every step, with the files you need", "help how firebase github");
@@ -9413,6 +10449,7 @@ public class SettingsActivity extends AppCompatActivity {
     private String serverLine() {
         Leaderboard.Server server = Leaderboard.own();
         if (server == null) return "The official server. Nothing to set up";
+        if (Leaderboard.onDevice()) return "Just this device. Nothing is sent anywhere";
         return "Your own server: " + server.host() + (server.open ? ". Score checking is off" : ". Needs its own checker");
     }
 
@@ -9433,7 +10470,7 @@ public class SettingsActivity extends AppCompatActivity {
 
     private String serverNote() {
         Leaderboard.Server server = Leaderboard.own();
-        return server == null ? HOME_NOTES[P_SERVER] : "Yours: " + server.host();
+        return server == null ? HOME_NOTES[P_SERVER] : Leaderboard.onDevice() ? "Just this device" : "Yours: " + server.host();
     }
 
     private void bindServer() {
@@ -9461,6 +10498,11 @@ public class SettingsActivity extends AppCompatActivity {
                 announce("No app can share text on this device", null, null);
             }
         });
+        row("server_device").go(() -> confirm("Play on just this device?", "You start with a copy of your coins and items. There are no other players, but challenges, the shop, your records and computer birds all work. Everything online is kept for when you go back. The game restarts now.", "Switch", () -> {
+            flushSave();
+            announce("Moving your things here...", null, null);
+            Leaderboard.moveHere(this, true, root::post, (done, error) -> restartGame());
+        }));
         row("server_edit").go(() -> askServer(Leaderboard.own()));
         row("server_new").go(() -> askServer(null));
         row("server_back").go(() -> confirm("Back to the official server?", "Your name, coins and items there are just as you left them. What you have on this server stays here for next time.", "Switch", () -> switchServer(null)));
@@ -9531,6 +10573,10 @@ public class SettingsActivity extends AppCompatActivity {
     private void switchServer(Leaderboard.Server server) {
         flushSave();
         Leaderboard.useServer(this, server);
+        restartGame();
+    }
+
+    private void restartGame() {
         GameView.forgetServer();
         Intent again = new Intent(this, MainActivity.class);
         again.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
@@ -9703,6 +10749,13 @@ public class SettingsActivity extends AppCompatActivity {
             if (now != null && !now.equals(setting.defaultObject())) changed++;
         }
         return changed;
+    }
+
+    private void copyText(String text) {
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clipboard == null) return;
+        clipboard.setPrimaryClip(ClipData.newPlainText("Flappy Bird", text));
+        announce("Copied " + text, null, null);
     }
 
     private void copyAppInfo() {
@@ -9893,7 +10946,7 @@ public class SettingsActivity extends AppCompatActivity {
         toggle(PREF_SHOW_GET_READY, DEFAULT_SHOW_GET_READY, row("row_show_get_ready")).randomizable = false;
         toggle(PREF_SHOW_TAP_GUIDE, DEFAULT_SHOW_TAP_GUIDE, row("row_show_tap_guide")).randomizable = false;
         toggle(PREF_SHOW_SCORE, DEFAULT_SHOW_SCORE, row("row_show_score")).randomizable = false;
-        toggle(PREF_HOME_BUTTON, false, row("row_home_button"));
+        toggle(PREF_HOME_BUTTON, !first(FIRST_ORIGINAL), row("row_home_button"));
         toggle(PREF_SCENERY, false, row("row_scenery"));
         toggle(PREF_SCENERY_MAPS, false, row("row_scenery_maps"));
         toggle(PREF_EXTRA_SOUNDS, true, row("row_extra_sounds"));
@@ -9965,6 +11018,9 @@ public class SettingsActivity extends AppCompatActivity {
         lightQuality.note = "used in the game";
         lightMenus.note = "used in the game";
         ToggleSetting dailyChallenges = toggle(PREF_DAILY_CHALLENGES, DEFAULT_DAILY_CHALLENGES, row("row_daily_challenges"));
+        ToggleSetting showUnlocks = toggle(PREF_SHOW_UNLOCKS, !first(FIRST_ORIGINAL), row("row_show_unlocks"));
+        showUnlocks.note = "used in the game";
+        showUnlocks.randomizable = false;
         dailyChallenges.note = "used in the game";
         dailyChallenges.randomizable = false;
         ToggleSetting showStatus = toggle(PREF_BOARD_SHOW_STATUS, DEFAULT_BOARD_SHOW_STATUS, row("row_board_show_status"));
@@ -9973,7 +11029,7 @@ public class SettingsActivity extends AppCompatActivity {
         ToggleSetting boardStyles = toggle(PREF_BOARD_STYLES, DEFAULT_BOARD_STYLES, row("row_board_styles"));
         boardStyles.note = "used in the game";
         boardStyles.randomizable = false;
-        for (String[] shown : new String[][] {{PREF_PROFILE_DEVICE, "row_profile_device"}, {PREF_PROFILE_ANDROID, "row_profile_android"}, {PREF_PROFILE_SEEN, "row_profile_seen"}}) {
+        for (String[] shown : PRIVACY_ROWS) {
             ToggleSetting part = toggle(shown[0], true, row(shown[1]));
             part.note = "used on your profile";
             part.randomizable = false;
@@ -10463,6 +11519,23 @@ public class SettingsActivity extends AppCompatActivity {
                 + ", settings button " + (first(FIRST_NO_ICON) ? "hidden" : "shown");
     }
 
+    private void hideExtras() {
+        setFlag(PREF_SHOW_COINS, false);
+        setFlag(PREF_SHOW_VERSUS, false);
+        setFlag(PREF_EXTRA_SOUNDS, false);
+        setFlag(PREF_BOARD_STYLES, false);
+        setFlag(PREF_SHOW_UNLOCKS, false);
+        setFlag(PREF_HOME_BUTTON, false);
+    }
+
+    private void applyOriginal() {
+        applyClassicFeel();
+        hideExtras();
+        setFlag(PREF_SCENERY, false);
+        setFlag(PREF_SCENERY_MAPS, false);
+        setFlag(PREF_LIGHTS, false);
+    }
+
     private void applyReset() {
         int target = resetTarget();
         boolean graphics = flag(PREF_RESET_KEEP_GRAPHICS), controls = flag(PREF_RESET_KEEP_CONTROLS);
@@ -10472,19 +11545,14 @@ public class SettingsActivity extends AppCompatActivity {
             boolean looks = key.equals(PREF_LIGHTS) || key.startsWith("pref_light_") || key.equals(PREF_MENU_BLUR);
             boolean hands = key.equals(PREF_SOUND_ENABLED) || key.equals(PREF_SOUND_VOLUME) || key.equals(PREF_WEATHER_VOLUME) || key.startsWith("pref_haptic_")
                     || key.equals(PREF_KEYBOARD_ENABLED) || key.equals(PREF_RIGHT_CLICK_PAUSES) || key.equals(PREF_HIDE_CURSOR) || setting instanceof KeySetting;
-            if (looks && graphics || hands && controls) kept.put(key, setting.capture());
+            if (looks && graphics || hands && controls || key.startsWith("pref_profile_")) kept.put(key, setting.capture());
             setting.reset();
         }
         if (target == RESET_MINE) {
             readAll(profile(RESET_SLOT).getAll());
         } else if (target == RESET_FIRST && first(FIRST_KEPT)) {
             if (first(FIRST_CLASSIC)) for (Object[] entry : CLASSIC_VALUES) setClassicValue((String) entry[1], entry[2]);
-            if (first(FIRST_ORIGINAL)) {
-                setFlag(PREF_SHOW_COINS, false);
-                setFlag(PREF_SHOW_VERSUS, false);
-                setFlag(PREF_EXTRA_SOUNDS, false);
-                setFlag(PREF_BOARD_STYLES, false);
-            }
+            if (first(FIRST_ORIGINAL)) hideExtras();
             setFlag(PREF_MENU_BLUR, first(FIRST_BLUR));
             setFlag(PREF_SCENERY, first(FIRST_SCENE));
             setFlag(PREF_SCENERY_MAPS, first(FIRST_SCENE));
@@ -10606,6 +11674,7 @@ public class SettingsActivity extends AppCompatActivity {
                 || key.equals(PREF_WEATHER_VOLUME) || key.equals(PREF_SHOW_FPS) || key.equals(PREF_MENU_BLUR) || key.equals(PREF_LIGHTS) || key.startsWith("pref_light_") || key.equals(PREF_SHOW_HITBOXES)
                 || key.equals(PREF_CLASSIC_MENU_ENABLED) || key.equals(PREF_HOME_BUTTON) || key.equals(PREF_KEYBOARD_ENABLED)
                 || key.equals(PREF_RIGHT_CLICK_PAUSES) || key.equals(PREF_HIDE_CURSOR) || key.startsWith("pref_replay_")
+                || key.equals(PREF_SHOW_COINS) || key.equals(PREF_SHOW_VERSUS) || key.equals(PREF_EXTRA_SOUNDS) || key.equals(PREF_BOARD_STYLES) || key.equals(PREF_SHOW_UNLOCKS)
                 || setting instanceof KeySetting;
     }
 
@@ -11033,7 +12102,12 @@ public class SettingsActivity extends AppCompatActivity {
             announce("Slot " + slot + " is empty", null, null);
             return;
         }
-        applyBulkChange(() -> readAll(stored), "Slot " + slot + " loaded");
+        applyBulkChange(() -> {
+            Map<String, Object> kept = new HashMap<>();
+            for (Setting setting : settings) if (setting.key.startsWith("pref_profile_")) kept.put(setting.key, setting.capture());
+            readAll(stored);
+            restore(kept);
+        }, "Slot " + slot + " loaded");
     }
 
     private void onClearSlot(final int slot) {
@@ -11350,7 +12424,7 @@ public class SettingsActivity extends AppCompatActivity {
         try {
             Map<String, Object> merged = snapshot();
             Map<String, Object> mine = new HashMap<>();
-            for (String key : new String[] {PREF_PROFILE_DEVICE, PREF_PROFILE_ANDROID, PREF_PROFILE_SEEN}) mine.put(key, merged.get(key));
+            for (String[] shown : PRIVACY_ROWS) mine.put(shown[0], merged.get(shown[0]));
             merged.putAll(parsed.values);
             if (!fromEditor) merged.putAll(mine);
             readAll(merged);
@@ -12354,7 +13428,7 @@ public class SettingsActivity extends AppCompatActivity {
         int scene;
         private WorldLight light;
         private boolean inkLit, litFirst = true;
-        private float litWet, litStorm, litScroll, litGround, litBackX, litGroundX, gaze, gazeSpeed, litDrift, litPile;
+        private float litWet, litStorm, litScroll, litGround, litBackX, litGroundX, gaze, gazeSpeed, litDrift, litPile, litSnow;
         private final SnowField snowField = new SnowField();
         private final PreviewPipe[] shownPipes = new PreviewPipe[LightScene.PIPES];
         private final float[] litBolts = new float[LightScene.BOLTS * 4];
@@ -12650,16 +13724,19 @@ public class SettingsActivity extends AppCompatActivity {
             litFirst = false;
             litWet += ((falling == 1 || falling == WEATHER_STORM ? 1f : 0f) - litWet) * ease;
             litStorm += ((falling == WEATHER_STORM ? 1f : 0f) - litStorm) * ease;
-            to.wet = litWet < 0.02f ? 0f : litWet;
-            to.storm = litStorm < 0.02f ? 0f : litStorm;
-            to.snow = falling == WEATHER_SNOW ? 1f : 0f;
+            litSnow += ((falling == WEATHER_SNOW && litWet < 0.08f ? 1f : 0f) - litSnow) * ease;
+            to.wet = Math.max(0f, (litWet - 0.015f) / 0.985f);
+            to.storm = Math.max(0f, (litStorm - 0.015f) / 0.985f);
+            to.snow = litSnow > 0.015f && litWet < 0.08f ? 1f : 0f;
+            to.falling = litSnow;
             to.wind = -0.10f - 0.13f * to.storm - 0.03f * (float) Math.sin(to.time * 0.7f);
             to.heavy = false;
+            to.pour = 0f;
             to.drift = litDrift;
             to.weather(step);
             litDrift = to.drift;
             litPile = Math.max(0f, Math.min(1f, litPile + (falling == WEATHER_SNOW ? step / 14f : -step / 2f)));
-            to.pile = litPile < 0.01f ? 0f : 0.10f + 0.90f * litPile;
+            to.pile = litPile < 0.002f ? 0f : 0.10f * Math.min(1f, litPile * 20f) + 0.90f * litPile;
             if (to.pile > 0f || to.snow > 0f) {
                 snowField.begin(step, to.unit, width, groundTop, litGround, to.pile, to.snow > 0f);
                 for (int i = 0; i < pipes.size(); i++) {
@@ -12698,7 +13775,7 @@ public class SettingsActivity extends AppCompatActivity {
                 to.nightArt = false;
                 to.plainArt = sourceDay;
                 to.plainOther = sourceNight;
-                to.cycle(lightLook, skyShare, falling == WEATHER_SNOW, flip < 0f, !turning);
+                to.cycle(lightLook, skyShare, litSnow, flip < 0f, !turning);
             } else {
                 boolean moon = sun > 0.25f;
                 to.style = -1;
@@ -12707,7 +13784,7 @@ public class SettingsActivity extends AppCompatActivity {
                 to.nightArt = moon;
                 to.plainArt = moon ? sourceNight : sourceDay;
                 to.dim = moon ? 1f : 0f;
-                to.tone(lightLook, moon, moon ? 1f : 0f, 1f, falling == WEATHER_SNOW, flip < 0f, null, null, null);
+                to.tone(lightLook, moon, moon ? 1f : 0f, 1f, litSnow, flip < 0f, null, null, null);
                 to.still();
             }
             to.hitX = to.birdX;
@@ -12723,7 +13800,7 @@ public class SettingsActivity extends AppCompatActivity {
             LightScene tone = new LightScene();
             boolean wild = look == 6;
             tone.storm = wild ? 1f : 0f;
-            tone.tone(dress, false, 0f, 1f, false, false, null, null, null);
+            tone.tone(dress, false, 0f, 1f, 0f, false, null, null, null);
             Bitmap raw = Bitmap.createBitmap(wide, tall, Bitmap.Config.ARGB_8888);
             Canvas to = new Canvas(raw);
             Paint paint = new Paint();
@@ -14325,6 +15402,204 @@ public class SettingsActivity extends AppCompatActivity {
     }
 }
 
+final class Cards {
+    private static final int SIDE = 26, INK = 0xFF543847, WHITE = 0xFFFAFAFA, SHADE = 0xFFEBEBEB, LIP = 0xFFD6BE9B, SALMON = 0xFFFC7858, GREEN = 0xFF00A848, YELLOW = 0xFFFCB800, BLUE = 0xFF3F8FD8, PURPLE = 0xFF8A5FD0;
+    private static final int[] CORNER = {4, 2, 1, 1};
+    private static final HashMap<String, Bitmap> MADE = new HashMap<>();
+    private static final Object[][] KEYS = {
+            {"c_sound", GREEN, "......##........", "....####....#...", ".#######..#..#..", "########...#..#.", "########...#..#.", "########...#..#.", "########...#..#.", ".#######..#..#..", "....####....#...", "......##........"},
+            {"c_lock", SALMON, "...####...", "..######..", ".###..###.", ".##....##.", ".##....##.", "##########", "##########", "####..####", "####..####", "#####.####", "##########", "##########"},
+            {"c_server", BLUE, "##############", "#ww#w########w", "##############", "..............", "##############", "#ww#w########w", "##############", "..............", "##############", "#ww#w########w", "##############"},
+            {"c_disk", SALMON, "############.", "###wwwww####.", "###www#w#####", "###wwwww#####", "#############", "#############", "##wwwwwwwww##", "##w#######w##", "##wwwwwwwww##", "##w#####www##", "##wwwwwwwww##", "#############"},
+            {"c_help", YELLOW, "..######..", ".########.", "###....###", "###....###", ".......###", "......###.", "....###...", "....###...", "..........", "....###...", "....###..."},
+            {"c_tools", GREEN, "...###........", "####w#########", "...###........", "..............", "........###...", "#########w####", "........###...", "..............", ".###..........", "##w###########", ".###.........."},
+            {"c_new", GREEN, ".....####.....", ".....####.....", ".....####.....", ".....####.....", "..##########..", "...########...", "....######....", ".....####.....", "......##......", "..............", "##############", "##############"},
+            {"c_at", SALMON, "...######...", ".##......##.", ".#........#.", "#...####...#", "#..##..#...#", "#..#...#...#", "#..#...#...#", "#..##..#..#.", "#...##.###..", ".#..........", ".##......##.", "...######..."},
+            {"c_note", PURPLE, ".........##.", "........####", ".......#####", "......#####.", ".....#####..", "....#####...", "...#####....", "..#####.....", ".#####......", "####........", "##..........", "............"},
+            {"c_reset", YELLOW, "...######.##", "..#########.", ".###...####.", "###...#####.", "##..........", "##..........", "##........##", "###......###", ".###....###.", "..########..", "...######..."}};
+
+    private static final String[] MEDAL = {
+            ".kkkkkkkkkkkk.",
+            ".ksswwwwwwssk.",
+            ".ksswwwwwwssk.",
+            ".krrwwwwwwrrk.",
+            "..krrwwwwrrk..",
+            "...kkkkkkkk...",
+            "..kkllllllkk..",
+            ".kllggggggddk.",
+            ".klggllllggdk.",
+            "klggllggddggdk",
+            "klggllggddggdk",
+            "klggllggddggdk",
+            "klggllggddggdk",
+            ".klggddddggdk.",
+            ".kddggggggddk.",
+            "..kkddddddkk..",
+            "....kkkkkk...."};
+
+    private static int[] medal() {
+        int wide = MEDAL[0].length();
+        int[] out = new int[wide * MEDAL.length];
+        for (int i = 0; i < out.length; i++) {
+            char dot = MEDAL[i / wide].charAt(i % wide);
+            out[i] = dot == 'k' ? INK : dot == 's' ? SALMON : dot == 'r' ? 0xFFD0503C : dot == 'w' ? WHITE : dot == 'l' ? 0xFFFFEC9C : dot == 'g' ? 0xFFF8C038 : dot == 'd' ? 0xFFC8841C : 0;
+        }
+        return out;
+    }
+
+    private Cards() {
+    }
+
+    static Bitmap get(Context context, String name) {
+        if (MADE.isEmpty()) make(context);
+        return MADE.get(name);
+    }
+
+    private static Bitmap[] cut(Bitmap from, int[][] places) {
+        Bitmap[] parts = new Bitmap[places.length];
+        for (int i = 0; i < parts.length; i++) parts[i] = Bitmap.createBitmap(from, places[i][0], places[i][1], places[i][2], places[i][3]);
+        return parts;
+    }
+
+    private static int[] halved(Bitmap art, int[] size) {
+        int wide = art.getWidth(), tall = art.getHeight(), step = 2;
+        int[] all = new int[wide * tall], out = new int[(wide / step) * (tall / step)];
+        art.getPixels(all, 0, wide, 0, 0, wide, tall);
+        for (int y = 0; y < tall / step; y++) for (int x = 0; x < wide / step; x++) out[y * (wide / step) + x] = all[y * step * wide + x * step];
+        size[0] = wide / step;
+        size[1] = tall / step;
+        return out;
+    }
+
+    private static void make(Context context) {
+        for (Object[] key : KEYS) MADE.put((String) key[0], key(key));
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inScaled = false;
+        try {
+            Bitmap atlas = BitmapFactory.decodeResource(context.getResources(), R.drawable.atlas, options);
+            if (atlas == null) return;
+            Bitmap[] parts = cut(atlas, new int[][] {{0, 0, 288, 512}, {292, 0, 288, 512}, {242, 564, 48, 48}, {628, 244, 24, 36}});
+            atlas.recycle();
+            int[][] size = new int[10][2], art = new int[10][];
+            for (int i = 0; i < 4; i++) art[i] = halved(parts[i], size[i]);
+            int[] ids = {R.drawable.yellowbird_midflap, R.drawable.bluebird_midflap, R.drawable.redbird_midflap, R.drawable.pipe_green, R.drawable.number_1, R.drawable.number_2};
+            for (int i = 0; i < ids.length; i++) art[i + 4] = halved(BitmapFactory.decodeResource(context.getResources(), ids[i], options), size[i + 4]);
+            int[] day = art[0], night = art[1], card;
+            card = sky(day, 8, 152);
+            put(card, art[4], size[4], 5, 7, 1, 1f);
+            keep("c_bird", card);
+            card = sky(day, 100, 157);
+            int[] late = sky(night, 100, 157);
+            for (int y = 0; y < SIDE; y++) for (int x = 0; x < SIDE; x++) if (x + y > SIDE) card[y * SIDE + x] = late[y * SIDE + x];
+            keep("c_sky", card);
+            card = sky(day, 60, 150);
+            put(card, art[7], size[7], 7, 9, 1, 1f);
+            keep("c_pipe", card);
+            card = sky(day, 20, 150);
+            put(card, art[4], size[4], 4, 9, 1, 1f);
+            glow(card);
+            keep("c_light", card);
+            card = sky(day, 20, 140);
+            put(card, art[9], size[9], 2, 4, 1, 1f);
+            put(card, art[8], size[8], 15, 4, 1, 1f);
+            keep("c_screen", card);
+            card = sky(day, 90, 150);
+            int[][] dots = {{3, 19}, {5, 14}, {8, 10}};
+            for (int[] dot : dots) for (int k = 0; k < 4; k++) card[(dot[1] + k / 2) * SIDE + dot[0] + k % 2] = SALMON;
+            put(card, art[4], size[4], 8, 3, 1, 1f);
+            keep("c_feel", card);
+            card = new int[SIDE * SIDE];
+            Arrays.fill(card, 0xFF6CC4CC);
+            put(card, medal(), new int[] {MEDAL[0].length(), MEDAL.length}, (SIDE - MEDAL[0].length()) / 2, (SIDE - MEDAL.length) / 2, 1, 1f);
+            keep("c_medal", card);
+            card = sky(day, 60, 150);
+            put(card, art[7], size[7], 1, 2, 1, 1f);
+            put(card, art[4], size[4], 5, 7, 1, 0.8f);
+            keep("c_fun", card);
+            card = sky(day, 100, 146);
+            put(card, art[3], size[3], 7, 4, 1, 1f);
+            keep("c_tap", card);
+            card = new int[SIDE * SIDE];
+            Arrays.fill(card, 0xFFF4E0A8);
+            put(card, art[6], size[6], -4, 3, 2, 1f);
+            keep("c_person", card);
+            card = sky(day, 100, 150);
+            put(card, art[5], size[5], 8, 12, 1, 1f);
+            put(card, art[4], size[4], 2, 3, 1, 1f);
+            keep("c_online", card);
+            card = sky(day, 8, 150);
+            put(card, art[4], size[4], 5, 7, 1, 1f);
+            for (int y = 1; y < 4; y++) for (int x = 0; x < SIDE; x++) {
+                int ink = y == 2 && x % 4 > 1 ? WHITE : INK;
+                card[y * SIDE + x] = card[(SIDE - 1 - y) * SIDE + x] = ink;
+            }
+            keep("c_film", card);
+            card = sky(day, 40, 150);
+            for (int y = 19; y < SIDE; y++) for (int x = 0; x < SIDE; x++) card[y * SIDE + x] = y == 19 ? INK : y == 20 ? 0xFFE4FC94 : y < 23 ? ((x + y) / 3 % 2 == 0 ? 0xFF9CE65C : 0xFF74BF2E) : 0xFFDED895;
+            put(card, art[4], size[4], 5, 4, 1, 1f);
+            keep("c_classic", card);
+        } catch (RuntimeException | OutOfMemoryError ignored) {
+        }
+    }
+
+    private static int[] sky(int[] from, int left, int top) {
+        int[] card = new int[SIDE * SIDE];
+        for (int y = 0; y < SIDE; y++) for (int x = 0; x < SIDE; x++) card[y * SIDE + x] = from[(top + y) * 144 + (left + x) % 144] | 0xFF000000;
+        return card;
+    }
+
+    private static void put(int[] card, int[] art, int[] size, int left, int top, int zoom, float share) {
+        for (int y = 0; y < size[1] * zoom; y++) {
+            for (int x = 0; x < size[0] * zoom; x++) {
+                int color = art[y / zoom * size[0] + x / zoom], toX = left + x, toY = top + y;
+                if (color >>> 24 < 128 || toX < 0 || toY < 0 || toX >= SIDE || toY >= SIDE) continue;
+                card[toY * SIDE + toX] = Flap.mix(card[toY * SIDE + toX], color | 0xFF000000, share);
+            }
+        }
+    }
+
+    private static void glow(int[] card) {
+        for (int y = 0; y < SIDE; y++) {
+            for (int x = 13; x < SIDE; x++) {
+                float far = (float) Math.hypot(x - 20, y - 6), lit = Math.max(0f, 1f - far / 15f);
+                int color = Flap.mix(card[y * SIDE + x], 0xFF3A2456, 0.42f);
+                color = Flap.mix(color, 0xFFFFB24A, lit * lit * 0.95f);
+                card[y * SIDE + x] = x == 13 ? WHITE : far < 3.6f ? 0xFFFFF6D0 : color;
+            }
+        }
+    }
+
+    private static Bitmap key(Object[] art) {
+        int[] card = new int[SIDE * SIDE];
+        for (int i = 0; i < card.length; i++) card[i] = i / SIDE < SIDE / 2 ? WHITE : SHADE;
+        int tall = art.length - 2, wide = ((String) art[2]).length(), left = (SIDE - wide) / 2, top = (SIDE - tall) / 2;
+        for (int y = 0; y < tall; y++) {
+            for (int x = 0; x < wide; x++) {
+                char ink = ((String) art[y + 2]).charAt(x);
+                if (ink != '.') card[(top + y) * SIDE + left + x] = ink == '#' ? (Integer) art[1] : 0xFFFFFFFF;
+            }
+        }
+        return frame(card, true);
+    }
+
+    private static void keep(String name, int[] card) {
+        MADE.put(name, frame(card, false));
+    }
+
+    private static Bitmap frame(int[] card, boolean raised) {
+        for (int y = 0; y < SIDE; y++) {
+            int edge = Math.min(y, SIDE - 1 - y), inset = edge < 4 ? CORNER[edge] : 0, inner = edge == 0 ? SIDE : edge < 5 ? Math.max(CORNER[edge - 1], inset + 1) : 1;
+            for (int x = 0; x < SIDE; x++) {
+                int side = Math.min(x, SIDE - 1 - x);
+                if (side < inset) card[y * SIDE + x] = 0;
+                else if (side < inner) card[y * SIDE + x] = INK;
+                else if (raised && (y == SIDE - 2 || y > SIDE - 5 && side <= inner)) card[y * SIDE + x] = LIP;
+            }
+        }
+        return Bitmap.createBitmap(card, SIDE, SIDE, Bitmap.Config.ARGB_8888);
+    }
+}
+
 final class Flap {
     static final int SAND = 0xFFDED895, EDGE = 0xFFF8F0B0, CARD = 0xFFFAF4DA, LINE = 0xFFE9E0B8, INK = 0xFF543847, SOFT = 0xFF806A58, FAINT = 0xFFB0A07A,
             ORANGE = 0xFFFC7858, RUST = 0xFFD0532F, GOLD = 0xFFFFC632, PALE_GOLD = 0xFFFFE68A, DEEP_GOLD = 0xFFF09A12, GOLD_INK = 0xFF6A3A00,
@@ -14359,6 +15634,7 @@ final class Flap {
             {"smaller", ".........", "..o...o..", "..oo.oo..", "...ooo...", "....o....", "...ooo...", "..oo.oo..", "..o...o.."},
             {"fold", "....oo....", "...oooo...", "..oo..oo..", ".oo....oo.", "oo......oo"},
             {"unfold", "oo......oo", ".oo....oo.", "..oo..oo..", "...oooo...", "....oo...."},
+            {"lock", "...oooo...", "..oyyyyo..", ".oyo..oyo.", ".oyo..oyo.", "oooooooooo", "obbbbbbbBo", "obbboobbBo", "obbboobbBo", "obBbbbbBBo", "oooooooooo"},
             {"link", ".oooo.....", "oo..oo....", "o....oooo.", "oo..oo..oo", ".oooo....o", "....oo..oo", ".....oooo."},
             {"clock", "...oooo...", ".oo....oo.", ".o..o...o.", "o...o....o", "o...o....o", "o...oooo.o", "o........o", ".o......o.", ".oo....oo.", "...oooo..."}
     };
@@ -14408,6 +15684,16 @@ final class Flap {
         return 1f - left * left * left;
     }
 
+    private static Context app;
+
+    static void meet(Context context) {
+        app = context.getApplicationContext() == null ? context : context.getApplicationContext();
+    }
+
+    static int cell(String name, float room, float usual) {
+        return Math.max(1, name != null && name.startsWith("c_") ? Math.round(room / 26f) : Math.round(usual));
+    }
+
     static Bitmap icon(String name, int color, int cell) {
         String key = name + '|' + color + '|' + cell;
         Bitmap ready = ICONS.get(key);
@@ -14424,6 +15710,7 @@ final class Flap {
             for (int y = 0; y < tall; y++) for (int x = 0; x < wide; x++) cells[y * wide + x] = art[y + 1].charAt(x) == '.' ? 0 : color;
             small = Pixels.make(cells, wide, tall);
         }
+        if (small == null && name.startsWith("c_") && app != null) small = Cards.get(app, name);
         if (small == null) small = Pixels.get(Pixels.index(name));
         if (small == null) return null;
         try {
@@ -14901,7 +16188,10 @@ final class Popup extends FrameLayout {
     private View back, first;
     private NestedScrollView scroller;
     private LinearLayout stack;
-    private boolean closing, stuck, busy;
+    private boolean closing, stuck, busy, begun;
+    private float open, typed, typedGoal;
+    private ValueAnimator opening, typing;
+    private int natural;
     private Runnable closed;
     private View.OnKeyListener listener;
     EditText field;
@@ -15036,6 +16326,8 @@ final class Popup extends FrameLayout {
         status.setTextColor(trouble ? Flap.RUST : Flap.SOFT);
         status.setVisibility(text == null || text.isEmpty() ? GONE : VISIBLE);
         if (!trouble || text == null || Flap.calm) return;
+        status.setAlpha(0f);
+        status.animate().alpha(1f).setDuration(160L).start();
         card.animate().cancel();
         card.setTranslationX(dp(9));
         card.animate().translationX(0f).setInterpolator(new OvershootInterpolator(6f)).setDuration(320L).start();
@@ -15070,27 +16362,95 @@ final class Popup extends FrameLayout {
         for (View view : shut) ((ViewGroup) view).setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         root.addView(this, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         setElevation(dp(16));
-        scrim.setAlpha(0f);
-        scrim.animate().alpha(1f).setDuration(160L).start();
-        card.setAlpha(0f);
-        card.setScaleX(0.9f);
-        card.setScaleY(0.9f);
-        card.setTranslationY(dp(18));
-        card.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).setInterpolator(new OvershootInterpolator(1.5f)).setDuration(Flap.calm ? 1L : 260L).start();
+        typed = typedGoal = lastTyped;
+        place();
+        postOnAnimation(() -> postOnAnimation(() -> {
+            if (closing) return;
+            begun = true;
+            swing(1f, Flap.calm ? 1L : 300L);
+        }));
         if (field != null && !SettingsActivity.bigScreen(getContext())) {
             field.requestFocus();
-            field.post(() -> {
+            field.postDelayed(() -> {
                 if (keyboard != null && open()) keyboard.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
-            });
+            }, 60L);
         } else if (first != null && !isInTouchMode()) {
             first.requestFocus();
         }
         return this;
     }
 
+    private static int lastTyped;
+
+    static boolean keyboard(FrameLayout root, int tall, int bars) {
+        boolean any = false;
+        lastTyped = Math.max(0, tall - bars);
+        for (int i = 0; i < root.getChildCount(); i++) {
+            View view = root.getChildAt(i);
+            if (!(view instanceof Popup)) continue;
+            any = true;
+            ((Popup) view).follow(lastTyped);
+        }
+        return any;
+    }
+
+    private void follow(int goal) {
+        if (goal == typedGoal) return;
+        typedGoal = goal;
+        if (typing != null) typing.cancel();
+        if (Flap.calm) {
+            typed = goal;
+            squeeze();
+            return;
+        }
+        final float from = typed;
+        typing = ValueAnimator.ofFloat(0f, 1f);
+        typing.setDuration(285L);
+        typing.setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f));
+        typing.addUpdateListener(step -> {
+            float share = (Float) step.getAnimatedValue();
+            typed = share >= 1f ? typedGoal : from + (typedGoal - from) * share;
+            squeeze();
+        });
+        typing.start();
+    }
+
+    private void squeeze() {
+        int room = Math.round(getHeight() - Math.max(typed, 0f)) - dp(24);
+        if (tall || natural > room || card.getHeight() < natural) requestLayout();
+        place();
+    }
+
+    private void swing(final float goal, long time) {
+        if (opening != null) opening.cancel();
+        final float from = open;
+        card.setLayerType(LAYER_TYPE_HARDWARE, null);
+        opening = ValueAnimator.ofFloat(0f, 1f);
+        opening.setDuration(time);
+        opening.setInterpolator(goal > 0f ? new PathInterpolator(0.16f, 1f, 0.3f, 1f) : new PathInterpolator(0.4f, 0f, 0.8f, 0.6f));
+        opening.addUpdateListener(step -> {
+            float share = (Float) step.getAnimatedValue();
+            open = share >= 1f ? goal : from + (goal - from) * share;
+            place();
+            if (open != goal) return;
+            card.setLayerType(LAYER_TYPE_NONE, null);
+            if (goal == 0f && getParent() != null) root.post(() -> root.removeView(this));
+        });
+        opening.start();
+    }
+
+    private void place() {
+        float show = begun ? Math.min(1f, open * (closing ? 1f : 1.6f)) : 0.01f, size = (closing ? 0.96f : 0.9f) + (closing ? 0.04f : 0.1f) * open;
+        scrim.setAlpha(begun ? Math.min(1f, open * 1.2f) : 0f);
+        card.setAlpha(show);
+        card.setScaleX(size);
+        card.setScaleY(size);
+        card.setTranslationY((1f - open) * dp(closing ? 10 : 26) - typed / 2f);
+    }
+
     @Override
     protected void onMeasure(int wideSpec, int tallSpec) {
-        int wide = MeasureSpec.getSize(wideSpec), high = MeasureSpec.getSize(tallSpec), most = high - dp(24);
+        int wide = MeasureSpec.getSize(wideSpec), high = MeasureSpec.getSize(tallSpec), most = Math.max(dp(150), high - Math.round(typed) - dp(24));
         FrameLayout.LayoutParams place = (FrameLayout.LayoutParams) card.getLayoutParams();
         int across = Math.min(wide - dp(28), dp(tall ? 620 : 440));
         place.width = across;
@@ -15107,6 +16467,7 @@ final class Popup extends FrameLayout {
                 at.height = 0;
                 card.measure(MeasureSpec.makeMeasureSpec(across, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
                 int rest = card.getMeasuredHeight();
+                natural = rest + stack.getMeasuredHeight();
                 at.height = Math.max(dp(40), Math.min(stack.getMeasuredHeight(), most - rest));
             }
         }
@@ -15141,9 +16502,11 @@ final class Popup extends FrameLayout {
         if (keyboard != null) keyboard.hideSoftInputFromWindow(getWindowToken(), 0);
         for (View view : shut) ((ViewGroup) view).setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         if (back != null && back.isShown()) back.requestFocus();
-        scrim.animate().alpha(0f).setDuration(140L).start();
-        card.animate().cancel();
-        card.animate().alpha(0f).scaleX(0.94f).scaleY(0.94f).setInterpolator(null).setDuration(Flap.calm ? 1L : 130L).withEndAction(() -> root.removeView(this)).start();
+        if (!begun) {
+            open = 0f;
+            begun = true;
+        }
+        swing(0f, Flap.calm ? 1L : 170L);
         if (closed != null) closed.run();
     }
 
