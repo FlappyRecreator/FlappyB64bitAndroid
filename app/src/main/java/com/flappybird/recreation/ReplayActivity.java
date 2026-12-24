@@ -203,6 +203,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
     private static final String VIDEO_NOT_KEPT = "There wasn't room to save it, or storage isn't available right now.";
 
     private VideoExporter exporter;
+    private InviteBanner inviteBanner;
     private PixelDialog exportDialog;
     private TextView exportText;
     private View exportBar;
@@ -256,6 +257,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         root = new FrameLayout(this);
         root.setBackgroundColor(PixelUi.SAND);
         setContentView(root);
+        inviteBanner = new InviteBanner(this, root);
         hideSystemBars();
         root.post(this::requestHighestRefreshRate);
         ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
@@ -379,6 +381,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
     }
 
     private void applyInsets() {
+        inviteBanner.placeBelow(systemBars.top);
         if (listScreen != null) listScreen.setPadding(systemBars.left, 0, systemBars.right, 0);
         if (listHead != null && listHead.getLayoutParams() != null) {
             banner.inset = systemBars.top;
@@ -596,7 +599,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
 
     static String modeName(GameView.Recording film) {
         return film.isClassic() ? "Classic"
-                : film.mode == SettingsActivity.FAIR_STANDARD ? "Standard"
+                : film.mode == SettingsActivity.FAIR_STANDARD ? "Alternative"
                 : "Custom settings";
     }
 
@@ -2142,12 +2145,14 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
     protected void onResume() {
         super.onResume();
         SettingsActivity.Leaderboard.setScreenOpen(this, true);
+        inviteBanner.resume();
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         SettingsActivity.Leaderboard.setScreenOpen(this, false);
+        inviteBanner.pause();
         if (playing) pause();
         showControls();
     }
@@ -2545,6 +2550,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         var cache = new File(getCacheDir(), "video");
         int score = film.score;
+        inviteBanner.setQuiet(true);
         exporter = new VideoExporter(this, GameView.filmPlaybackPrefs(film, plan.withSound, false), film, plan, cache, new VideoExporter.Listener() {
             @Override
             public void onProgress(float fraction, String stage) {
@@ -2620,6 +2626,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
 
     private void exportFinished(SavedVideo saved, String error) {
         exporter = null;
+        inviteBanner.setQuiet(false);
         lastPercent = -1;
         lastStage = null;
         if (isFinishing() || isDestroyed()) return;
@@ -2728,12 +2735,36 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         final int rawId;
         final double fromSec;
         double toSec = Double.MAX_VALUE;
-        final float volume;
+        private double[] times = new double[64];
+        private float[] levels = new float[64];
+        private int count, lastFound;
 
-        LoopSpan(int rawId, double from, float volume) {
+        LoopSpan(int rawId, double from) {
             this.rawId = rawId;
             this.fromSec = from;
-            this.volume = volume;
+            addLevel(from, 0f);
+        }
+
+        void addLevel(double atSec, float level) {
+            if (count > 1 && levels[count - 1] == level && levels[count - 2] == level) {
+                times[count - 1] = atSec;
+                return;
+            }
+            if (count == times.length) {
+                times = Arrays.copyOf(times, count * 2);
+                levels = Arrays.copyOf(levels, count * 2);
+            }
+            times[count] = atSec;
+            levels[count++] = level;
+        }
+
+        float levelAt(double atSec) {
+            if (lastFound >= count || times[lastFound] > atSec) lastFound = 0;
+            while (lastFound < count - 1 && times[lastFound + 1] <= atSec) lastFound++;
+            if (lastFound == count - 1 || atSec <= times[lastFound]) return levels[lastFound];
+            double length = times[lastFound + 1] - times[lastFound];
+            return levels[lastFound]
+                    + (levels[lastFound + 1] - levels[lastFound]) * (float) ((atSec - times[lastFound]) / length);
         }
     }
 
@@ -2748,13 +2779,16 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         }
 
         @Override
-        public void onLoop(int rawId, boolean playing, double atSec, float volume) {
+        public void onLoop(int rawId, double atSec, float volume) {
             LoopSpan current = openLoops.get(rawId);
-            if (playing && current == null) {
-                var span = new LoopSpan(rawId, atSec, volume);
-                openLoops.put(rawId, span);
-                loops.add(span);
-            } else if (!playing && current != null) {
+            if (current == null) {
+                if (volume <= 0f) return;
+                current = new LoopSpan(rawId, atSec);
+                openLoops.put(rawId, current);
+                loops.add(current);
+            }
+            current.addLevel(atSec, volume);
+            if (volume <= 0f) {
                 current.toSec = atSec;
                 openLoops.remove(rawId);
             }
@@ -2848,9 +2882,13 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
                 int from = (int) Math.max(0L, begin - start);
                 int to = (int) Math.min(frames, stop - start);
                 int index = (int) ((start + from - begin) % pcm.length());
+                float level = span.levelAt(start / (double) AUDIO_RATE);
+                float change = (span.levelAt(end / (double) AUDIO_RATE) - level) / frames;
+                level += change * from;
                 for (int i = from; i < to; i++) {
-                    left[i] += pcm.left[index] * span.volume;
-                    right[i] += pcm.right[index] * span.volume;
+                    level += change;
+                    left[i] += pcm.left[index] * level;
+                    right[i] += pcm.right[index] * level;
                     if (++index == pcm.length()) index = 0;
                 }
             }
@@ -3812,6 +3850,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "const vec3 SPARK = vec3(0.74, 0.84, 1.0);\n"
             + "uniform float uAiry;\n"
             + "uniform float uLow;\n"
+            + "uniform float uPeaks;\n"
             + "uniform vec4 uBand;\n"
             + "uniform float uStars;\n"
             + "uniform float uBandX;\n"
@@ -3960,6 +3999,11 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "    c = hit.rgb * (ambient + key * (0.18 + mix(0.72, 0.95, uGain) * lighting));\n"
             + "    c += (hit.rgb * 0.5 + 0.2) * uWarm * (1.0 - a) * uPower * calm * mix(0.18, 0.34, uGain);\n"
             + "    c *= 0.90 + 0.14 * (1.0 - up);\n"
+            + "    if (uPeaks > 0.01) {\n"
+            + "      float lofty = clamp((5.0 - depth) / 3.0, 0.0, 1.0) * smoothstep(0.80, 0.50, p.y / uSize.y);\n"
+            + "      vec3 rosy = mix(uBand.rgb, vec3(1.0, 0.50, 0.60), 0.45) * light(hit.rgb) * (0.70 + 0.95 * lighting);\n"
+            + "      c = mix(c, rosy, uPeaks * 0.78 * lofty);\n"
+            + "    }\n"
             + "    if (uPile > 0.01) {\n"
             + "      float under_ = layer(depth, at + vec2(0.0, -7.0) * uGrid.y / 256.0).a;\n"
             + "      float lump = 0.5 + 0.5 * sin(at.x * 0.9 + depth * 2.0) * sin(at.x * 0.37);\n"
@@ -6488,6 +6532,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             backdrop.setUniform("uTwin", scene.artMix);
         }
         backdrop.setUniform("uLow", scene.sunsetGlow);
+        backdrop.setUniform("uPeaks", scene.peakGlow);
         backdrop.setUniform("uAiry", scene.cloudBrightness);
         backdrop.setUniform("uBand", scene.horizonColor[0], scene.horizonColor[1], scene.horizonColor[2],
                 scene.horizonColor[3] * (1f - scene.storm));

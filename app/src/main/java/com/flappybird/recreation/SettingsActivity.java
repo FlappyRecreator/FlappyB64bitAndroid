@@ -623,8 +623,9 @@ public class SettingsActivity extends AppCompatActivity {
         return values;
     }
 
-    static void useStandardRules(Map<String, Object> values) {
-        for (Object[] rule : fairRules()) values.put((String) rule[0], rule[1]);
+    static void useClassicRules(Map<String, Object> values) {
+        for (Object[] rule : fairRules()) values.put((String) rule[0], rule[2] != null ? rule[2] : rule[1]);
+        values.put(PREF_START_HEIGHT, CLASSIC_START_HEIGHT);
         values.put(PREF_PIXEL_STEPS_ENABLED, false);
         Object weather = values.get(PREF_WEATHER_EFFECT);
         if (weather != null && !(weather instanceof Integer && (Integer) weather != WEATHER_SLOW_MOTION)) {
@@ -651,7 +652,7 @@ public class SettingsActivity extends AppCompatActivity {
 
     public static String fairKeyName(String key) {
         if (key == null) return "";
-        if (FAIR_MIXED.equals(key)) return "a mix of Classic and normal settings";
+        if (FAIR_MIXED.equals(key)) return "a mix of Classic and Alternative settings";
         if (PREF_NO_CLIP_ENABLED.equals(key)) return "Invincible mode";
         if (PREF_WEATHER_EFFECT.equals(key)) return "thunderstorm";
         if (PREF_GHOST_MODE_ENABLED.equals(key)) return "see-through bird";
@@ -1429,14 +1430,17 @@ public class SettingsActivity extends AppCompatActivity {
         static final String NAME_TAKEN = "That name is taken";
         static final String OUTDATED = "This version is too old for the leaderboard. Update from GitHub";
         static final int MIN_VERSION = 156;
-        static final int FORCE_VERSION = 160;
+        static final int FORCE_VERSION = 164;
+        static final int CLASSIC_MATCHES_VERSION = 164, MATCH_RULES_VERSION = 164;
         static final String LATEST_URL = "https://api.github.com/repos/FlappyRecreator/FlappyB64bitAndroid/releases/latest";
         static final String RELEASES_URL = "https://github.com/FlappyRecreator/FlappyB64bitAndroid/releases/latest";
         private static final String KEY_CONFIG_MIN = "boardConfigMin";
         private static final String KEY_CONFIG_LATEST = "boardConfigLatest";
         private static final String KEY_CONFIG_NAME = "boardConfigName";
-        private static final String KEY_CONFIG_AT = "boardConfigAt";
-        private static final long CONFIG_EVERY_MS = 20L * 60000L;
+        private static final String KEY_CONFIG_AT = "boardConfigAt", KEY_HANDLE_BY = "boardConfigHandleBy",
+                KEY_LIVE_LINES = "boardConfigLines";
+        private static final int LIVE_LINES = 80;
+        private static final long CONFIG_EVERY_MS = 30L * 60000L;
         static final String OFFLINE = "offline";
         static final String VERIFYING = "verifying";
         static final int REPLAY_TEXT_MAX = 2500000;
@@ -1543,11 +1547,12 @@ public class SettingsActivity extends AppCompatActivity {
         private static final String KEY_HANDLE = "boardHandle", KEY_CHECKED_IN = "boardCheckedIn";
         static final int HANDLE_MIN = 3, HANDLE_MAX = 15;
         static final String HANDLE_TAKEN = "Someone already has that handle. Try another one";
+        static final String HANDLE_NEEDED = "Pick an @handle first";
 
         static final int LAST_BIRD = 0, TIME_ATTACK = 1, SQUEEZE = 2, SURPRISE = 3, STANDARD = 4, TURBO = 5,
                 SPECIALS = 6, RACE = 7, THREE_LIVES = 8, TEAMS = 9, LIGHTS_OUT = 10, WILD_PIPES = 11, MOON_JUMP = 12,
                 THICK_FOG = 13;
-        static final String[] MATCH_NAMES = {"LAST BIRD", "TIME ATTACK", "SQUEEZE", "SURPRISE", "STANDARD", "TURBO",
+        static final String[] MATCH_NAMES = {"LAST BIRD", "TIME ATTACK", "SQUEEZE", "SURPRISE", "NORMAL", "TURBO",
                 "SURPRISE", "FIRST TO 15", "THREE LIVES", "TEAM BATTLE", "LIGHTS OUT", "WILD PIPES", "MOON JUMP",
                 "THICK FOG"};
         static final String[] MATCH_NOTES = {
@@ -1568,7 +1573,7 @@ public class SettingsActivity extends AppCompatActivity {
         };
         static final int[] MATCH_ORDER = {LAST_BIRD, SPECIALS, TIME_ATTACK, RACE, THREE_LIVES, TEAMS, LIGHTS_OUT,
                 WILD_PIPES, THICK_FOG, MOON_JUMP, SQUEEZE, TURBO, STANDARD};
-        static final int OLD_MODES = 6, OLD_MAPS = 28, NEW_MODES_VERSION = 163;
+        private static final int[][] MAPS_BY_VERSION = {{163, 80}, {162, 28}};
         static final int CLEAR = 0, DARK = 1, FOG = 2;
         static final String[] VIEW_NAMES = {"", "Lights out", "Thick fog"};
         static final int RACE_POINTS = 15;
@@ -1582,7 +1587,10 @@ public class SettingsActivity extends AppCompatActivity {
                 "k_lavender", "k_treehouse", "k_mars", "k_train", "k_terraces", "k_sunflowers", "k_castle", "k_storm",
                 "k_dinos", "k_cotton", "k_blocks", "k_village", "k_clouds", "k_paper", "k_moon", "k_aurora",
                 "k_savanna", "k_crystals", "k_waterfall", "k_rain", "k_redwood", "k_jelly", "k_cliffs", "k_icebergs",
-                "k_blueprint", "k_fireflies", "k_glowbay", "k_wheat", "k_airfield", "k_observatory", "k_movie"};
+                "k_blueprint", "k_fireflies", "k_glowbay", "k_wheat", "k_airfield", "k_observatory", "k_movie",
+                "k_alpenglow", "k_robots", "k_works", "k_giant", "k_cloudtop", "k_sunken", "k_mangrove", "k_oasis",
+                "k_icecave", "k_overgrown", "k_mirror", "k_shipwreck", "k_thunder", "k_eclipse", "k_park", "k_willow",
+                "k_poppy", "k_fjord", "k_orchard"};
         static final int DUEL_SEATS = 2, ROYALE_SEATS = 20, WINS = 5;
         static final long COUNTDOWN_MS = 6000L;
         static final long ATTACK_MS = 90000L;
@@ -1603,7 +1611,8 @@ public class SettingsActivity extends AppCompatActivity {
                 Challenges.ANY, Challenges.ANY};
 
         private static ExecutorService crewPool;
-        private static volatile boolean usesOldLists;
+        private static final String[][] WAITING_LISTS = {{"f", "t"}, {"e", "s"}, {"d", "r"}};
+        private static volatile int olderLists;
 
         private static final long CLOCK_KEEP_MS = 180000L;
         private static volatile long matchClock = Long.MIN_VALUE;
@@ -1744,6 +1753,22 @@ public class SettingsActivity extends AppCompatActivity {
             String raw = httpRequest("GET", dbPath("wallet", uid(prefs), authToken(prefs, false)), null, null).trim();
             saveWallet(prefs, raw);
             prefs.edit().putLong(KEY_WALLET_COPIED, System.currentTimeMillis()).apply();
+        }
+
+        private static boolean walletCopyIsOld(SharedPreferences prefs) {
+            long age = System.currentTimeMillis() - numberPref(prefs, KEY_WALLET_COPIED);
+            return age < 0L || age > 20L * 3600000L;
+        }
+
+        private static void copyWalletLater(SharedPreferences prefs) {
+            if (!walletCopyIsOld(prefs)) return;
+            try {
+                Thread.sleep(3000L);
+                if (walletCopyIsOld(prefs)) cacheWallet(prefs);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (IOException | JSONException | RuntimeException ignored) {
+            }
         }
 
         private static void saveWallet(SharedPreferences prefs, String raw) {
@@ -3066,11 +3091,26 @@ public class SettingsActivity extends AppCompatActivity {
             }
         }
 
+        private static volatile long restUntil;
+        private static int busyReplies;
+
+        private static synchronized void restAfterBusyReply() {
+            busyReplies = Math.min(6, busyReplies + 1);
+            restUntil = SystemClock.elapsedRealtime() + (long) ((1000L << busyReplies) * (0.5 + Math.random()));
+        }
+
         private static String httpRequest(String method, String address, String body, String type) throws IOException {
             long began = SystemClock.elapsedRealtime();
+            boolean ours = address.startsWith(databaseUrl()) && !address.startsWith(DEVICE_URL);
+            if (ours && method.equals("GET") && began < restUntil) throw new HttpError(503, "resting");
             try {
-                return requestOnce(method, address, body, type);
-            } catch (HttpError | UnknownHostException | ConnectException | SocketTimeoutException e) {
+                String reply = requestOnce(method, address, body, type);
+                if (ours) busyReplies = 0;
+                return reply;
+            } catch (HttpError e) {
+                if (ours && (e.code == 429 || e.code >= 500)) restAfterBusyReply();
+                throw e;
+            } catch (UnknownHostException | ConnectException | SocketTimeoutException e) {
                 throw e;
             } catch (IOException e) {
                 if (SystemClock.elapsedRealtime() - began > 2500L) throw e;
@@ -3598,19 +3638,28 @@ public class SettingsActivity extends AppCompatActivity {
                 });
                 return;
             }
-            if (last > 0L && wall - last >= 0L && wall - last < (soon ? 90000L : CONFIG_EVERY_MS)) return;
+            if (last > 0L && wall - last >= 0L && wall - last < (soon ? 180000L : CONFIG_EVERY_MS)) return;
             fetchPool().execute(() -> {
                 try {
                     JSONObject config = parseObject(httpRequest("GET", databaseUrl() + "/config.json", null, null));
                     SharedPreferences.Editor editor = preferences.edit().putLong(KEY_CONFIG_AT, wall);
                     if (config == null) {
-                        editor.remove(KEY_CONFIG_MIN).remove(KEY_CONFIG_LATEST).remove(KEY_CONFIG_NAME);
+                        editor.remove(KEY_CONFIG_MIN)
+                                .remove(KEY_CONFIG_LATEST)
+                                .remove(KEY_CONFIG_NAME)
+                                .remove(KEY_HANDLE_BY)
+                                .remove(KEY_LIVE_LINES);
                     } else {
                         editor.putInt(KEY_CONFIG_MIN, (int) Math.max(0L, Math.min(100000L, asLong(config.opt("min")))));
                         editor.putInt(KEY_CONFIG_LATEST,
                                 (int) Math.max(0L, Math.min(100000L, asLong(config.opt("latest")))));
                         String name = asString(config.opt("name"));
                         editor.putString(KEY_CONFIG_NAME, name.length() > 12 ? name.substring(0, 12) : name);
+                        editor.putLong(KEY_HANDLE_BY, Math.max(0L, asLong(config.opt("handleBy"))));
+                        editor.putInt(KEY_LIVE_LINES,
+                                config.has("lines")
+                                        ? (int) Math.max(0L, Math.min(100000L, asLong(config.opt("lines"))))
+                                        : LIVE_LINES);
                         editor.putInt(KEY_FIRST_GIVEN,
                                 (int) Math.max(0L, Math.min(100000L, asLong(config.opt("first")))));
                         JSONObject drops = config.optJSONObject("drops");
@@ -3627,15 +3676,9 @@ public class SettingsActivity extends AppCompatActivity {
                     if (ownServer == null) {
                         onServerAnswered(preferences);
                         readWord(preferences, false);
-                        long copied = System.currentTimeMillis() - numberPref(preferences, KEY_WALLET_COPIED);
-                        if (copied < 0L || copied > 20L * 3600000L) {
-                            try {
-                                cacheWallet(preferences);
-                            } catch (IOException | JSONException | RuntimeException ignored) {
-                            }
-                        }
                     }
                     if (done != null) poster.post(done);
+                    if (ownServer == null) copyWalletLater(preferences);
                 } catch (IOException | JSONException | RuntimeException e) {
                     if (ownServer != null) return;
                     int code = e instanceof HttpError ? ((HttpError) e).code : 0;
@@ -3737,6 +3780,10 @@ public class SettingsActivity extends AppCompatActivity {
             }
         }
 
+        private static final long NAME_CHECK_MS = 30L * 60000L;
+        private static volatile String checkedName = "";
+        private static volatile long nameCheckedAt;
+
         private static JSONObject ensureEntry(Context context, SharedPreferences prefs,
                 String token) throws IOException, JSONException, NameTaken {
             return ensureEntry(context, prefs, token, name(prefs));
@@ -3747,8 +3794,11 @@ public class SettingsActivity extends AppCompatActivity {
             String user = uid(prefs);
             String key = nameKey(name);
             String claimed = stringOr(prefs, KEY_NAME_CLAIMED);
+            String nameMark = user + ":" + name;
+            boolean alreadyMine = nameMark.equals(checkedName) && key.equals(claimed)
+                    && SystemClock.elapsedRealtime() - nameCheckedAt < NAME_CHECK_MS;
             try {
-                claimName(prefs, token, name);
+                if (!alreadyMine) claimName(prefs, token, name);
             } catch (NameTaken taken) {
                 if (name.equals(name(prefs))) prefs.edit().putBoolean(KEY_NAME_TAKEN, true).apply();
                 throw taken;
@@ -3795,6 +3845,10 @@ public class SettingsActivity extends AppCompatActivity {
                     .putBoolean(KEY_NAME_TAKEN, false)
                     .putInt(KEY_POSTED, (int) asLong(existing.opt("s")))
                     .apply();
+            if (!alreadyMine) {
+                checkedName = nameMark;
+                nameCheckedAt = SystemClock.elapsedRealtime();
+            }
             return existing;
         }
 
@@ -3840,7 +3894,7 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         private static boolean isReady(SharedPreferences prefs) {
-            return isConfigured() && !name(prefs).isEmpty();
+            return isConfigured() && !name(prefs).isEmpty() && !handleOverdue(prefs);
         }
 
         static void setName(Context context, String rawName, Poster poster, Callback<String> callback) {
@@ -4038,6 +4092,10 @@ public class SettingsActivity extends AppCompatActivity {
                 deliver(poster, callback, REFUSED, OUTDATED);
                 return;
             }
+            if (score > 0 && isConfigured() && handleOverdue(preferences)) {
+                deliver(poster, callback, REFUSED, HANDLE_NEEDED);
+                return;
+            }
             if (!isReady(preferences) || score <= 0 || score > MAX_SCORE
                     || (score <= postedBest(preferences) && score <= weekPosted(preferences) && !wanted)) {
                 deliver(poster, callback, CURRENT, null);
@@ -4065,6 +4123,11 @@ public class SettingsActivity extends AppCompatActivity {
                         deliver(poster, callback, REFUSED, NAME_TAKEN);
                         return;
                     } catch (HttpError e) {
+                        if ((e.code == 401 || e.code == 403) && !checkedName.isEmpty() && attempt == 0) {
+                            checkedName = "";
+                            lastError = e;
+                            continue;
+                        }
                         String reason = e.code == 401 || e.code == 403 ? "the server refused it" : "error " + e.code;
                         if (e.code == 401 || e.code == 403) {
                             preferences.edit().remove(KEY_NAME_SENT).remove(KEY_NAME_CLAIMED).apply();
@@ -4430,7 +4493,11 @@ public class SettingsActivity extends AppCompatActivity {
             return isConfigured();
         }
 
-        static void fetchWallet(Context context, Poster poster, Callback<Wallet> callback) {
+        private static volatile boolean orderMayWait = true;
+
+        static final String NOTHING_NEW = "nothing new";
+
+        static void fetchWallet(Context context, long knownNews, Poster poster, Callback<Wallet> callback) {
             if (!isConfigured()) {
                 deliver(poster, callback, null, "Flight Coins are not set up in this build");
                 return;
@@ -4440,6 +4507,14 @@ public class SettingsActivity extends AppCompatActivity {
                 try {
                     String token = authToken(preferences, false);
                     String user = uid(preferences);
+                    if (knownNews >= 0L) {
+                        String latest = httpRequest("GET", roomPath("wallet/" + user + "/n/t", token), null, null)
+                                .trim();
+                        if (latest.equals(knownNews == 0L ? "null" : String.valueOf(knownNews))) {
+                            deliver(poster, callback, null, NOTHING_NEW);
+                            return;
+                        }
+                    }
                     JSONObject raw;
                     try {
                         raw = parseObject(httpRequest("GET", dbPath("wallet", user, token), null, null));
@@ -4449,11 +4524,17 @@ public class SettingsActivity extends AppCompatActivity {
                         raw = parseObject(httpRequest("GET", dbPath("wallet", user, token), null, null));
                     }
                     Wallet wallet = readWallet(raw);
-                    if (raw != null) saveWallet(preferences, raw.toString());
-                    try {
-                        JSONObject buy = parseObject(httpRequest("GET", dbPath("buy", user, token), null, null));
-                        if (buy != null) wallet.pendingItem = asString(buy.opt("i"));
-                    } catch (HttpError ignored) {
+                    if (raw != null) {
+                        saveWallet(preferences, raw.toString());
+                        preferences.edit().putLong(KEY_WALLET_COPIED, System.currentTimeMillis()).apply();
+                    }
+                    if (orderMayWait) {
+                        try {
+                            JSONObject buy = parseObject(httpRequest("GET", dbPath("buy", user, token), null, null));
+                            if (buy != null) wallet.pendingItem = asString(buy.opt("i"));
+                            orderMayWait = buy != null;
+                        } catch (HttpError ignored) {
+                        }
                     }
                     deliver(poster, callback, wallet, null);
                 } catch (HttpError e) {
@@ -4471,6 +4552,10 @@ public class SettingsActivity extends AppCompatActivity {
                 return;
             }
             SharedPreferences preferences = prefs(context);
+            if (handleOverdue(preferences)) {
+                deliver(poster, callback, null, HANDLE_NEEDED);
+                return;
+            }
             Context app = appContext(context);
             fetchPool().execute(() -> {
                 try {
@@ -4804,7 +4889,7 @@ public class SettingsActivity extends AppCompatActivity {
         static boolean firstOpen(Context context) {
             SharedPreferences preferences = prefs(context);
             Map<String, ?> all = preferences.getAll();
-            return isConfigured() && versionCode(appContext(context)) >= FORCE_VERSION
+            return isConfigured() && versionCode(appContext(context)) >= FORCE_VERSION && !handleOverdue(preferences)
                     && !Boolean.TRUE.equals(all.get(KEY_FIRST_ASKED)) && intOr(all, KEY_CONFIG_LATEST) >= FORCE_VERSION
                     && intOr(all, KEY_FIRST_GIVEN) < FIRST_PLAYERS;
         }
@@ -4846,7 +4931,7 @@ public class SettingsActivity extends AppCompatActivity {
         static boolean dropOpen(Context context, Shop.Drop drop) {
             Map<String, ?> all = prefs(context).getAll();
             Object given = all.get(KEY_DROP_GIVEN + drop.claim);
-            return isConfigured() && versionCode(appContext(context)) >= drop.version
+            return isConfigured() && versionCode(appContext(context)) >= drop.version && !handleOverdue(prefs(context))
                     && !Boolean.TRUE.equals(all.get(KEY_DROP_ASKED + drop.claim))
                     && intOr(all, KEY_CONFIG_LATEST) >= drop.version && given instanceof Integer
                     && (Integer) given < drop.players;
@@ -4977,6 +5062,24 @@ public class SettingsActivity extends AppCompatActivity {
 
         static boolean needsHandle(SharedPreferences prefs) {
             return isConfigured() && !name(prefs).isEmpty() && ownHandle(prefs).isEmpty();
+        }
+
+        static long handleDeadline(SharedPreferences prefs) {
+            return onDevice() ? 0L : numberPref(prefs, KEY_HANDLE_BY);
+        }
+
+        static boolean handleOverdue(SharedPreferences prefs) {
+            long deadline = handleDeadline(prefs);
+            return deadline > 0L && serverNow() >= deadline && needsHandle(prefs);
+        }
+
+        static int handleDaysLeft(SharedPreferences prefs) {
+            long left = handleDeadline(prefs) - serverNow();
+            return left <= 0L ? 0 : (int) Math.min(99L, (left + DAY - 1L) / DAY);
+        }
+
+        static String handleDate(SharedPreferences prefs) {
+            return new SimpleDateFormat("MMMM d", Locale.US).format(new Date(handleDeadline(prefs)));
         }
 
         static String cleanHandle(String raw) {
@@ -5140,7 +5243,14 @@ public class SettingsActivity extends AppCompatActivity {
                     }
                     if (!stringOr(preferences, KEY_NAME_SENT).isEmpty()) {
                         String there = httpRequest("GET", roomPath("scores/" + user + "/n", token), null, null).trim();
-                        if (there.isEmpty() || there.equals("null")) ensureEntry(app, preferences, token);
+                        if (there.isEmpty() || there.equals("null")) {
+                            ensureEntry(app, preferences, token);
+                            preferences.edit()
+                                    .putInt(KEY_WEEK_POSTED, 0)
+                                    .putInt(KEY_REPLAY_BEST, 0)
+                                    .putInt(KEY_REPLAY_WEEK_BEST, 0)
+                                    .apply();
+                        }
                     }
                     SharedPreferences.Editor editor = preferences.edit();
                     if (known.isEmpty()) editor.remove(KEY_HANDLE);
@@ -5205,6 +5315,7 @@ public class SettingsActivity extends AppCompatActivity {
         private static void chargeForItem(Context app, SharedPreferences prefs,
                 String item) throws IOException, JSONException {
             String token = authToken(prefs, false);
+            orderMayWait = true;
             httpRequest("PUT", dbPath("buy", uid(prefs), token) + "&print=silent",
                     new JSONObject().put("i", item).put("t", serverTime()).toString(), JSON_TYPE);
             try {
@@ -5242,6 +5353,7 @@ public class SettingsActivity extends AppCompatActivity {
                     }
                     look = boardStyle(look);
                     for (String branch : new String[] {"scores", "weekly", "vscores", "vweekly"}) {
+                        if (branch.endsWith("weekly") && weekPosted(preferences) <= 0) continue;
                         String spot = databaseUrl() + "/" + branch + "/" + URLEncoder.encode(user, "UTF-8")
                                 + "/y.json?print=silent&" + auth;
                         try {
@@ -5290,6 +5402,10 @@ public class SettingsActivity extends AppCompatActivity {
                 return;
             }
             SharedPreferences preferences = prefs(context);
+            if (handleOverdue(preferences)) {
+                deliver(poster, callback, null, HANDLE_NEEDED);
+                return;
+            }
             Context app = appContext(context);
             executor().execute(() -> {
                 IOException lastError = null;
@@ -5385,8 +5501,8 @@ public class SettingsActivity extends AppCompatActivity {
         static final class Room {
             final List<ChatLine> chat = new ArrayList<>();
             String code = "", hostUid = "", nextCode = "";
-            int mode, map, seatCount;
-            boolean isPublic;
+            int mode, map, seatCount, neededVersion;
+            boolean isPublic, hasUnknownMode;
             long createdAt, startsAt;
             final List<Seat> players = new ArrayList<>();
 
@@ -5412,6 +5528,25 @@ public class SettingsActivity extends AppCompatActivity {
             String uid = "", name = "", code = "";
             int mode;
             long sentAt;
+
+            String key() {
+                return uid + code + sentAt;
+            }
+        }
+
+        static final long INVITE_MS = 180000L;
+        private static final String KEY_ASKED_AT = "boardAskedAt";
+        private static final Set<String> ANSWERED_INVITES = Collections.synchronizedSet(new HashSet<>());
+        private static Invite roomToOpen;
+
+        static void openLater(Invite invite) {
+            roomToOpen = invite;
+        }
+
+        static Invite takeRoomToOpen() {
+            Invite invite = roomToOpen;
+            roomToOpen = null;
+            return invite;
         }
 
         static final class FriendLists {
@@ -5459,8 +5594,15 @@ public class SettingsActivity extends AppCompatActivity {
             return duel && mode == TEAMS ? SPECIALS : mode;
         }
 
-        static String matchMap(int map, long seed, boolean oldPlayers) {
-            int known = oldPlayers ? OLD_MAPS : MATCH_MAPS.length;
+        static int mapsKnownTo(int version) {
+            int known = MATCH_MAPS.length;
+            for (int[] step : MAPS_BY_VERSION) {
+                if (version <= step[0]) known = step[1];
+            }
+            return known;
+        }
+
+        static String matchMap(int map, long seed, int known) {
             return MATCH_MAPS[map > 0 && map < known ? map : 2 + (int) ((seed >>> 23 & 0x7FFFFFFFL) % (known - 2))];
         }
 
@@ -5597,6 +5739,8 @@ public class SettingsActivity extends AppCompatActivity {
             var room = new Room();
             room.code = code;
             room.hostUid = asString(raw.opt("h"));
+            room.neededVersion = (int) Math.max(0L, Math.min(100000L, asLong(raw.opt("nv"))));
+            room.hasUnknownMode = asLong(raw.opt("m")) >= MATCH_NAMES.length;
             room.mode = (int) Math.max(0L, Math.min(MATCH_NAMES.length - 1, asLong(raw.opt("m"))));
             room.map = (int) Math.max(0L, Math.min(MATCH_MAPS.length - 1, asLong(raw.opt("b"))));
             room.seatCount = (int) Math.max(2L, Math.min(ROYALE_SEATS, asLong(raw.opt("z"))));
@@ -5700,6 +5844,7 @@ public class SettingsActivity extends AppCompatActivity {
                         .put("z", seats)
                         .put("p", new JSONObject().put(user, seat));
                 if (map > 0) raw.put("b", map);
+                if (tries < 2) raw.put("nv", MATCH_RULES_VERSION);
                 long sent = SystemClock.elapsedRealtime();
                 try {
                     JSONObject saved = parseObject(httpRequest("PUT", roomPath("rooms/" + code, token), raw.toString(),
@@ -5733,6 +5878,10 @@ public class SettingsActivity extends AppCompatActivity {
             readyAccount(app, prefs, token);
             Room room = loadRoom(code, token);
             if (room == null) throw new MatchError("That room doesn't exist");
+            if (room.hasUnknownMode || room.neededVersion > Math.max(FORCE_VERSION, versionCode(app))) {
+                throw new MatchError("Update the game to join that room");
+            }
+            if (hasOldSeats(room)) throw new MatchError("The other players in that room need to update first");
             if (room.startsAt > 0L) throw new MatchError("That match already started");
             if (room.seatOf(user) == null && countSeats(room) >= room.seatCount) {
                 throw new MatchError("That room is full");
@@ -5741,6 +5890,13 @@ public class SettingsActivity extends AppCompatActivity {
             room = loadRoom(code, token);
             if (room == null || room.seatOf(user) == null) throw new MatchError("That room is full");
             return room;
+        }
+
+        static boolean hasOldSeats(Room room) {
+            for (Seat seat : room.players) {
+                if (seat.version > 0 && seat.version < MATCH_RULES_VERSION) return true;
+            }
+            return false;
         }
 
         static int countSeats(Room room) {
@@ -5767,18 +5923,21 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         private static String waitingListPath(boolean duel) {
-            return "open/" + (usesOldLists ? duel ? "d" : "r" : duel ? "e" : "s");
+            return "open/" + WAITING_LISTS[olderLists][duel ? 0 : 1];
         }
 
         private static void updateWaitingList(String code, boolean duel,
                 String token) throws IOException, JSONException {
             String sign = new JSONObject().put("r", code).put("t", serverTime()).toString();
-            try {
-                httpRequest("PUT", roomPath(waitingListPath(duel), token) + "&print=silent", sign, JSON_TYPE);
-            } catch (HttpError e) {
-                if (e.code != 401 && e.code != 403 || usesOldLists || ownServer == null) throw e;
-                usesOldLists = true;
-                httpRequest("PUT", roomPath(waitingListPath(duel), token) + "&print=silent", sign, JSON_TYPE);
+            while (true) {
+                try {
+                    httpRequest("PUT", roomPath(waitingListPath(duel), token) + "&print=silent", sign, JSON_TYPE);
+                    return;
+                } catch (HttpError e) {
+                    boolean refused = e.code == 401 || e.code == 403;
+                    if (!refused || ownServer == null || olderLists >= WAITING_LISTS.length - 1) throw e;
+                    olderLists++;
+                }
             }
         }
 
@@ -5959,6 +6118,7 @@ public class SettingsActivity extends AppCompatActivity {
             private final Context app;
             private final SharedPreferences store;
             private final String code, onlySeat;
+            private final boolean isCrowd;
             private final Poster poster;
             private final Callback<Map<String, Seat>> callback;
             private final long pollMs;
@@ -5971,6 +6131,9 @@ public class SettingsActivity extends AppCompatActivity {
             private volatile long lastMessageAt = SystemClock.elapsedRealtime();
             private volatile HttpURLConnection request;
             private volatile Thread listener;
+            private volatile int liveLine = -1;
+            private volatile boolean isResting;
+            private long lineHeldAt;
 
             MatchConnection(Context context, Room room, String only, long pollMs, Poster poster,
                     Callback<Map<String, Seat>> callback) {
@@ -5979,6 +6142,7 @@ public class SettingsActivity extends AppCompatActivity {
                 code = room.code;
                 this.onlySeat = only == null ? "" : only;
                 this.pollMs = pollMs;
+                isCrowd = room.players.size() > 8;
                 this.poster = poster;
                 this.callback = callback;
                 startThread("Match sender", this::sendLoop);
@@ -6022,7 +6186,75 @@ public class SettingsActivity extends AppCompatActivity {
                 startThread("Match closer", () -> {
                     if (reader != null) reader.interrupt();
                     if (open != null) open.disconnect();
+                    releaseLine();
                 });
+            }
+
+            void rest() {
+                if (isResting || !sharesLines()) return;
+                isResting = true;
+                HttpURLConnection open = request;
+                if (open != null) startThread("Match rest", open::disconnect);
+            }
+
+            private boolean sharesLines() {
+                return ownServer == null && !onDevice();
+            }
+
+            private boolean holdsLine(String token) throws IOException, JSONException {
+                if (isResting) return false;
+                if (!sharesLines()) return true;
+                if (liveLine >= 0) {
+                    if (SystemClock.elapsedRealtime() - lineHeldAt < 60000L || claimLine(liveLine, token)) return true;
+                    liveLine = -1;
+                }
+                int limit = store.getInt(KEY_LIVE_LINES, LIVE_LINES);
+                if (limit <= 0) return false;
+                JSONObject taken;
+                try {
+                    taken = parseObject(requestOnce("GET", roomPath("lines", token) + "&shallow=true", null, null,
+                                    SEND_TIMEOUT_MS));
+                } catch (HttpError e) {
+                    if (e.code == 401 && e.body.contains("denied")) return true;
+                    throw e;
+                }
+                int used = taken == null ? 0 : taken.length();
+                if (isCrowd && used * 2 > limit) return false;
+                List<Integer> free = new ArrayList<>();
+                for (int i = 0; i < Math.min(limit, 1000); i++) {
+                    if (taken == null || !taken.has(String.valueOf(i))) free.add(i);
+                }
+                int choices = free.isEmpty() ? Math.min(limit, 1000) : free.size();
+                int pick = (int) (Math.random() * choices);
+                if (!free.isEmpty()) pick = free.get(pick);
+                if (!claimLine(pick, token)) return false;
+                liveLine = pick;
+                if (isClosed()) releaseLine();
+                return !isClosed();
+            }
+
+            private boolean claimLine(int line, String token) throws IOException, JSONException {
+                try {
+                    requestOnce("PUT", roomPath("lines/" + line, token) + "&print=silent",
+                            new JSONObject().put("u", uid(store)).put("t", serverTime()).toString(), JSON_TYPE,
+                            SEND_TIMEOUT_MS);
+                    lineHeldAt = SystemClock.elapsedRealtime();
+                    return true;
+                } catch (HttpError e) {
+                    if (e.code == 401 && e.body.contains("denied") || e.code == 403) return false;
+                    throw e;
+                }
+            }
+
+            private void releaseLine() {
+                int line = liveLine;
+                liveLine = -1;
+                if (line < 0) return;
+                try {
+                    requestOnce("DELETE", roomPath("lines/" + line, authToken(store, false)) + "&print=silent", null,
+                            null, SEND_TIMEOUT_MS);
+                } catch (IOException | JSONException | RuntimeException ignored) {
+                }
             }
 
             private boolean isClosed() {
@@ -6094,32 +6326,52 @@ public class SettingsActivity extends AppCompatActivity {
             }
 
             private void listenLoop() {
-                int silent = 0;
+                int silent = 0, failed = 0, unchanged = 0;
+                long nextStreamAt = 0L;
                 boolean isNew = false;
+                String lastReply = "";
                 while (!isClosed()) {
                     try {
                         String token = authToken(store, isNew);
                         isNew = false;
-                        if (silent < 2) {
-                            long began = SystemClock.elapsedRealtime();
-                            silent = openStream(token) ? 0 : silent + 1;
-                            if (isClosed()) return;
-                            if (SystemClock.elapsedRealtime() - began < 1000L) sleepFor(pollMs);
-                            if (silent == 0) continue;
+                        long began = SystemClock.elapsedRealtime();
+                        if (began >= nextStreamAt && !isResting) {
+                            if (holdsLine(token)) {
+                                silent = openStream(token) ? 0 : silent + 1;
+                                if (isClosed()) return;
+                                if (SystemClock.elapsedRealtime() - began < 1000L) sleepFor(pollMs);
+                                if (silent == 0) continue;
+                            }
+                            if (silent != 1) {
+                                silent = 0;
+                                releaseLine();
+                                nextStreamAt = SystemClock.elapsedRealtime() + 20000L
+                                        + (long) (Math.random() * 20000.0);
+                            }
+                        } else if (isResting) {
+                            releaseLine();
                         }
                         String reply = requestOnce("GET", roomPath(roomStatesPath(), token), null, null,
                                 SEND_TIMEOUT_MS);
+                        failed = 0;
+                        unchanged = reply.equals(lastReply) ? unchanged + 1 : 0;
+                        lastReply = reply;
                         applyEvent("/", new JSONArray("[" + reply + "]").opt(0));
-                        sleepFor(pollMs);
+                        sleepFor(isResting ? Math.max(1000L, pollMs) : pollMs * (2 + Math.min(6, unchanged / 2)) / 2L);
                     } catch (HttpError e) {
-                        silent++;
                         isNew = e.code == 401 && !e.body.contains("denied");
-                        sleepFor(600L);
+                        if (e.code == 401 || ++silent > 1) {
+                            nextStreamAt = SystemClock.elapsedRealtime() + (isNew ? 0L : 30000L);
+                            silent = 0;
+                            if (!isNew) releaseLine();
+                        }
+                        failed = Math.min(4, failed + 1);
+                        sleepFor((long) ((300L << failed) * (0.75 + Math.random() * 0.5)));
                     } catch (IOException e) {
                         if (!isClosed()) sleepFor(200L);
                     } catch (JSONException | RuntimeException e) {
                         if (isClosed()) return;
-                        silent++;
+                        nextStreamAt = SystemClock.elapsedRealtime() + 30000L;
                         sleepFor(600L);
                     }
                 }
@@ -6389,6 +6641,45 @@ public class SettingsActivity extends AppCompatActivity {
             Collections.sort(crew.requests, (a, b) -> Long.compare(b.lastSeen, a.lastSeen));
         }
 
+        static boolean hasFriends(SharedPreferences prefs) {
+            if (!stringOr(prefs, KEY_FRIEND_IDS).isEmpty()) return true;
+            Object asked = prefs.getAll().get(KEY_ASKED_AT);
+            return asked instanceof Long && Math.abs(System.currentTimeMillis() - (Long) asked) < WEEK_MS;
+        }
+
+        static boolean watchesInvites(Context context) {
+            SharedPreferences preferences = prefs(context);
+            return isConfigured() && !onDevice() && !uid(preferences).isEmpty() && !name(preferences).isEmpty()
+                    && isShared(preferences, PREF_SHOW_VERSUS) && isShared(preferences, PREF_TELL_INVITES)
+                    && !isOutdated(context);
+        }
+
+        static boolean isFresh(Invite invite) {
+            return Math.abs(serverNow() - invite.sentAt) <= INVITE_MS;
+        }
+
+        static boolean isAnswered(Invite invite) {
+            return ANSWERED_INVITES.contains(invite.key());
+        }
+
+        static Invite nextInvite(FriendLists lists) {
+            if (lists == null) return null;
+            for (Invite invite : lists.invites) {
+                if (isFresh(invite) && !isAnswered(invite)) return invite;
+            }
+            return null;
+        }
+
+        static void answerInvite(Context context, Invite invite) {
+            if (ANSWERED_INVITES.add(invite.key())) inviteDone(context, invite);
+        }
+
+        private static void rememberFriend(SharedPreferences prefs, String uid) {
+            String known = stringOr(prefs, KEY_FRIEND_IDS);
+            if (("," + known + ",").contains("," + uid + ",")) return;
+            prefs.edit().putString(KEY_FRIEND_IDS, known.isEmpty() ? uid : known + "," + uid).apply();
+        }
+
         private static void readInvites(JSONObject raw, JSONObject friends, FriendLists crew) {
             if (raw == null) return;
             Iterator<String> keys = raw.keys();
@@ -6402,7 +6693,7 @@ public class SettingsActivity extends AppCompatActivity {
                 invite.name = cleanName(asString(entry.opt("n")));
                 invite.mode = (int) Math.max(0L, Math.min(MATCH_NAMES.length - 1, asLong(entry.opt("m"))));
                 invite.sentAt = asLong(entry.opt("t"));
-                if (!roomCode(invite.code) || invite.name.isEmpty() || Math.abs(serverNow() - invite.sentAt) > 180000L) {
+                if (!roomCode(invite.code) || invite.name.isEmpty() || !isFresh(invite) || isAnswered(invite)) {
                     continue;
                 }
                 if (!nameAllowed(invite.name)) invite.name = "Player";
@@ -6413,13 +6704,17 @@ public class SettingsActivity extends AppCompatActivity {
 
         static void checkInbox(Context context, Poster poster, Callback<FriendLists> callback) {
             SharedPreferences preferences = prefs(context);
-            if (!isConfigured() || uid(preferences).isEmpty()) return;
+            if (!isConfigured() || uid(preferences).isEmpty()) {
+                deliver(poster, callback, new FriendLists(), null);
+                return;
+            }
             runMatchJob(context, poster, callback, "", (token, user) -> {
                 var crew = new FriendLists();
                 JSONObject inbox = parseObject(httpRequest("GET", roomPath("inbox/" + user, token), null, null));
                 if (inbox == null) return crew;
                 readAsking(inbox.optJSONObject("a"), null, crew);
                 readInvites(inbox.optJSONObject("i"), null, crew);
+                for (Invite invite : crew.invites) rememberFriend(preferences, invite.uid);
                 return crew;
             });
         }
@@ -6578,6 +6873,7 @@ public class SettingsActivity extends AppCompatActivity {
                     if (uid.isEmpty()) throw new MatchError("No player has the handle @" + handle);
                 }
                 if (uid.equals(user)) throw new MatchError("That's you");
+                preferences.edit().putLong(KEY_ASKED_AT, System.currentTimeMillis()).apply();
                 String known = httpRequest("GET", roomPath("friends/" + user + "/" + uid + "/n", token), null, null)
                         .trim();
                 if (known.startsWith("\"")) throw new MatchError("You're already friends");
@@ -7145,7 +7441,9 @@ public class SettingsActivity extends AppCompatActivity {
             + "# Values outside the allowed range are moved back inside it.\n"
             + "# Type default as a value to go back to the default.\n"
             + "# Settings you delete keep their current value.\n";
-    private static final String CLASSIC_SUMMARY = "Matches the flight, pipes and scoring of the 2013 Android game";
+    private static final String CLASSIC_SUMMARY = "The default and the best way to play. Matches the "
+            + "flight, pipes and scoring of the 2013 Android game";
+    private static final String ALTERNATIVE_SUMMARY = "How this game was first coded. Less accurate, and not as close to the 2013 game";
     public static final String PROJECT_URL = "https://github.com/FlappyRecreator/FlappyB64bitAndroid";
     private static final String MADE_BY = "Breathe";
     public static final String APP_NAME = "Flappy Bird Recreation";
@@ -7221,6 +7519,7 @@ public class SettingsActivity extends AppCompatActivity {
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         previewView = new GamePreviewView(this);
         bindLayout();
+        inviteBanner = new InviteBanner(this, root);
         hideSystemBars();
         stage.addView(previewView, new FrameLayout.LayoutParams(MATCH, MATCH));
         previewView.setHostResumed(false);
@@ -7243,6 +7542,8 @@ public class SettingsActivity extends AppCompatActivity {
         if (!isDisclaimerShown()) showDisclaimerDialog();
     }
 
+    private InviteBanner inviteBanner;
+
     private static final float[] textScales = {0.88f, 1f, 1.2f};
 
     @Override
@@ -7257,6 +7558,7 @@ public class SettingsActivity extends AppCompatActivity {
         Leaderboard.setScreenOpen(this, true);
         hideSystemBars();
         isResumed = true;
+        inviteBanner.resume();
         if (previewView != null) previewView.setHostResumed(previewFrame.getVisibility() == View.VISIBLE);
         if (lightView != null) lightView.onResume();
         if (currentPage == P_ABOUT) refreshAbout();
@@ -7274,6 +7576,7 @@ public class SettingsActivity extends AppCompatActivity {
         super.onPause();
         Leaderboard.setScreenOpen(this, false);
         isResumed = false;
+        inviteBanner.pause();
         flushSave();
         if (root != null) root.removeCallbacks(readyPages);
         if (isFinishing()) ActivityLog.add(this, "SETTINGS", "Settings closed");
@@ -7667,7 +7970,7 @@ public class SettingsActivity extends AppCompatActivity {
 
         void sync(boolean animate) {
             boolean before = isChanged, wasUnfair = breaksFairPlay;
-            isChanged = spec.setting != null && !spec.setting.capture().equals(spec.setting.defaultObject());
+            isChanged = spec.setting != null && !spec.setting.capture().equals(usualValue(spec.setting));
             breaksFairPlay = spec.setting != null && breaksFairPlay(spec.setting);
             if (before != isChanged || wasUnfair != breaksFairPlay) isStale = true;
             updateDescription();
@@ -7949,7 +8252,7 @@ public class SettingsActivity extends AppCompatActivity {
 
         void undoChange() {
             Setting setting = spec.setting;
-            setting.reset();
+            setting.restoreFrom(usualValue(setting));
             spec.syncRow(true);
             currentFeel().vibrate(Haptics.CONFIRM);
             onUserChange(setting);
@@ -9113,6 +9416,7 @@ public class SettingsActivity extends AppCompatActivity {
         private String[] titleLines = {}, noteLines = {};
         private boolean isHeld;
         private float downX, downY;
+        private float iconMiddle, textLeft;
         private long lastFrame;
         int tone = PixelUi.CARD;
 
@@ -9138,12 +9442,20 @@ public class SettingsActivity extends AppCompatActivity {
             invalidate();
         }
 
+        private int iconCell() {
+            return PixelUi.cellSizeFor(icon, dp(39), dp(2.6f));
+        }
+
         @Override
         protected void onMeasure(int widthSpec, int heightSpec) {
             int width = MeasureSpec.getSize(widthSpec);
             titlePaint.setTextSize(spToPx(15.5f));
             smallPaint.setTextSize(spToPx(12.5f));
-            float maxWidth = width - dp(54) - dp(10);
+            Bitmap art = PixelUi.iconBitmap(icon, 0, iconCell());
+            float half = art == null ? 0f : art.getWidth() / 2f;
+            iconMiddle = Math.max(dp(28), half + dp(7));
+            textLeft = Math.max(dp(54), iconMiddle + half + dp(6));
+            float maxWidth = width - textLeft - dp(10);
             titleLines = PixelUi.wrapText(name, titlePaint, maxWidth);
             noteLines = PixelUi.wrapText(note, smallPaint, maxWidth);
             int height = Math.round(Math.max(dp(66),
@@ -9227,19 +9539,18 @@ public class SettingsActivity extends AppCompatActivity {
                     pixel, isHeld || isHovered() ? PixelUi.mixColors(tone, PixelUi.GOLD, 0.22f) : tone, paint);
             float middle = (height - depth) / 2f + down;
             paint.setColor(PixelUi.INK);
-            PixelUi.drawIcon(canvas, icon, 0, dp(28), middle - hopSpring.position * dp(5),
-                    PixelUi.cellSizeFor(icon, dp(39), dp(2.6f)), paint);
+            PixelUi.drawIcon(canvas, icon, 0, iconMiddle, middle - hopSpring.position * dp(5), iconCell(), paint);
             float high = titleLines.length * titlePaint.getTextSize() * 1.2f
                     + noteLines.length * smallPaint.getTextSize() * 1.24f;
             float y = middle - high / 2f;
             titlePaint.setColor(PixelUi.INK);
             for (String line : titleLines) {
-                canvas.drawText(line, dp(54), y + titlePaint.getTextSize() * 0.95f, titlePaint);
+                canvas.drawText(line, textLeft, y + titlePaint.getTextSize() * 0.95f, titlePaint);
                 y += titlePaint.getTextSize() * 1.2f;
             }
             smallPaint.setColor(badge != null ? PixelUi.RUST : PixelUi.SOFT);
             for (String line : noteLines) {
-                canvas.drawText(line, dp(54), y + smallPaint.getTextSize() * 0.95f, smallPaint);
+                canvas.drawText(line, textLeft, y + smallPaint.getTextSize() * 0.95f, smallPaint);
                 y += smallPaint.getTextSize() * 1.24f;
             }
             if (isFocused() && !isInTouchMode()) {
@@ -10013,6 +10324,7 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     private void barInset(int top, int left, int right) {
+        if (inviteBanner != null) inviteBanner.placeBelow(top);
         header.inset = top;
         var at = (LinearLayout.LayoutParams) topBar.getLayoutParams();
         at.height = dp(62) + top;
@@ -10439,7 +10751,7 @@ public class SettingsActivity extends AppCompatActivity {
             for (SettingGroup one : from.blocks) {
                 for (SettingSpec spec : one.specs) {
                     if (spec.setting == null || spec.kind == LOOKS
-                            || spec.setting.capture().equals(spec.setting.defaultObject())) {
+                            || spec.setting.capture().equals(usualValue(spec.setting))) {
                         continue;
                     }
                     if (block == null) block = new GroupView(from.title);
@@ -10998,17 +11310,17 @@ public class SettingsActivity extends AppCompatActivity {
 
     private static final String[] HOME_NOTES = {"Color, size, wings, tilt", "Day, night, rain, snow",
             "Color, gaps, movement", "Lights, shadows, quality", "Score, buttons, shake, flash, frame rate",
-            "Classic or normal, gravity, speed", "Speeds up, points, medals", "Lives, jetpack, autopilot",
+            "Classic or Alternative, gravity, speed", "Speeds up, points, medals", "Lives, jetpack, autopilot",
             "Volume and vibration", "Pausing, keyboard, controller, mouse", "Name, @handle, about you",
             "Scores, matches, coins, shop", "Play on the official server or your own", "Watch rounds, save videos",
             "Setups, sharing, starting over", "Updates, bug reports, credits", "", "",
             "Requests, invites, who sees what"};
     private static final String[] PAGE_WORDS = {"character flappy", "world background weather time", "obstacles tubes",
-            "enhanced lights opengl quality lighting", "display hud interface ui", "physics original 2013 standard",
-            "hard harder challenge score medal", "modes hacks twist", "audio music noise haptic volume loud",
-            "keys remote controller gamepad keyboard", "account username", "scores friends shop multiplayer coins",
-            "firebase database host", "recording video", "backup export import setups presets",
-            "info credits version update", "", "modified different edited",
+            "enhanced lights opengl quality lighting", "display hud interface ui",
+            "physics original 2013 standard alternative", "hard harder challenge score medal", "modes hacks twist",
+            "audio music noise haptic volume loud", "keys remote controller gamepad keyboard", "account username",
+            "scores friends shop multiplayer coins", "firebase database host", "recording video",
+            "backup export import setups presets", "info credits version update", "", "modified different edited",
             "private hide block friends security safety"};
 
     private void buildPages() {
@@ -11239,8 +11551,8 @@ public class SettingsActivity extends AppCompatActivity {
                                 + "unlock animations, new sounds, scenery and lighting. You keep all you own",
                         "original style authentic old real pure vanilla hide new stuff no extras")
                 .withIcon("c_pipe");
-        action("button_standard_feel", "Standard feel", "This game's own smoother physics",
-                        "normal default modern physics")
+        action("button_standard_feel", "Alternative feel", ALTERNATIVE_SUMMARY,
+                        "standard normal modern old first version physics")
                 .withIcon("c_feel");
         action("button_classic_list", "See what Classic changes", "Every Classic value next to yours",
                 "compare list 2013");
@@ -11497,7 +11809,8 @@ public class SettingsActivity extends AppCompatActivity {
         action("button_reset_all", "Reset all settings", "Your scores, items and saved setups are kept",
                         "default restore factory start over undo")
                 .withIcon("c_reset");
-        choice("row_reset_to", "Reset goes back to", "First picks", "default", "First picks", "Standard", "My setup");
+        choice("row_reset_to", "Reset goes back to", "First picks", "default", "First picks", "Game defaults",
+                "My setup");
         action("button_keep_reset", "Use my settings now as My setup",
                 "Reset will bring back exactly how the game is right now", "default");
         toggle("row_reset_keep_graphics", "Keep graphics when resetting",
@@ -11589,7 +11902,7 @@ public class SettingsActivity extends AppCompatActivity {
         }));
         row("button_classic_feel").opens(() -> applyBulkChange(this::applyClassicFeel, "Classic feel is on"));
         row("button_original_style").opens(() -> applyBulkChange(this::applyOriginal, "It's just the 2013 game now"));
-        row("button_standard_feel").opens(() -> applyBulkChange(this::applyStandardFeel, "Standard feel is on"));
+        row("button_standard_feel").opens(() -> applyBulkChange(this::applyStandardFeel, "Alternative feel is on"));
         row("button_classic_list").opens(() -> openPage(P_CLASSIC, 1, null));
         row("button_reset_graphics").opens(() -> applyBulkChange(() -> applyLook(lookValues(0)), "Graphics reset"));
         row("button_export_settings").opens(this::startExport);
@@ -11690,10 +12003,7 @@ public class SettingsActivity extends AppCompatActivity {
             }
         }
         row("button_classic_feel").setValueText(active ? "In use. " + CLASSIC_SUMMARY : CLASSIC_SUMMARY);
-        row("button_standard_feel")
-                .setValueText(standard
-                                ? "In use. This game's own smoother physics"
-                                : "This game's own smoother physics");
+        row("button_standard_feel").setValueText(standard ? "In use. " + ALTERNATIVE_SUMMARY : ALTERNATIVE_SUMMARY);
     }
 
     private void refreshDependencies(boolean animate, boolean force) {
@@ -11818,12 +12128,19 @@ public class SettingsActivity extends AppCompatActivity {
                                 : name);
         row("button_board_handle")
                 .setValueText(name.isEmpty() ? "Choose a name first"
-                                : handle.isEmpty() ? "Not set. Tap to pick one"
+                                : handle.isEmpty() ? handleReminder()
                                 : "@" + handle + ". Yours for good. Tap to copy it");
         row("button_board_bio").setValueText(name.isEmpty() ? "Choose a name first"
                         : bio.isEmpty() ? "Other players see this on your profile"
                         : bio);
         row("button_board_rules").setValueText(leaderboardStatus());
+    }
+
+    private String handleReminder() {
+        if (Leaderboard.handleDeadline(prefs) <= 0L) return "Not set. Tap to pick one";
+        return Leaderboard.handleOverdue(prefs)
+                ? "Needed to play online. Tap to pick one"
+                : "Pick one by " + Leaderboard.handleDate(prefs) + " to keep your account";
     }
 
     private void refreshAbout() {
@@ -12544,8 +12861,7 @@ public class SettingsActivity extends AppCompatActivity {
                     : "Your scores count";
         }
         if (FAIR_MIXED.equals(blocker)) {
-            return "Scores are not posted: mix of Classic and normal settings. "
-                    + "Pick Classic feel or Standard feel in Game feel";
+            return "Scores are not posted: mix of Classic and Alternative settings. Pick Classic feel in Game feel";
         }
         if (PREF_WEATHER_EFFECT.equals(blocker)) {
             return "Scores are not posted: thunderstorm slows time when lightning strikes";
@@ -12588,11 +12904,60 @@ public class SettingsActivity extends AppCompatActivity {
         return String.format(Locale.US, "%08x", (int) (salt ^ (salt >>> 32)));
     }
 
+    private final Map<String, Object> classicObjects = new HashMap<>();
+    private boolean playsAlternative;
+
+    private void learnClassicValues() {
+        if (classicObjects.isEmpty()) {
+            Map<String, Object> current = snapshot();
+            setClassicValues();
+            for (Object[] entry : CLASSIC_VALUES) {
+                Setting setting = settingsByKey.get(entry[1]);
+                if (setting != null) classicObjects.put(setting.key, setting.capture());
+            }
+            restore(current);
+        }
+        int classic = 0, alternative = 0;
+        for (var entry : classicObjects.entrySet()) {
+            Setting setting = settingsByKey.get(entry.getKey());
+            Object now = setting.capture(), first = setting.defaultObject();
+            if (entry.getValue().equals(first)) continue;
+            if (entry.getValue().equals(now)) classic++;
+            else if (now.equals(first)) alternative++;
+        }
+        playsAlternative = alternative > classic;
+    }
+
+    private static final String[][] SETUP_CHOICES = {{PREF_SCENERY, FIRST_SCENE}, {PREF_SCENERY_MAPS, FIRST_SCENE},
+            {PREF_MENU_BLUR, FIRST_BLUR}, {PREF_LIGHTS, FIRST_LIGHTS}, {PREF_HIDE_SETTINGS_ICON, FIRST_NO_ICON}};
+    private final Map<String, Object> setupValues = new HashMap<>();
+
+    private void learnSetupValues() {
+        setupValues.clear();
+        Map<String, ?> all = prefs.getAll();
+        for (String[] choice : SETUP_CHOICES) {
+            Object picked = all.get(choice[1]);
+            if (picked instanceof Boolean) setupValues.put(choice[0], picked);
+        }
+        if (Boolean.TRUE.equals(all.get(FIRST_LIGHTS))) setupValues.put(PREF_SCREEN_SHAKE_ENABLED, true);
+        if (!Boolean.TRUE.equals(all.get(FIRST_ORIGINAL))) return;
+        for (String extra : new String[] {PREF_EXTRA_SOUNDS, PREF_SHOW_COINS, PREF_SHOW_VERSUS, PREF_BOARD_STYLES}) {
+            setupValues.put(extra, false);
+        }
+    }
+
+    private Object usualValue(Setting setting) {
+        Object picked = setupValues.get(setting.key);
+        if (picked != null) return picked;
+        Object classic = playsAlternative ? null : classicObjects.get(setting.key);
+        return classic == null ? setting.defaultObject() : classic;
+    }
+
     private int changedSettings() {
         int changed = 0;
         for (Setting setting : settings) {
             Object now = setting.capture();
-            if (now != null && !now.equals(setting.defaultObject())) changed++;
+            if (now != null && !now.equals(usualValue(setting))) changed++;
         }
         return changed;
     }
@@ -12630,7 +12995,7 @@ public class SettingsActivity extends AppCompatActivity {
     private void showScoreRules() {
         new PixelDialog(root, "Do my scores count?")
                 .withText("Right now: " + leaderboardStatus() + ".")
-                .withText("A round counts when:\n\u2022 the gameplay settings are normal, or exactly Classic feel\n\u2022 you're online when it starts and when it ends\n\u2022 nothing is sped up or changed while you play")
+                .withText("A round counts when:\n\u2022 the gameplay settings are exactly Classic feel or Alternative feel\n\u2022 you're online when it starts and when it ends\n\u2022 nothing is sped up or changed while you play")
                 .withText("These never matter: colors, skins, backgrounds, sound, vibration, rain and snow, day and "
                                 + "night, effects, tilt, controls, the score on screen and the starting height.")
                 .withText("These keep scores off the main leaderboard: cheats, golden pipes, the storm, and any "
@@ -13072,6 +13437,8 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     private void syncAllViews() {
+        learnSetupValues();
+        learnClassicValues();
         for (Setting setting : settings) setting.spec.syncRow(true);
     }
 
@@ -13410,12 +13777,12 @@ public class SettingsActivity extends AppCompatActivity {
 
     private String resetSummary() {
         int target = resetTarget();
-        if (target == RESET_STANDARD) return "The game's own defaults";
+        if (target == RESET_STANDARD) return "Classic feel, and everything else as the game came";
         if (target == RESET_MINE) return "The setup you kept";
         if (!isFirst(FIRST_KEPT)) return "What you picked when you first opened the game";
         return (isFirst(FIRST_ORIGINAL) ? "Original style"
                         : isFirst(FIRST_CLASSIC) ? "Classic physics"
-                        : "Default physics") + ", " + (isFirst(FIRST_LIGHTS) ? "enhanced" : "regular")
+                        : "Alternative physics") + ", " + (isFirst(FIRST_LIGHTS) ? "enhanced" : "regular")
                 + " graphics, blur " + (isFirst(FIRST_BLUR) ? "on" : "off") + ", settings button "
                 + (isFirst(FIRST_NO_ICON) ? "hidden" : "shown");
     }
@@ -13456,10 +13823,10 @@ public class SettingsActivity extends AppCompatActivity {
         }
         if (target == RESET_MINE) {
             readAll(profilePrefs(RESET_SLOT).getAll());
-        } else if (target == RESET_FIRST && isFirst(FIRST_KEPT)) {
-            if (isFirst(FIRST_CLASSIC)) {
-                for (Object[] entry : CLASSIC_VALUES) setClassicValue((String) entry[1], entry[2]);
-            }
+        } else if (target == RESET_STANDARD || !isFirst(FIRST_KEPT)) {
+            setClassicValues();
+        } else {
+            if (isFirst(FIRST_CLASSIC)) setClassicValues();
             if (isFirst(FIRST_ORIGINAL)) hideExtras();
             setFlag(PREF_MENU_BLUR, isFirst(FIRST_BLUR));
             setFlag(PREF_SCENERY, isFirst(FIRST_SCENE));
@@ -13639,6 +14006,22 @@ public class SettingsActivity extends AppCompatActivity {
         return (on instanceof Boolean ? (Boolean) on : DEFAULT_LIGHTS) && lightsFit(context);
     }
 
+    static void startWithClassicFeel(SharedPreferences prefs) {
+        Map<String, ?> all = prefs.getAll();
+        Object best = all.get("highScore");
+        if (all.containsKey(KEY_PHYSICS_CHOSEN) || best instanceof Integer && (Integer) best > 0) return;
+        for (Object[] entry : CLASSIC_VALUES) {
+            if (all.containsKey((String) entry[1])) return;
+        }
+        SharedPreferences.Editor editor = prefs.edit();
+        writeClassicFeel(editor);
+        editor.apply();
+    }
+
+    static void clearClassicFeel(SharedPreferences.Editor editor) {
+        for (Object[] entry : CLASSIC_VALUES) editor.remove((String) entry[1]);
+    }
+
     static void writeClassicFeel(SharedPreferences.Editor editor) {
         for (Object[] entry : CLASSIC_VALUES) {
             var key = (String) entry[1];
@@ -13660,6 +14043,10 @@ public class SettingsActivity extends AppCompatActivity {
         for (Setting setting : settings) {
             if (!isPersonal(setting)) setting.reset();
         }
+        setClassicValues();
+    }
+
+    private void setClassicValues() {
         for (Object[] entry : CLASSIC_VALUES) setClassicValue((String) entry[1], entry[2]);
     }
 
@@ -16412,12 +16799,32 @@ public class SettingsActivity extends AppCompatActivity {
             if (config.birdTrail) recordTrail();
 
             if (weatherNow() > 0) {
-                weather.update(deltaSec, pipeSpeed * 0.1f, birdRect, light != null && light.lit());
+                weather.update(deltaSec);
                 if (weatherNow() == WEATHER_STORM && random.nextFloat() < LIGHTNING_PER_SEC * deltaSec) {
                     strikeLightning();
                 }
             }
             updateBlur(deltaSec, previousX, previousY, previousRotation);
+            if (light == null || !light.lit()) movePixelWeather(deltaSec);
+        }
+
+        private final PixelWeather pixelWeather = new PixelWeather();
+        private float pixelScroll;
+
+        private void movePixelWeather(float deltaSec) {
+            int kind = weatherNow();
+            pixelScroll = (pixelScroll + pipeSpeed * config.groundScroll * deltaSec) % (ground.getWidth() * 400f);
+            if (kind == 0 && !pixelWeather.isVisible()) return;
+            pixelWeather.begin(deltaSec, width, height, groundTop, Math.max(0.5f, scale), pixelScroll, kind, 1f, false,
+                    nightNow());
+            float pipeWidth = pipeUp.getWidth();
+            float wide = pipeWidth * Math.max(0.1f, config.pipeWidth);
+            for (int i = 0; i < pipes.size(); i++) {
+                PreviewPipe pipe = pipes.get(i);
+                float top = gapTop(pipe);
+                pixelWeather.addPipe(pipe, pipe.x - (wide - pipeWidth) / 2f, wide, top + pipeGap, top);
+            }
+            pixelWeather.moveBird(deltaSec, birdX, birdY, 11f * scale * Math.abs(config.birdSize), false);
         }
 
         private boolean isGolden(PreviewPipe pipe) {
@@ -16852,15 +17259,15 @@ public class SettingsActivity extends AppCompatActivity {
             if (blend) canvas.saveLayerAlpha(null, Math.round(255f * (1f - mix)));
             if (plain) {
                 drawBackground(canvas);
-                if (weatherNow() > 0) weather.drawBack(canvas);
+                boolean showing = pixelWeather.isVisible();
+                if (showing) pixelWeather.drawBack(canvas);
                 drawPipes(canvas);
                 drawGround(canvas);
+                if (showing) pixelWeather.drawOnWorld(canvas);
                 drawTrail(canvas);
                 drawBird(canvas);
-                if (weatherNow() > 0) {
-                    weather.drawFront(canvas);
-                    weather.drawOverlay(canvas);
-                }
+                if (showing) pixelWeather.drawFront(canvas);
+                if (weatherNow() > 0) weather.drawOverlay(canvas);
             }
             if (blend) canvas.restore();
             if (hitboxTimer > 0f || config.showHitboxes) {
@@ -17184,31 +17591,11 @@ public class SettingsActivity extends AppCompatActivity {
             float life = 0.25f;
         }
 
-        private static final class PreviewDrop {
-            float x;
-            float y;
-            float depth;
-            float speed;
-            float size;
-            float length;
-            float phase;
-            float bounceX;
-            float bounceY;
-        }
-
         private static final class PreviewWeather {
-            private static final int LAYER_SIZE = 80;
-            private static final int BANDS = 4;
-            private static final int BAND_SIZE = LAYER_SIZE / BANDS;
             private static final float BOLT_LIFE_SEC = 0.25f;
 
             private final Random random;
-            private final PreviewDrop[] front = new PreviewDrop[LAYER_SIZE];
-            private final PreviewDrop[] back = new PreviewDrop[LAYER_SIZE];
-            private final float[] lines = new float[BAND_SIZE * 4];
             private final List<PreviewBolt> bolts = new ArrayList<>();
-            private final Paint rainPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            private final Paint snowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final Paint boltPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final Paint stormPaint = new Paint();
@@ -17222,16 +17609,6 @@ public class SettingsActivity extends AppCompatActivity {
 
             PreviewWeather(Random random) {
                 this.random = random;
-                float bandWidth = 0.5f / BANDS;
-                for (int i = 0; i < LAYER_SIZE; i++) {
-                    int band = i / BAND_SIZE;
-                    front[i] = new PreviewDrop();
-                    front[i].depth = 1.0f + (band + 0.5f) * bandWidth;
-                    back[i] = new PreviewDrop();
-                    back[i].depth = 0.5f + (band + 0.5f) * bandWidth;
-                }
-                rainPaint.setColor(Color.WHITE);
-                snowPaint.setColor(Color.WHITE);
                 boltPaint.setColor(Color.WHITE);
                 boltPaint.setStyle(Paint.Style.STROKE);
                 boltPaint.setStrokeCap(Paint.Cap.ROUND);
@@ -17254,43 +17631,15 @@ public class SettingsActivity extends AppCompatActivity {
 
                 float radius = Math.max(1f, (float) Math.hypot(width, height) / 2f * 1.09f);
                 frostPaint.setShader(new RadialGradient(width / 2f, height / 2f, radius,
-                                new int[] {Color.TRANSPARENT, Color.argb(200, 230, 230, 250)}, new float[] {0.3f, 1f},
+                                new int[] {Color.TRANSPARENT, Color.argb(110, 230, 230, 250)}, new float[] {0.3f, 1f},
                                 Shader.TileMode.CLAMP));
                 stormPaint.setShader(new RadialGradient(width / 2f, height / 2f, radius,
                                 new int[] {Color.TRANSPARENT, Color.argb(200, 0, 0, 20)}, new float[] {0.3f, 1f},
                                 Shader.TileMode.CLAMP));
-                scatterDrops();
             }
 
             void setType(int type) {
                 this.type = type;
-                scatterDrops();
-            }
-
-            private void scatterDrops() {
-                for (int i = 0; i < LAYER_SIZE; i++) {
-                    respawn(front[i]);
-                    front[i].y = random.nextFloat() * height;
-                    respawn(back[i]);
-                    back[i].y = random.nextFloat() * height;
-                }
-            }
-
-            private void respawn(PreviewDrop drop) {
-                drop.x = random.nextFloat() * width;
-                drop.y = (-50f - random.nextFloat() * 50f) * effectScale;
-                drop.bounceX = 0f;
-                drop.bounceY = 0f;
-                drop.phase = random.nextFloat() * 100f;
-                if (type == WEATHER_SNOW) {
-                    drop.size = (2f + random.nextFloat() * 4f) * drop.depth * effectScale;
-                    drop.speed = (30f + random.nextFloat() * 40f) * drop.depth * effectScale;
-                    drop.length = 0f;
-                } else {
-                    drop.size = (2f + random.nextFloat()) * drop.depth * effectScale;
-                    drop.length = (30f + random.nextFloat() * 40f) * drop.depth * effectScale;
-                    drop.speed = (700f + random.nextFloat() * 300f) * drop.depth * effectScale;
-                }
             }
 
             private PreviewBolt newBolt(float startX, float startY) {
@@ -17352,80 +17701,13 @@ public class SettingsActivity extends AppCompatActivity {
                 strikeFrom(width + away, height * 0.2f, targetX, targetY);
             }
 
-            void update(float deltaSec, float wind, Rect bird, boolean still) {
-                float decay = still ? 1f : (float) Math.pow(0.9, deltaSec * TARGET_FPS);
-                for (int i = 0; i < LAYER_SIZE && !still; i++) {
-                    moveDrop(front[i], deltaSec, wind, bird, decay);
-                    moveDrop(back[i], deltaSec, wind * 0.5f, bird, decay);
-                }
+            void update(float deltaSec) {
                 for (int i = bolts.size() - 1; i >= 0; i--) {
                     PreviewBolt bolt = bolts.get(i);
                     bolt.life -= deltaSec;
                     if (bolt.life <= 0f) bolts.remove(i);
                 }
                 if (flash > 0f) flash = Math.max(0f, flash - 4f * deltaSec);
-            }
-
-            private void moveDrop(PreviewDrop drop, float deltaSec, float wind, Rect bird, float decay) {
-                drop.y += drop.speed * deltaSec;
-                drop.x += drop.bounceX * deltaSec;
-                drop.y += drop.bounceY * deltaSec;
-                drop.bounceX *= decay;
-                drop.bounceY *= decay;
-
-                if (type == WEATHER_SNOW) {
-                    float sway = (float) Math.sin(drop.y / effectScale * 0.01f + drop.phase) * 50f * drop.depth
-                            * effectScale;
-                    drop.x += (wind * 0.1f * drop.depth + sway) * deltaSec;
-                    if (bird.contains((int) drop.x, (int) drop.y)) {
-                        float dx = drop.x - bird.centerX();
-                        float dy = drop.y - bird.centerY();
-                        float distance = Math.max(1f, (float) Math.sqrt(dx * dx + dy * dy));
-                        drop.bounceX = dx / distance * 200f * effectScale;
-                        drop.bounceY = -Math.abs(drop.speed) * 0.8f;
-                        drop.x += dx / distance * 5f * effectScale;
-                        drop.y += dy / distance * 5f * effectScale;
-                    }
-                } else {
-                    drop.x -= wind * drop.depth * deltaSec;
-                }
-
-                float side = 100f * effectScale;
-                if (drop.y > height + drop.length || drop.x < -side || drop.x > width + side) respawn(drop);
-            }
-
-            void drawBack(Canvas canvas) {
-                drawLayer(canvas, back);
-            }
-
-            void drawFront(Canvas canvas) {
-                drawLayer(canvas, front);
-            }
-
-            private void drawLayer(Canvas canvas, PreviewDrop[] drops) {
-                if (type == WEATHER_SNOW) {
-                    for (int i = 0; i < LAYER_SIZE; i++) {
-                        PreviewDrop drop = drops[i];
-                        snowPaint.setAlpha(Math.min(255, (int) (180 * drop.depth)));
-                        canvas.drawCircle(drop.x, drop.y, drop.size, snowPaint);
-                    }
-                    return;
-                }
-                for (int band = 0; band < BANDS; band++) {
-                    int first = band * BAND_SIZE;
-                    int count = 0;
-                    for (int i = first; i < first + BAND_SIZE; i++) {
-                        PreviewDrop drop = drops[i];
-                        lines[count++] = drop.x;
-                        lines[count++] = drop.y;
-                        lines[count++] = drop.x - 20f * drop.depth * effectScale;
-                        lines[count++] = drop.y + drop.length;
-                    }
-                    float depth = drops[first].depth;
-                    rainPaint.setAlpha(Math.min(255, (int) (160 * depth)));
-                    rainPaint.setStrokeWidth(Math.max(1f, 2.5f * depth * effectScale));
-                    canvas.drawLines(lines, 0, count, rainPaint);
-                }
             }
 
             void drawOverlay(Canvas canvas) {
@@ -17711,6 +17993,142 @@ final class AchievementCards {
             }
         }
         return Bitmap.createBitmap(card, SIDE, SIDE, Bitmap.Config.ARGB_8888);
+    }
+}
+
+final class InviteBanner extends LinearLayout {
+    private static final long CHECK_MS = 10000L, IDLE_CHECK_MS = 60000L, ANSWER_MS = 40000L;
+    private final Activity activity;
+    private final TextView title, detail;
+    private final Runnable check = this::checkInvites;
+    private SettingsActivity.Leaderboard.Invite shown;
+    private boolean isResumed, isQuiet;
+    private long askedAt = -ANSWER_MS;
+
+    InviteBanner(Activity activity, ViewGroup holder) {
+        super(activity);
+        this.activity = activity;
+        float density = PixelUi.densityOf(activity);
+        int gap = Math.round(8f * density);
+        setGravity(Gravity.CENTER_VERTICAL);
+        setBackground(new PixelUi.PixelSheet(activity, 4, PixelUi.INK, PixelUi.CARD));
+        setPadding(Math.round(14f * density), gap, gap, gap);
+        var words = new LinearLayout(activity);
+        words.setOrientation(LinearLayout.VERTICAL);
+        title = addLine(words, 15f, PixelUi.INK);
+        detail = addLine(words, 12f, PixelUi.SOFT);
+        addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        var join = new PixelUi.PixelKey(activity, "Join", null, PixelUi.GOOD);
+        join.setOnClickListener(view -> joinRoom());
+        addKey(join, gap);
+        var close = new PixelUi.PixelKey(activity, null, "close", PixelUi.PLAIN);
+        close.setContentDescription("Not now");
+        close.setOnClickListener(view -> dismiss());
+        addKey(close, gap);
+        setClickable(true);
+        setVisibility(GONE);
+        var place = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP);
+        place.setMargins(gap, gap, gap, 0);
+        holder.addView(this, place);
+    }
+
+    private TextView addLine(LinearLayout words, float size, int color) {
+        var line = new TextView(activity);
+        line.setTypeface(PixelUi.regularFont(activity));
+        line.setTextSize(size);
+        line.setTextColor(color);
+        words.addView(line);
+        return line;
+    }
+
+    private void addKey(View key, int gap) {
+        var place = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        place.leftMargin = gap;
+        addView(key, place);
+    }
+
+    void placeBelow(int top) {
+        var place = (FrameLayout.LayoutParams) getLayoutParams();
+        int margin = top + place.leftMargin;
+        if (place.topMargin == margin) return;
+        place.topMargin = margin;
+        setLayoutParams(place);
+    }
+
+    void resume() {
+        isResumed = true;
+        removeCallbacks(check);
+        postDelayed(check, 700L);
+    }
+
+    void pause() {
+        isResumed = false;
+        removeCallbacks(check);
+    }
+
+    void setQuiet(boolean quiet) {
+        isQuiet = quiet;
+        if (quiet) hide();
+    }
+
+    private void checkInvites() {
+        if (!isResumed) return;
+        removeCallbacks(check);
+        SharedPreferences prefs = activity.getSharedPreferences(SettingsActivity.PREFS_NAME, Context.MODE_PRIVATE);
+        postDelayed(check, SettingsActivity.Leaderboard.hasFriends(prefs) ? CHECK_MS : IDLE_CHECK_MS);
+        if (shown != null && !SettingsActivity.Leaderboard.isFresh(shown)) hide();
+        long now = SystemClock.elapsedRealtime();
+        if (isQuiet || now - askedAt < ANSWER_MS || !SettingsActivity.Leaderboard.watchesInvites(activity)) return;
+        askedAt = now;
+        SettingsActivity.Leaderboard.checkInbox(activity, this::post, (lists, error) -> {
+            askedAt = -ANSWER_MS;
+            if (!isResumed || lists == null) return;
+            SettingsActivity.Leaderboard.Invite next = SettingsActivity.Leaderboard.nextInvite(lists);
+            if (next == null) hide();
+            else if (shown == null || !shown.key().equals(next.key())) show(next);
+        });
+    }
+
+    private void show(SettingsActivity.Leaderboard.Invite invite) {
+        shown = invite;
+        title.setText(invite.name + " invited you");
+        detail.setText("Join their online match");
+        moveToTop();
+        setVisibility(VISIBLE);
+        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        announceForAccessibility(title.getText());
+        if (PixelUi.reducedMotion) return;
+        setTranslationY(-120f * PixelUi.densityOf(activity));
+        animate().translationY(0f).setDuration(260L).start();
+    }
+
+    private void moveToTop() {
+        var holder = (ViewGroup) getParent();
+        if (holder == null || holder.getChildAt(holder.getChildCount() - 1) == this) return;
+        ViewGroup.LayoutParams place = getLayoutParams();
+        holder.removeView(this);
+        holder.addView(this, place);
+    }
+
+    private void hide() {
+        shown = null;
+        setVisibility(GONE);
+    }
+
+    private void dismiss() {
+        if (shown != null) SettingsActivity.Leaderboard.answerInvite(activity, shown);
+        hide();
+    }
+
+    private void joinRoom() {
+        if (shown == null) return;
+        SettingsActivity.Leaderboard.openLater(shown);
+        hide();
+        activity.startActivity(new Intent(activity,
+                        MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        activity.finish();
     }
 }
 

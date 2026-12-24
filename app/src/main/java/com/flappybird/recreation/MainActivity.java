@@ -171,6 +171,7 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
         super.onCreate(savedInstanceState);
         hideSystemBars();
         SettingsActivity.keepFirstChoices(gamePrefs());
+        SettingsActivity.startWithClassicFeel(gamePrefs());
         Leaderboard.start(this);
 
         setContentView(R.layout.main);
@@ -291,10 +292,9 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
         var page = new GameView.DialogPage(GameView.ASK_NAME, taken ? "NEW NAME" : "WELCOME",
                 taken ? "That name can't be used. Pick another one" : "What should we call you?");
         Runnable skip = taken ? null : () -> callback.onNamePicked(null);
+        page.details = "Other players see your name, scores, device, Android version and when you last played. "
+                + "Good rounds post by themselves. You can change that in Settings > Profile.";
         setupLit = asksGraphics();
-        page.details = "Your name, scores, device, Android version and last played "
-                + "time show on the online leaderboard. Fair rounds post "
-                + "automatically. Change any of that in Settings > Profile.";
         page.placedAt(1, taken || gamePrefs().getBoolean("nameLater", false) ? 1 : countSetupPages());
         setup.askName(page, current, new NamePanel.Listener() {
             @Override
@@ -369,8 +369,17 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
         var page = new GameView.DialogPage(GameView.ASK_NAME, "YOUR HANDLE", "Pick your own @handle");
         page.asksHandle = true;
         page.ownerName = name;
-        page.details = (isNew ? "" : "Everyone gets one now. ")
-                + "Friends type it to add you. Choose well: it's yours for good and can never be changed.";
+        page.details = isNew
+                        ? "Every player needs one. Friends type it to add you. Choose "
+                                + "well: it's yours for good and can never be changed."
+                : Leaderboard.handleOverdue(gamePrefs())
+                        ? "Every player needs one now, so going online waits until you pick "
+                                + "yours. It's yours for good and can never be changed."
+                : Leaderboard.handleDeadline(gamePrefs()) > 0L
+                        ? "Every player needs one by " + Leaderboard.handleDate(gamePrefs())
+                                + ". Accounts without one get deleted, with their scores and coins. It can never be changed."
+                : "Every player needs one now. Friends type it to add you. Choose "
+                        + "well: it's yours for good and can never be changed.";
         page.placedAt(isNew ? 2 : 1, isNew ? countSetupPages() : 1);
         setup.askName(page, "", new NamePanel.Listener() {
             private boolean another;
@@ -423,10 +432,15 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
     }
 
     private int countSetupPages() {
-        return (Leaderboard.isConfigured() ? 2 : 0) + 5 + (setupLit ? 1 : 0);
+        return (Leaderboard.isConfigured() ? 2 : 0) + (choseOriginal() ? 3 : 5) + (setupLit ? 1 : 0);
+    }
+
+    private boolean choseOriginal() {
+        return Boolean.TRUE.equals(gamePrefs().getAll().get(FIRST_ORIGINAL));
     }
 
     private GameView.DialogPage pageAt(GameView.DialogPage page, int step) {
+        if (step > 2 && choseOriginal()) step--;
         int total = countSetupPages();
         int before = Leaderboard.isConfigured() ? 2 : 0;
         return page.placedAt(before + step, total);
@@ -589,8 +603,8 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
         if (gameView.online.isOpen() || gameView.unlocks.isOpen()) return;
         GameView.DialogPage page = new GameView.DialogPage(GameView.ASK_SCENE, "SKY AND WEATHER",
                         "What should the sky do?")
-                .withChoices("CHANGING", "Rain, snow, storms and new maps while you play", "CLASSIC",
-                        "Only day or night, like the 2013 game")
+                .withChoices("CHANGING", "Rain, snow, storms and new places while you play", "CLASSIC",
+                        "Always a normal day or night, like in 2013")
                 .withFooter("Only looks change. Your scores count the same either way");
         page.nextLabel = "START FLYING";
         if (gameView.welcome.isOpen()) pageAt(page, setupLit ? 6 : 5);
@@ -617,10 +631,13 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
         }
         GameView.DialogPage page = new GameView.DialogPage(GameView.ASK_GRAPHICS, "GRAPHICS",
                         "How should the game look?")
-                .withChoices("ENHANCED", "Lighting, shadows and better weather", "REGULAR",
-                        "The normal look. Uses less battery")
+                .withChoices("ENHANCED", "Real light, shadows and reflections. Uses more battery", "REGULAR",
+                        "The simple pixel look. Runs well on every device")
                 .withFooter("You can change this in Settings > Graphics");
-        if (gameView.welcome.isOpen()) pageAt(page, 5);
+        if (gameView.welcome.isOpen()) {
+            pageAt(page, 5);
+            if (choseOriginal()) page.nextLabel = "START FLYING";
+        }
         gameView.welcome.askChoice(page, regular -> {
             boolean enhanced = !regular;
             SharedPreferences.Editor choice = gamePrefs().edit()
@@ -643,11 +660,12 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
     }
 
     private void askWhichStyle() {
+        setupLit = asksGraphics();
         gameView.welcome.askChoice(pageAt(new GameView.DialogPage(GameView.ASK_STYLE, "GAME STYLE",
                                 "How do you want to play?")
-                        .withChoices("FULL GAME", "Coins, the shop, challenges and online matches", "ORIGINAL",
-                                "Just the 2013 game. Only day and night, no extras")
-                        .withFooter("You can change this in Settings > Online"), 1), original -> {
+                        .withChoices("FULL GAME", "Race other players, do challenges and unlock things", "ORIGINAL",
+                                "Just the 2013 game. No coins, shop or online matches")
+                        .withFooter("You can change all of this later in Settings"), 1), original -> {
             SharedPreferences.Editor editor = gamePrefs().edit();
             if (original) {
                 SettingsActivity.writeClassicFeel(editor);
@@ -670,18 +688,19 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
 
     private void askPhysics() {
         gameView.welcome.askChoice(pageAt(new GameView.DialogPage(GameView.ASK_PHYSICS, "BIRD PHYSICS",
-                                "How should the bird fly?")
-                        .withChoices("CLASSIC", "Plays like the 2013 game", "DEFAULT",
-                                "Smoother, a bit easier to control")
-                        .withFooter("You can change this in Settings > Game feel"), 2), modern -> {
+                                "How should your bird fly?")
+                        .withChoices("CLASSIC", "Just like the 2013 game. The best way to play", "ALTERNATIVE",
+                                "How this game was first coded. Less like the 2013 game")
+                        .withFooter("You can change this in Settings > Game feel"), 2), alternative -> {
             SharedPreferences.Editor editor = gamePrefs().edit();
-            if (!modern) SettingsActivity.writeClassicFeel(editor);
+            if (alternative) SettingsActivity.clearClassicFeel(editor);
+            else SettingsActivity.writeClassicFeel(editor);
             editor.putBoolean(KEY_PHYSICS_CHOSEN, true)
                     .putBoolean(FIRST_KEPT, true)
-                    .putBoolean(FIRST_CLASSIC, !modern)
+                    .putBoolean(FIRST_CLASSIC, !alternative)
                     .putInt(KEY_SETUP_STEP, SETUP_BLUR)
                     .apply();
-            if (gameView != null) gameView.physicsChosen(!modern);
+            if (gameView != null) gameView.physicsChosen(!alternative);
             nextSetup();
         });
     }
@@ -689,7 +708,8 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
     private void askBlur() {
         gameView.welcome.askChoice(pageAt(new GameView.DialogPage(GameView.ASK_BLUR, "MENU LOOK",
                                 "What should be behind menus?")
-                        .withChoices("BLUR", "Blurs the game behind menus", "SHADE", "Darkens the game behind menus")
+                        .withChoices("BLUR", "The game gets soft and blurry", "SHADE",
+                                "The game gets darker but stays sharp")
                         .withFooter("You can change this in Settings > Screen"), 3), plain -> {
             gamePrefs().edit()
                     .putBoolean(PREF_MENU_BLUR, !plain)
@@ -703,10 +723,11 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
 
     private void askIcon() {
         GameView.DialogPage page = pageAt(new GameView.DialogPage(GameView.ASK_ICON, "SETTINGS BUTTON",
-                                "Show the settings button?")
-                        .withChoices("SHOW IT", "Settings are always one tap away", "HIDE IT",
-                                "Hidden. Tapping that corner still opens settings")
+                                "Do you want a settings button?")
+                        .withChoices("SHOW IT", "A gear in the corner of the main screen", "HIDE IT",
+                                "No gear. Tapping the empty corner still opens settings")
                         .withFooter("You can change this in Settings > Screen"), 4);
+        if (choseOriginal() && !setupLit) page.nextLabel = "START FLYING";
         gameView.welcome.askChoice(page, hide -> {
             gamePrefs().edit()
                     .putBoolean(PREF_HIDE_SETTINGS_ICON, hide)
@@ -899,7 +920,10 @@ public class MainActivity extends AppCompatActivity implements GameView.BoardHos
         hideSystemBars();
         updateEnhancedGraphics();
         if (lightView != null) lightView.onResume();
-        if (gameView != null) gameView.resume();
+        if (gameView != null) {
+            gameView.resume();
+            gameView.online.openChosenInvite();
+        }
     }
 
     private void updateEnhancedGraphics() {
@@ -1149,6 +1173,7 @@ final class SnowField {
     private double travelled;
     private float scrollSpeed;
     private boolean isSnowing, started, wasCrashed, birdLanded;
+    private final float[] strokes = new float[4096];
 
     private static final class Heap {
         Object owner;
@@ -1565,6 +1590,93 @@ final class SnowField {
         }
     }
 
+    void drawPixels(Canvas canvas, Paint dotPaint) {
+        if (snowDepth > 0.01f) {
+            drawGroundSnow(canvas, dotPaint);
+            dotPaint.setStrokeWidth(pixel + 1f);
+            for (Heap heap : heaps) {
+                if (heap.owner != null && heap.seenThisFrame) drawHeap(canvas, heap, dotPaint);
+            }
+        }
+        for (int pass = 0; pass < 3; pass++) {
+            int count = 0;
+            for (int i = 0; i < puffCount; i++) {
+                boolean grain = puffKind[i] >= 1f;
+                float left = 1f - puffAge[i] / puffLife[i];
+                if ((grain ? 0 : left > 0.5f ? 1 : 2) != pass) continue;
+                strokes[count++] = puffX[i];
+                strokes[count++] = puffY[i];
+            }
+            if (count == 0) continue;
+            dotPaint.setColor(pass == 0 ? 0xFFFFFFFF : 0xFFEEF4FC);
+            dotPaint.setAlpha(pass == 0 ? 245 : pass == 1 ? 170 : 80);
+            dotPaint.setStrokeWidth(pixel * (pass == 0 ? 1.6f : pass == 1 ? 2.4f : 3.4f));
+            canvas.drawPoints(strokes, 0, count, dotPaint);
+        }
+    }
+
+    private int addColumn(int count, float x, float top, float bottom) {
+        if (count + 4 > strokes.length) return count;
+        strokes[count] = x;
+        strokes[count + 1] = top;
+        strokes[count + 2] = x;
+        strokes[count + 3] = bottom;
+        return count + 4;
+    }
+
+    private void drawStrokes(Canvas canvas, int count, int color, Paint brush) {
+        if (count == 0) return;
+        brush.setColor(color);
+        canvas.drawLines(strokes, 0, count, brush);
+    }
+
+    private void drawHeap(Canvas canvas, Heap heap, Paint brush) {
+        float reach = heap.halfWidth + pixel;
+        int columns = Math.min(160, Math.round(reach * 2f / pixel));
+        float left = heap.centerX - reach;
+        for (int part = 0; part < 2; part++) {
+            int count = 0;
+            for (int i = 0; i < columns; i++) {
+                float share = (i + 0.5f) / columns, at = share * (COLS - 1f);
+                int from = Math.min(COLS - 2, (int) at);
+                float high = heap.heightAt[from] + (heap.heightAt[from + 1] - heap.heightAt[from]) * (at - from);
+                float lie = share * 2f - 1f;
+                int tall = Math.round(high);
+                if (tall <= 0) continue;
+                float hang = snowDepth * Math.min(1f, high / 3f)
+                        * (1.5f + 3.4f * Math.max(0f, (float) Math.sin(lie * 7f + heap.seed * 3f)));
+                float x = left + (i + 0.5f) * pixel;
+                float low = heap.topY + Math.round(hang) * pixel;
+                if (part == 0) count = addColumn(count, x, heap.topY - tall * pixel, low);
+                else if (tall > 1 || hang > 1f) count = addColumn(count, x, heap.topY - tall * pixel, low - pixel);
+            }
+            drawStrokes(canvas, count, part == 0 ? 0xFFB4C8E4 : 0xFFFCFEFF, brush);
+        }
+    }
+
+    private void drawGroundSnow(Canvas canvas, Paint brush) {
+        float wide = pixel * 2f;
+        brush.setStrokeWidth(wide + 1f);
+        int first = (int) Math.floor(travelled / wide);
+        int columns = Math.min(strokes.length / 4 - 1, (int) Math.ceil(width / wide) + 2);
+        for (int part = 0; part < 2; part++) {
+            int count = 0;
+            for (int i = 0; i < columns; i++) {
+                int column = first + i;
+                float x = (float) (column * (double) wide - travelled) + wide / 2f;
+                float high = Math.max(0f, groundSnowAt(x));
+                int tall = Math.round(high);
+                float cover = snowDepth
+                        * (6f + 3f * (float) Math.sin(column * 0.21f) + 2.4f * (float) Math.sin(column * 0.53f + 1f));
+                float low = floorY + Math.max(0, Math.round(cover)) * pixel;
+                if (tall <= 0 && cover < 0.5f) continue;
+                count = addColumn(count, x, floorY - tall * pixel,
+                        part == 0 ? low : Math.max(floorY - tall * pixel, low - pixel * 1.5f));
+            }
+            drawStrokes(canvas, count, part == 0 ? 0xFFAFC4E2 : 0xFFF8FBFF, brush);
+        }
+    }
+
     private static byte packHeight(float high) {
         return (byte) Math.max(0, Math.min(255, Math.round(high * 255f / 16f)));
     }
@@ -1622,6 +1734,553 @@ final class SnowField {
                     : 0.72f * (1f - fraction) * (1f - fraction) * Math.min(1f, puffAge[i] * 20f);
             to.snowParticles[at + 4] = puffKind[i];
         }
+    }
+}
+
+final class PixelWeather {
+    private static final int RAIN = 1, STORM = 2, SNOW = 3;
+    private static final int FAR = 120, MIDDLE = 84, NEAR = 30, DROPS = FAR + MIDDLE + NEAR;
+    private static final int BITS = 220, MAX_PIPES = 12, CLOUD_WIDE = 144, CLOUD_TALL = 72;
+    private static final float[] DEPTHS = {0.55f, 1f, 1.7f};
+    private static final int[] FIRST = {0, FAR, FAR + MIDDLE, DROPS};
+    private static Bitmap[] cloudArt;
+    private static Bitmap softFlake;
+
+    private final Random random = new Random(29L);
+    private final float[] dropX = new float[DROPS];
+    private final float[] dropY = new float[DROPS];
+    private final float[] dropSpeed = new float[DROPS];
+    private final float[] dropSize = new float[DROPS];
+    private final float[] dropPhase = new float[DROPS];
+    private final float[] dropLanding = new float[DROPS];
+    private final float[] pushX = new float[DROPS], pushY = new float[DROPS];
+    private final float[] bitX = new float[BITS];
+    private final float[] bitY = new float[BITS];
+    private final float[] bitGoX = new float[BITS];
+    private final float[] bitGoY = new float[BITS];
+    private final float[] bitAge = new float[BITS];
+    private final float[] bitLife = new float[BITS];
+    private final float[] ringX = new float[24];
+    private final float[] ringY = new float[24];
+    private final float[] ringAge = new float[24];
+    private final float[] pipeLeft = new float[MAX_PIPES];
+    private final float[] pipeWide = new float[MAX_PIPES];
+    private final float[] pipeTop = new float[MAX_PIPES];
+    private final float[] pipeLip = new float[MAX_PIPES];
+    private final int[] pipeSeed = new int[MAX_PIPES];
+    private final float[] dots = new float[DROPS * 2 + BITS * 2];
+    private final float[] streaks = new float[DROPS * 4];
+    private final SnowField snowField = new SnowField();
+    private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint dotPaint = new Paint();
+    private final Paint tintPaint = new Paint();
+    private final Paint washPaint = new Paint();
+    private final Paint artPaint = new Paint();
+    private final Paint mistPaint = new Paint();
+    private final RectF place = new RectF();
+    private int kind, bitCount, nextRing, pipeCount;
+    private float width, height, floorY, pixel = 1f, scroll, speed, time, share, wet, gloom, pile, pour, wind, gust,
+            dark;
+    private float birdX, birdY, birdRound, birdGoX, birdGoY, mistTop = -1f;
+    private boolean birdKnown, isScattered;
+
+    PixelWeather() {
+        linePaint.setColor(Color.WHITE);
+        dotPaint.setColor(Color.WHITE);
+        dotPaint.setStrokeCap(Paint.Cap.BUTT);
+        tintPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.MULTIPLY));
+        Arrays.fill(ringAge, 9f);
+    }
+
+    boolean isVisible() {
+        return kind != 0 && share > 0f || wet > 0.01f || pile > 0.002f || gloom > 0.01f;
+    }
+
+    void clear() {
+        kind = bitCount = 0;
+        wet = pile = gloom = pour = 0f;
+        isScattered = false;
+        Arrays.fill(ringAge, 9f);
+        snowField.clear();
+    }
+
+    void settleAtOnce() {
+        if (kind == SNOW) pile = Math.max(pile, 0.7f);
+        else if (kind != 0) wet = 1f;
+        gloom = kind == 0 ? 0f : 1f;
+    }
+
+    void begin(float seconds, float width, float height, float floorY, float pixel, float scroll, int kind, float share,
+            boolean pouring, float dark) {
+        if (this.width != width || this.height != height || this.pixel != pixel) isScattered = false;
+        this.width = width;
+        this.height = height;
+        this.floorY = floorY;
+        this.pixel = pixel;
+        this.dark = dark;
+        this.share = kind == 0 ? 0f : share;
+        if (this.kind != kind) {
+            boolean similar = kind != SNOW && this.kind != SNOW && kind != 0 && this.kind != 0;
+            this.kind = kind;
+            if (!similar) isScattered = false;
+        }
+        if (!isScattered && kind != 0) scatter();
+        float moved = scroll - this.scroll;
+        this.scroll = scroll;
+        if (Math.abs(moved) > width * 0.5f) moved = 0f;
+        float now = seconds > 0.0005f ? moved / seconds : 0f;
+        speed += (now - speed) * Math.min(1f, seconds * 8f);
+        time += seconds;
+        float ease = 1f - (float) Math.exp(-seconds * 1.6f);
+        gloom += (this.share - gloom) * ease;
+        wet += ((kind == RAIN || kind == STORM ? this.share : 0f) - wet) * ease * (kind == 0 ? 0.35f : 0.8f);
+        pour += ((pouring ? 1f : 0f) - pour) * ease;
+        pile = Math.max(0f, Math.min(1f, pile + (kind == SNOW && share > 0.3f ? seconds / 45f : -seconds / 6f)));
+        float blow = 0.55f * (float) Math.sin(time * 0.37f) + 0.45f * (float) Math.sin(time * 0.83f + 1.3f);
+        gust = Math.max(0f, blow) * Math.max(0f, blow);
+        wind = (kind == STORM ? -95f : kind == SNOW ? -9f : -26f) - gust * (kind == STORM ? 120f : 34f);
+        pipeCount = 0;
+        float snowDepth = snowDepth();
+        if (snowDepth > 0f || kind == SNOW) {
+            snowField.beginFrame(seconds, pixel, width, floorY, scroll, snowDepth, kind == SNOW);
+        } else {
+            snowField.clear();
+        }
+        for (int i = 0; i < ringAge.length; i++) {
+            ringAge[i] += seconds;
+            ringX[i] -= moved;
+        }
+        moveDrops(seconds, moved);
+        moveBits(seconds, moved);
+    }
+
+    private float snowDepth() {
+        return pile < 0.002f ? 0f : 0.12f * Math.min(1f, pile * 20f) + 0.88f * pile;
+    }
+
+    void addPipe(Object owner, float left, float wide, float top, float lip) {
+        if (pipeCount == MAX_PIPES || left > width || left + wide < 0f) return;
+        pipeLeft[pipeCount] = left;
+        pipeWide[pipeCount] = wide;
+        pipeTop[pipeCount] = top;
+        pipeLip[pipeCount] = lip;
+        pipeSeed[pipeCount++] = System.identityHashCode(owner) & 0xFFFF;
+        if (snowDepth() > 0f) snowField.trackPipe(owner, left, wide, top, lip);
+    }
+
+    void moveBird(float seconds, float x, float y, float round, boolean crashed) {
+        boolean near = birdKnown && seconds > 0.0005f && Math.abs(x - birdX) + Math.abs(y - birdY) < 90f * pixel;
+        birdGoX = near ? (x - birdX) / seconds + speed : 0f;
+        birdGoY = near ? (y - birdY) / seconds : 0f;
+        birdKnown = true;
+        birdX = x;
+        birdY = y;
+        birdRound = round;
+        if (snowDepth() > 0f || kind == SNOW) snowField.pushBird(x, y, round, crashed);
+    }
+
+    private void scatter() {
+        isScattered = true;
+        for (int i = 0; i < DROPS; i++) {
+            respawn(i);
+            dropY[i] = random.nextFloat() * height;
+        }
+    }
+
+    private static int layerOf(int drop) {
+        return drop < FAR ? 0 : drop < FAR + MIDDLE ? 1 : 2;
+    }
+
+    private void respawn(int i) {
+        float depth = DEPTHS[layerOf(i)] * (0.85f + 0.3f * random.nextFloat());
+        dropX[i] = random.nextFloat() * (width + 120f * pixel) - 20f * pixel;
+        dropY[i] = -(10f + 60f * random.nextFloat()) * pixel;
+        dropPhase[i] = random.nextFloat() * 100f;
+        dropSize[i] = depth;
+        pushX[i] = pushY[i] = 0f;
+        dropSpeed[i] = kind == SNOW
+                ? (24f + 20f * random.nextFloat()) * depth
+                : (420f + 120f * random.nextFloat()) * depth;
+        dropLanding[i] = floorY + (2f + 5f * random.nextFloat()) * pixel;
+    }
+
+    private void moveDrops(float seconds, float moved) {
+        if (kind == 0 || seconds <= 0f) return;
+        boolean snowing = kind == SNOW;
+        float hurry = 1f + (kind == STORM ? 0.25f : 0f) + 0.45f * pour;
+        float keep = (float) Math.exp(-seconds * 2.6f);
+        for (int i = 0; i < DROPS; i++) {
+            float depth = dropSize[i];
+            float x = dropX[i], y = dropY[i];
+            float goX = wind * depth, goY = dropSpeed[i] * hurry;
+            if (snowing) {
+                float beat = time * (0.7f + 0.5f / depth) + dropPhase[i];
+                goX += (11f * (float) Math.sin(beat) + 5f * (float) Math.sin(beat * 2.3f)) * depth;
+                goY *= 0.82f + 0.22f * (float) Math.cos(beat * 2f);
+                stirByBird(i, x, y, seconds);
+            }
+            x += (goX * pixel + pushX[i]) * seconds - moved * 0.55f * Math.min(1f, depth);
+            float next = y + (goY * pixel + pushY[i]) * seconds;
+            pushX[i] *= keep;
+            pushY[i] *= keep;
+            if (i >= FAR && i < FAR + MIDDLE && lands(i, x, y, next, snowing)) continue;
+            dropX[i] = x < -60f * pixel ? x + width + 110f * pixel
+                    : x > width + 60f * pixel ? x - width - 110f * pixel
+                    : x;
+            dropY[i] = next;
+            if (next > (i < FAR ? floorY + 4f * pixel : height + 30f * pixel) || next < -90f * pixel) respawn(i);
+        }
+    }
+
+    private void stirByBird(int i, float x, float y, float seconds) {
+        if (!birdKnown || i < FAR) return;
+        float offX = x - birdX, offY = y - birdY, reach = birdRound * 2.6f;
+        float away = offX * offX + offY * offY;
+        if (away > reach * reach) return;
+        away = Math.max(pixel, (float) Math.sqrt(away));
+        float near = 1f - away / reach;
+        float shove = near * seconds * 11f;
+        pushX[i] += (birdGoX * 0.42f + offX / away * 90f * pixel) * shove;
+        pushY[i] += (birdGoY * 0.42f + offY / away * 90f * pixel) * shove;
+    }
+
+    private boolean lands(int i, float x, float y, float next, boolean snowing) {
+        float land = dropLanding[i];
+        boolean onPipe = false;
+        for (int k = 0; k < pipeCount; k++) {
+            if (x < pipeLeft[k] || x > pipeLeft[k] + pipeWide[k]) continue;
+            if (y < pipeTop[k] && next >= pipeTop[k]) {
+                land = pipeTop[k];
+                onPipe = true;
+            }
+        }
+        if (!snowing && !onPipe && birdKnown && Math.abs(x - birdX) < birdRound && y < birdY
+                && next >= birdY - birdRound) {
+            splash(x, birdY - birdRound * 0.8f, 2);
+            respawn(i);
+            return true;
+        }
+        if (next < land || y > land + 6f * pixel) return false;
+        if (!snowing && share > 0.2f) {
+            splash(x, land, 4);
+            if (!onPipe) {
+                ringX[nextRing] = x;
+                ringY[nextRing] = land + 1.5f * pixel;
+                ringAge[nextRing] = 0f;
+                nextRing = (nextRing + 1) % ringX.length;
+            }
+        }
+        respawn(i);
+        return true;
+    }
+
+    private void splash(float x, float y, int amount) {
+        for (int n = 0; n < amount && bitCount < BITS; n++) {
+            float side = random.nextFloat() * 2f - 1f;
+            addBit(x, y - pixel, side * (16f + 30f * random.nextFloat()) * pixel - speed * 0.2f,
+                    -(34f + 62f * random.nextFloat()) * (1f - 0.4f * Math.abs(side)) * pixel,
+                    0.24f + 0.16f * random.nextFloat());
+        }
+    }
+
+    private void addBit(float x, float y, float goX, float goY, float life) {
+        bitX[bitCount] = x;
+        bitY[bitCount] = y;
+        bitGoX[bitCount] = goX;
+        bitGoY[bitCount] = goY;
+        bitAge[bitCount] = 0f;
+        bitLife[bitCount++] = life;
+    }
+
+    private void moveBits(float seconds, float moved) {
+        for (int i = bitCount - 1; i >= 0; i--) {
+            bitAge[i] += seconds;
+            bitGoY[i] += 330f * pixel * seconds;
+            bitX[i] += bitGoX[i] * seconds - moved * 0.6f;
+            bitY[i] += bitGoY[i] * seconds;
+            if (bitAge[i] < bitLife[i]) continue;
+            int last = --bitCount;
+            bitX[i] = bitX[last];
+            bitY[i] = bitY[last];
+            bitGoX[i] = bitGoX[last];
+            bitGoY[i] = bitGoY[last];
+            bitAge[i] = bitAge[last];
+            bitLife[i] = bitLife[last];
+        }
+    }
+
+    void drawBack(Canvas canvas) {
+        if (gloom <= 0.01f) return;
+        float storm = kind == STORM ? 1f : 0f;
+        boolean snowing = kind == SNOW || kind == 0 && pile > wet;
+        float over = Math.max(width, height) * 0.25f;
+        int calm = snowing ? 0xFFA2B4D0 : storm > 0f ? 0xFF66738C : 0xFF8C9AAE;
+        tintPaint.setColor(SkinArt.mixColors(0xFFFFFFFF, calm, gloom * (1f - 0.45f * dark)));
+        canvas.drawRect(-over, -over, width + over, floorY + over, tintPaint);
+        int veil = SkinArt.mixColors(snowing ? 0xFFE4ECF6 : storm > 0f ? 0xFF7C8898 : 0xFFA4B2C0, 0xFF141C30,
+                dark * 0.86f);
+        washPaint.setColor(veil);
+        washPaint.setAlpha(Math.round(255f * gloom * (snowing ? 0.22f : storm > 0f ? 0.34f : 0.42f)));
+        canvas.drawRect(-over, -over, width + over, floorY + over, washPaint);
+        drawClouds(canvas, snowing ? 2 : storm > 0f ? 1 : 0);
+        if (kind == SNOW) drawFlakes(canvas, 0);
+        else if (kind != 0) drawRain(canvas, 0);
+    }
+
+    private void drawClouds(Canvas canvas, int tone) {
+        if (cloudArt == null) cloudArt = new Bitmap[6];
+        float cell = height / 256f, tile = CLOUD_WIDE * cell;
+        for (int layer = 0; layer < 2; layer++) {
+            int slot = tone * 2 + layer;
+            if (cloudArt[slot] == null || cloudArt[slot].isRecycled()) cloudArt[slot] = paintClouds(tone, layer);
+            float slide = time * (layer == 0 ? 5f : 9f) * cell + scroll * (layer == 0 ? 0.06f : 0.12f);
+            float start = -(slide % tile + tile) % tile - tile * 0.4f * layer;
+            float top = (1f - gloom) * -34f * cell - (layer == 0 ? 2f : 10f) * cell;
+            artPaint.setAlpha(Math.round(255f * gloom * (1f - 0.62f * dark) * (layer == 0 ? 0.75f : 0.92f)));
+            for (float x = start; x < width; x += tile) {
+                place.set(x, top, x + tile, top + CLOUD_TALL * cell);
+                canvas.drawBitmap(cloudArt[slot], null, place, artPaint);
+            }
+        }
+    }
+
+    private static Bitmap paintClouds(int tone, int layer) {
+        int[] light = {0xFFA4B2C2, 0xFF76839A, 0xFFDCE4F0};
+        int[] shade = {0xFF72829A, 0xFF465268, 0xFFA6B6D0};
+        int top = layer == 0 ? SkinArt.mixColors(light[tone], shade[tone], 0.5f) : light[tone];
+        int low = layer == 0 ? SkinArt.mixColors(shade[tone], 0xFF3C465C, tone == 2 ? 0.1f : 0.18f) : shade[tone];
+        int[] art = new int[CLOUD_WIDE * CLOUD_TALL];
+        int base = layer == 0 ? 34 : 22;
+        Arrays.fill(art, 0, CLOUD_WIDE * base, top);
+        for (int row = 2; row >= 0; row--) {
+            int count = 11 - row;
+            for (int i = 0; i < count; i++) {
+                int x = i * CLOUD_WIDE / count + SkinArt.noise(i, row + layer * 5, 83) * 9 / 100;
+                int wide = 13 + SkinArt.noise(i, row + layer * 5, 84) * 11 / 100;
+                int tall = 7 + SkinArt.noise(i, row + layer * 5, 85) * 6 / 100;
+                int y = base - 5 + row * 6 + SkinArt.noise(i, row + layer * 5, 86) * 6 / 100;
+                stampPuff(art, x, y, wide, tall, top, low);
+            }
+        }
+        return Bitmap.createBitmap(art, CLOUD_WIDE, CLOUD_TALL, Bitmap.Config.ARGB_8888);
+    }
+
+    private static void stampPuff(int[] art, int middleX, int middleY, int wide, int tall, int top, int low) {
+        for (int y = -tall; y <= tall; y++) {
+            int at = middleY + y;
+            if (at < 0 || at >= CLOUD_TALL) continue;
+            int half = (int) Math.round(wide * Math.sqrt(1.0 - y * y / (double) (tall * tall + 1)));
+            for (int x = -half; x <= half; x++) {
+                float deep = (y / (float) tall + 1f) / 2f + 0.16f * Math.abs(x) / wide
+                        + ((middleX + x + at & 1) == 0 ? 0.06f : -0.06f);
+                float step = deep < 0.42f ? 0f : deep < 0.66f ? 0.4f : deep < 0.84f ? 0.75f : 1f;
+                art[at * CLOUD_WIDE
+                        + ((middleX + x) % CLOUD_WIDE + CLOUD_WIDE) % CLOUD_WIDE] = SkinArt.mixColors(top, low, step);
+            }
+        }
+    }
+
+    void drawOnWorld(Canvas canvas) {
+        if (pile > 0.002f) snowField.drawPixels(canvas, dotPaint);
+        if (wet > 0.02f) {
+            drawWetGround(canvas);
+            drawDrips(canvas);
+        }
+        if (bitCount == 0) return;
+        for (int pass = 0; pass < 2; pass++) {
+            int count = 0;
+            for (int i = 0; i < bitCount; i++) {
+                if ((bitAge[i] > bitLife[i] * 0.55f) != (pass == 1)) continue;
+                dots[count++] = snapped(bitX[i]);
+                dots[count++] = snapped(bitY[i]);
+            }
+            dotPaint.setColor(0xFFE4F2FC);
+            dotPaint.setAlpha(pass == 0 ? 215 : 110);
+            dotPaint.setStrokeWidth(pixel * 1.7f);
+            if (count > 0) canvas.drawPoints(dots, 0, count, dotPaint);
+        }
+    }
+
+    private float snapped(float at) {
+        return (float) Math.floor(at / pixel) * pixel + pixel / 2f;
+    }
+
+    private void drawWetGround(Canvas canvas) {
+        washPaint.setColor(0xFF1C2C44);
+        washPaint.setAlpha(Math.round(74f * wet));
+        canvas.drawRect(0f, floorY + pixel, width, height, washPaint);
+        float each = 62f * pixel;
+        int first = (int) Math.floor(scroll / each) - 1;
+        for (int n = first; n * each - scroll < width; n++) {
+            float roll = SkinArt.noise(n, 3, 57) / 100f;
+            float half = (9f + 11f * roll) * pixel * Math.min(1f, wet * 1.4f);
+            float middle = n * each - scroll + (14f + 34f * SkinArt.noise(n, 4, 57) / 100f) * pixel;
+            float top = floorY + (4f + SkinArt.noise(n, 5, 57) % 5) * pixel;
+            washPaint.setColor(dark > 0.5f ? 0xFF7C94C4 : 0xFFBCD4E8);
+            washPaint.setAlpha(Math.round(150f * wet));
+            canvas.drawRect(snapped(middle - half), top, snapped(middle + half), top + 2f * pixel, washPaint);
+            canvas.drawRect(snapped(middle - half * 0.7f), top - pixel, snapped(middle + half * 0.7f), top + 3f * pixel,
+                    washPaint);
+            float glint = (float) Math.sin(time * 2.2f + n * 1.7f) * half * 0.5f;
+            washPaint.setColor(0xFFFFFFFF);
+            washPaint.setAlpha(Math.round(130f * wet));
+            canvas.drawRect(snapped(middle + glint - 3f * pixel), top, snapped(middle + glint + 2f * pixel),
+                    top + pixel, washPaint);
+        }
+        int count = 0;
+        for (int i = 0; i < ringAge.length; i++) {
+            float age = ringAge[i] / 0.42f;
+            if (age >= 1f) continue;
+            float reach = (2f + 7f * age) * pixel;
+            float tall = pixel * (0.6f + 1.4f * age);
+            count = addStreak(count, ringX[i] - reach, ringY[i], ringX[i] - reach * 0.45f, ringY[i] - tall);
+            count = addStreak(count, ringX[i] + reach, ringY[i], ringX[i] + reach * 0.45f, ringY[i] - tall);
+            count = addStreak(count, ringX[i] - reach * 0.7f, ringY[i] + tall * 0.7f, ringX[i] + reach * 0.7f,
+                    ringY[i] + tall * 0.7f);
+        }
+        if (count == 0) return;
+        linePaint.setColor(0xFFE4F2FC);
+        linePaint.setAlpha(Math.round(120f * wet));
+        linePaint.setStrokeWidth(pixel * 0.9f);
+        canvas.drawLines(streaks, 0, count, linePaint);
+    }
+
+    private void drawDrips(Canvas canvas) {
+        int count = 0, runs = 0;
+        for (int k = 0; k < pipeCount; k++) {
+            for (int n = 0; n < 3; n++) {
+                int seed = pipeSeed[k] * 7 + n * 131;
+                float at = pipeLeft[k] + pipeWide[k] * (0.12f + 0.76f * SkinArt.noise(seed, 2, 61) / 100f);
+                float cycle = 1.1f + SkinArt.noise(seed, 3, 61) / 90f;
+                float age = (time + SkinArt.noise(seed, 4, 61) * 0.05f) % cycle;
+                float fall = Math.max(0f, age - cycle * 0.42f);
+                float y = pipeLip[k] + pixel + 300f * fall * fall * pixel;
+                if (y < Math.min(pipeTop[k], floorY)) {
+                    dots[count++] = snapped(at);
+                    dots[count++] = snapped(y);
+                    dots[count++] = snapped(at);
+                    dots[count++] = snapped(y) + pixel;
+                }
+                float run = (time * (0.16f + SkinArt.noise(seed, 5, 61) / 420f) + SkinArt.noise(seed, 6, 61) / 100f)
+                        % 1f;
+                float wide = pipeLeft[k] + pipeWide[k] * (0.1f + 0.8f * SkinArt.noise(seed, 7, 61) / 100f);
+                float start = pipeTop[k] + 27f * pixel, end = floorY - 2f * pixel;
+                float head = start + (end - start) * run * run;
+                if (end - start > 20f * pixel) {
+                    runs = addStreak(runs, snapped(wide), Math.max(start, head - 13f * pixel), snapped(wide), head);
+                }
+                head = pipeLip[k] - 27f * pixel - (1f - run * run) * Math.min(150f * pixel, pipeLip[k] - 27f * pixel);
+                runs = addStreak(runs, snapped(wide), head - 13f * pixel, snapped(wide), head);
+            }
+        }
+        dotPaint.setColor(0xFFE4F2FC);
+        dotPaint.setAlpha(Math.round(225f * wet));
+        dotPaint.setStrokeWidth(pixel);
+        if (count > 0) canvas.drawPoints(dots, 0, count, dotPaint);
+        linePaint.setColor(0xFFF0F8FF);
+        linePaint.setAlpha(Math.round(92f * wet));
+        linePaint.setStrokeWidth(pixel);
+        if (runs > 0) canvas.drawLines(streaks, 0, runs, linePaint);
+    }
+
+    void drawFront(Canvas canvas) {
+        if (wet > 0.02f) drawMist(canvas);
+        if (kind == 0 || share <= 0f) return;
+        for (int layer = 1; layer < 3; layer++) {
+            if (kind == SNOW) drawFlakes(canvas, layer);
+            else drawRain(canvas, layer);
+        }
+    }
+
+    private void drawMist(Canvas canvas) {
+        float tall = 46f * pixel, top = floorY - tall;
+        if (mistTop != top) {
+            mistTop = top;
+            mistPaint.setShader(new LinearGradient(0f, top, 0f, floorY, 0x00D4E0EC, 0x6CD4E0EC, Shader.TileMode.CLAMP));
+        }
+        mistPaint.setAlpha(Math.round(255f * wet * (kind == STORM || pour > 0.5f ? 1f : 0.6f) * (1f - 0.55f * dark)));
+        canvas.drawRect(0f, top, width, floorY, mistPaint);
+    }
+
+    private int addStreak(int count, float x, float y, float toX, float toY) {
+        streaks[count] = x;
+        streaks[count + 1] = y;
+        streaks[count + 2] = toX;
+        streaks[count + 3] = toY;
+        return count + 4;
+    }
+
+    private void drawRain(Canvas canvas, int layer) {
+        int first = FIRST[layer], amount = FIRST[layer + 1] - first;
+        float heavy = kind == STORM || pour > 0.5f ? 1f : 0.72f;
+        int shown = Math.min(amount, Math.round(amount * heavy * Math.min(1f, share * 1.2f)));
+        float hurry = 1f + (kind == STORM ? 0.25f : 0f) + 0.45f * pour;
+        for (int part = 0; part < 2; part++) {
+            int count = 0;
+            for (int i = first; i < first + shown; i++) {
+                float tall = (layer == 0 ? 11f : layer == 1 ? 17f : 30f) * pixel * hurry * (0.8f + 0.4f * (i % 7) / 6f);
+                float lean = (wind * dropSize[i] * pixel - speed * 0.55f) / (dropSpeed[i] * hurry * pixel) * tall;
+                float x = dropX[i], y = dropY[i];
+                if (part == 0) count = addStreak(count, x - lean, y - tall, x - lean * 0.3f, y - tall * 0.3f);
+                else count = addStreak(count, x - lean * 0.42f, y - tall * 0.42f, x, y);
+            }
+            int alpha = layer == 0 ? 105 : layer == 1 ? 165 : 120;
+            linePaint.setColor(layer == 0 ? 0xFFCCDCEC : 0xFFE8F4FF);
+            linePaint.setAlpha(Math.round(alpha * (part == 0 ? 0.42f : 1f) * Math.min(1f, 0.3f + share)
+                                    * (1f - 0.35f * dark)));
+            linePaint.setStrokeWidth((layer == 0 ? 0.6f : layer == 1 ? 0.85f : 1.35f) * pixel);
+            if (count > 0) canvas.drawLines(streaks, 0, count, linePaint);
+        }
+    }
+
+    private void drawFlakes(Canvas canvas, int layer) {
+        int first = FIRST[layer];
+        int shown = Math.round((FIRST[layer + 1] - first) * Math.min(1f, share * 1.15f));
+        int alpha = Math.round((layer == 0 ? 190f : 245f) * Math.min(1f, share * 2f));
+        if (layer == 2) {
+            if (softFlake == null || softFlake.isRecycled()) softFlake = paintSoftFlake();
+            for (int i = first; i < first + shown; i++) {
+                float half = (2.8f + 2.8f * (i % 5) / 4f) * pixel;
+                artPaint.setAlpha(Math.round(alpha * (i % 3 == 0 ? 0.5f : 0.78f)));
+                place.set(dropX[i] - half, dropY[i] - half, dropX[i] + half, dropY[i] + half);
+                canvas.drawBitmap(softFlake, null, place, artPaint);
+            }
+            return;
+        }
+        dotPaint.setColor(0xFFFFFFFF);
+        dotPaint.setAlpha(alpha);
+        for (int part = 0; part < 3; part++) {
+            int count = 0;
+            for (int i = first; i < first + shown; i++) {
+                boolean big = layer == 1 && i % 3 == 0;
+                if (part == 0 && big || part > 0 && !big) continue;
+                if (part == 0) {
+                    dots[count++] = dropX[i];
+                    dots[count++] = dropY[i];
+                } else {
+                    float reach = 1.65f * pixel;
+                    boolean across = part == 1;
+                    count = addStreak(count, dropX[i] - (across ? reach : 0f), dropY[i] - (across ? 0f : reach),
+                            dropX[i] + (across ? reach : 0f), dropY[i] + (across ? 0f : reach));
+                }
+            }
+            if (count == 0) continue;
+            dotPaint.setStrokeWidth((layer == 0 ? 1.3f : part == 0 ? 2f : 1.1f) * pixel);
+            if (part == 0) canvas.drawPoints(dots, 0, count, dotPaint);
+            else canvas.drawLines(streaks, 0, count, dotPaint);
+        }
+    }
+
+    private static Bitmap paintSoftFlake() {
+        int size = 16;
+        int[] art = new int[size * size];
+        for (int i = 0; i < art.length; i++) {
+            float x = (i % size + 0.5f) / size * 2f - 1f;
+            float y = (i / size + 0.5f) / size * 2f - 1f;
+            float near = Math.max(0f, 1f - (float) Math.sqrt(x * x + y * y));
+            art[i] = Math.round(255f * Math.min(1f, near * 2.1f)) << 24 | 0xFFFFFF;
+        }
+        return Bitmap.createBitmap(art, size, size, Bitmap.Config.ARGB_8888);
     }
 }
 
@@ -1693,7 +2352,7 @@ final class LightScene {
     final float[] horizonColor = {1f, 0.45f, 0.2f, 0f};
     Bitmap plainOther;
     Bitmap plainNext;
-    float artMix, cloudBrightness, sunsetGlow, stars, bandX = 0.8f, falling = 1f, solidPixels, rainStrength;
+    float artMix, cloudBrightness, sunsetGlow, peakGlow, stars, bandX = 0.8f, falling = 1f, solidPixels, rainStrength;
     float sunBoost, sunny = 1f, sunSize = 1f, haze = 1f, rain = 1f, cloudAmount = 1f, drift, snowDepth, hitX, hitY,
             hitAge = 99f, hitPower;
 
@@ -1733,6 +2392,7 @@ final class LightScene {
         plainNext = from.plainNext;
         artMix = from.artMix;
         sunsetGlow = from.sunsetGlow;
+        peakGlow = from.peakGlow;
         cloudBrightness = from.cloudBrightness;
         stars = from.stars;
         bandX = from.bandX;
@@ -1978,6 +2638,39 @@ final class LightScene {
         grade[2] += 0.45f * sunsetGlow;
     }
 
+    void applySkyThroughTheDay(LightSettings look, float progress, float snowing, boolean flipped) {
+        int worn = style;
+        applyDayNightCycle(look, progress, snowing, flipped, false);
+        style = worn;
+        nightArt = false;
+        plainArt = plainOther = plainNext = null;
+        artMix = 0f;
+        cloudBrightness = 0f;
+        peakGlow = sunsetGlow;
+        sunX = nearerMiddle(sunX);
+        bandX = nearerMiddle(bandX);
+        sunSize *= 1.3f;
+        rays *= 1f + 0.3f * sunsetGlow;
+        float rose = sunsetGlow * (progress > 0.25f && progress < 0.5f ? 0.5f : 0.28f);
+        topColor[0] += (0.30f - topColor[0]) * rose * 0.6f;
+        topColor[1] += (0.16f - topColor[1]) * rose * 0.6f;
+        topColor[2] += (0.52f - topColor[2]) * rose * 0.6f;
+    }
+
+    static float nearerMiddle(float x) {
+        return 0.5f + (x - 0.5f) * 0.36f;
+    }
+
+    static void sunAndMoon(float progress, float[] spot) {
+        float d = Math.max(0f,
+                Math.min(1f, ((progress < 0.5f ? progress + 0.25f : progress - 0.75f) * 2f + 0.034f) / 1.068f));
+        float n = Math.max(0f, Math.min(1f, ((progress - 0.25f) * 2f - 0.078f) / 0.844f));
+        spot[0] = nearerMiddle(0.13f + 0.76f * (float) Math.pow(d, 0.82));
+        spot[1] = 0.71f - 0.55f * (float) Math.pow(Math.sin(Math.PI * d), 0.85);
+        spot[2] = nearerMiddle(0.12f + 0.74f * n);
+        spot[3] = 0.72f - 0.57f * (float) Math.pow(Math.sin(Math.PI * n), 0.80);
+    }
+
     void resetDayNightCycle() {
         plainOther = null;
         artMix = sunsetGlow = horizonColor[3] = 0f;
@@ -2004,6 +2697,9 @@ final class LightScene {
         } else if (style == SkyArt.RETRO_SUNSET) {
             green = 0.62f;
             blue = 0.72f;
+        } else if (style == SkyArt.SOLAR_ECLIPSE) {
+            power *= 0.42f;
+            rays *= 0.5f;
         }
         float[] shade = tint == null ? PLAIN_TINT : tint;
         sunColor[0] = red * (0.65f + 0.35f * shade[0]);
@@ -2718,7 +3414,6 @@ class GameView extends View implements Choreographer.FrameCallback {
         skyWeather = kind;
         weatherSystem.setWeatherType(kind);
         weatherSystem.setHeavyRain(false);
-        soundPlayer.updateWeatherSounds();
     }
 
     private void updateChangingScenery(float deltaSec) {
@@ -2728,7 +3423,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         if (weatherChanging()) {
             int planned = plannedWeather();
             if (planned != skyWeather) {
-                weatherShare = skyWeather == 0 ? 0f : Math.max(0f, weatherShare - deltaSec / 3.2f);
+                weatherShare = skyWeather == 0 ? 0f : Math.max(0f, weatherShare - deltaSec / 4.5f);
                 weatherRest = weatherShare <= 0f ? weatherRest + deltaSec : 0f;
                 if (weatherShare <= 0f && weatherRest > (skyWeather == 0 ? 1.2f : 2.2f)) {
                     setSky(planned);
@@ -2736,7 +3431,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                     if (planned == WEATHER_SNOW) soundPlayer.playExtra(Sounds.SNOWFALL, 0.2f);
                 }
             } else {
-                weatherShare = Math.min(1f, weatherShare + deltaSec / 4.5f);
+                weatherShare = Math.min(1f, weatherShare + deltaSec / 6f);
             }
             if (skyWeather != WEATHER_STORM || weatherShare < 0.5f) {
                 stormMet = false;
@@ -2756,6 +3451,7 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private boolean stormMet;
     private final SkyLife skyLife = new SkyLife();
+    private final float[] skySpots = new float[4];
 
     private void distantLightning() {
         weatherSystem.triggerLightning(screenWidth, getPlayableHeight() + systemBarTop);
@@ -2849,7 +3545,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
     }
 
-    private static final int[] PICKS = {Leaderboard.EVERYONE, Leaderboard.NORMAL_ONLY, Leaderboard.CLASSIC_ONLY,
+    private static final int[] PICKS = {Leaderboard.EVERYONE, Leaderboard.CLASSIC_ONLY, Leaderboard.NORMAL_ONLY,
             Leaderboard.TV_ONLY, Leaderboard.MODES + Challenges.STORM, Leaderboard.MODES + Challenges.UPSIDE,
             Leaderboard.MODES + Challenges.DIZZY, Leaderboard.MODES + Challenges.REVERSE,
             Leaderboard.MODES + Challenges.RAMP, Leaderboard.MODES + Challenges.FAST,
@@ -2858,7 +3554,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             Leaderboard.MODES + Challenges.GIANT, Leaderboard.MODES + Challenges.TINY,
             Leaderboard.MODES + Challenges.MOON, Leaderboard.WINS};
     private static final String[] MODE_NAMES = new String[Challenges.TWIST_NAMES.length];
-    private static final String[] MAIN_BOARDS = {"EVERYONE", "NORMAL", "CLASSIC", "ON A TV"};
+    private static final String[] MAIN_BOARDS = {"EVERYONE", "ALTERNATIVE", "CLASSIC", "ON A TV"};
 
     static String leaderboardName(int category) {
         if (category >= Leaderboard.MODES) {
@@ -3017,7 +3713,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     interface RecordingListener {
         void onSound(int rawId, double atSec, float volume);
 
-        void onLoop(int rawId, boolean playing, double atSec, float volume);
+        void onLoop(int rawId, double atSec, float volume);
     }
 
     private int settingBirdColor, settingBackground, settingPipeColor, settingGameOverOpacity;
@@ -3871,7 +4567,6 @@ class GameView extends View implements Choreographer.FrameCallback {
         loadOutfit();
         wornEffects.clearTrail();
 
-        soundPlayer.updateWeatherSounds();
         applyWornSky(!weatherChanging() || filmMode);
         weatherSystem.setHeavyRain(false);
 
@@ -4147,7 +4842,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         updateBirdRect();
         updateChangingScenery(realDeltaTime);
         if (skyWeather > 0) {
-            weatherSystem.update(gameDeltaTime, pipeSpeedPerSec * 0.1f, birdRect);
+            weatherSystem.update(gameDeltaTime);
         }
 
         if (gameState == GameState.PLAYING) {
@@ -5161,15 +5856,18 @@ class GameView extends View implements Choreographer.FrameCallback {
             return best;
         }
 
-        private void runAutopilot(float frameDelta) {
+        private boolean wantsLift(float frameDelta) {
             pilotFrameDelta = frameDelta;
             Bitmap sprite = birdBitmaps[1];
             float margin = settingFixedStepEnabled ? PILOT_MARGIN_FIXED_STEP : PILOT_MARGIN;
             float halfWidth = hitboxHalfWidth() + sprite.getWidth() * settingBirdSize * margin;
             float halfHeight = hitboxHalfHeight() + sprite.getHeight() * settingBirdSize * margin;
             boolean canAct = settingJetpackModeEnabled || clock - lastFlapTime > PILOT_FLAP_COOLDOWN_SEC;
-            boolean lift = canAct
-                    && bestFlightCost(true, halfWidth, halfHeight) < bestFlightCost(false, halfWidth, halfHeight);
+            return canAct && bestFlightCost(true, halfWidth, halfHeight) < bestFlightCost(false, halfWidth, halfHeight);
+        }
+
+        private void runAutopilot(float frameDelta) {
+            boolean lift = wantsLift(frameDelta);
             if (settingJetpackModeEnabled) isScreenPressed = lift;
             else if (lift) flap();
         }
@@ -5192,10 +5890,9 @@ class GameView extends View implements Choreographer.FrameCallback {
         timeDilation = 1.0f;
 
         startCrashFlash(1f);
-        soundPlayer.stopWeatherSounds();
         if (wornCrash != null) {
             soundPlayer.playExtra(Sounds.forCrash(wornCrash.effect), 0.7f);
-        } else if (hatLoose && wornHat != null && wornHat.effect != HatArt.ROCKET) {
+        } else if (hatLoose && wornHat != null && !HatArt.hasShow(wornHat.effect)) {
             soundPlayer.playExtra(Sounds.BOING, 0.45f);
         }
         soundPlayer.playSound(soundHit);
@@ -5366,7 +6063,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     private static final String KEY_COIN_DAY = "coinDay";
     private static final String KEY_COIN_DONE = "coinDone";
     private static final String KEY_COIN_KIND = "coinKind";
-    private static final float[] POLL_DELAYS_SEC = {25f, 15f, 15f, 20f, 25f, 30f, 45f, 60f, 60f};
+    private static final float[] POLL_DELAYS_SEC = {25f, 15f, 20f, 25f, 30f, 45f, 60f, 90f, 120f};
     private static final long PENDING_MAX_MS = 5L * 60000L;
     private static final long BUY_MAX_MS = 4L * 60000L;
     private static final float TOAST_SEC = 3.4f;
@@ -5718,11 +6415,20 @@ class GameView extends View implements Choreographer.FrameCallback {
         private boolean dropsAwaited;
 
         private void loadWallet() {
+            loadWallet(-1L);
+        }
+
+        private void loadWallet(long knownNews) {
             if (!dailyRounds.coinsOn() || walletLoading) return;
             walletLoading = true;
             int mark = walletMark;
-            Leaderboard.fetchWallet(getContext(), GameView.this::post, (fresh, error) -> {
+            Leaderboard.fetchWallet(getContext(), knownNews, GameView.this::post, (fresh, error) -> {
                 walletLoading = false;
+                if (Leaderboard.NOTHING_NEW.equals(error)) {
+                    serverAnswered(true, null);
+                    walletOffline = false;
+                    return;
+                }
                 serverAnswered(fresh != null, error);
                 if (fresh == null) {
                     walletOffline = true;
@@ -5804,6 +6510,10 @@ class GameView extends View implements Choreographer.FrameCallback {
                     for (String id : fresh.justUnlocked.split(",")) {
                         Shop.Item item = Shop.item(id);
                         if (item == null || !fresh.owned.contains(id)) continue;
+                        if (Shop.dropOf(id) != null && !item.earned()) {
+                            if (!anyFirstItemPending(fresh)) walletWatchSec = 0f;
+                            continue;
+                        }
                         if (item.earnedBy == Shop.EARN_FIRST) {
                             if (!anyFirstItemPending(fresh)) walletWatchSec = 0f;
                             if (Shop.dropOf(id) == null) unlocks.enqueue(item);
@@ -5819,14 +6529,16 @@ class GameView extends View implements Choreographer.FrameCallback {
             }
             for (Shop.Drop drop : Shop.DROPS) {
                 Shop.Item gift = Shop.item(drop.itemId);
-                if (gift != null && fresh.owned.contains(drop.itemId)) {
+                boolean bought = gift != null && !gift.earned() && !fresh.limitedNumbers.containsKey(drop.itemId);
+                if (gift != null && !bought && fresh.owned.contains(drop.itemId)) {
                     if (prefs.getBoolean(KEY_DROP_SHOWN + drop.itemId, false)) continue;
                     if (gift == wornHat || gift == wornTrail || drop.itemId.equals(fresh.wornItems[gift.kind])) {
                         prefs.edit().putBoolean(KEY_DROP_SHOWN + drop.itemId, true).apply();
                     } else {
                         unlocks.enqueue(gift);
                     }
-                } else if (dropsAwaited && !Leaderboard.dropLeft(prefs, drop)) {
+                } else if (dropsAwaited && !(bought && fresh.owned.contains(drop.itemId))
+                        && !Leaderboard.dropLeft(prefs, drop)) {
                     prefs.edit().putBoolean(KEY_DROP_MISSED + drop.itemId, true).apply();
                 }
             }
@@ -6152,6 +6864,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         if (coinNoteAge < COIN_NOTE_SEC) coinNoteAge += step;
         float press = coinBtnTarget > coinBtnProgress ? 14f : 10f;
         coinBtnProgress += (coinBtnTarget - coinBtnProgress) * Math.min(1f, step * press);
+        gameOverScreen.homePress += ((pressedButtonRect == overHomeRect ? 1f : 0f) - gameOverScreen.homePress)
+                * (1f - (float) Math.exp(-step * 24f));
         versusProgress += (versusTarget - versusProgress)
                 * Math.min(1f, step * (versusTarget > versusProgress ? 14f : 10f));
         updateBtnProgress += (updateBtnTarget - updateBtnProgress)
@@ -6213,7 +6927,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (walletPollSec >= (slowOrder ? 120f : pollDelay(walletTurn)) && !walletLoading) {
                 walletPollSec = 0f;
                 walletTurn++;
-                walletSync.loadWallet();
+                boolean onlyNews = wallet != null && !walletOffline && orderQueued == null && walletWatchSec <= 0f;
+                walletSync.loadWallet(onlyNews ? wallet.newsTime : -1L);
             }
         }
         homeTwistSec = challengeTwist > Challenges.ANY && !filmMode && gameState == GameState.HOME && !coinOpen
@@ -7835,7 +8550,8 @@ class GameView extends View implements Choreographer.FrameCallback {
                         : 1;
                 for (int i = 0; i < Shop.DROPS.length; i++) {
                     Shop.Drop drop = Shop.DROPS[i];
-                    if (Shop.item(drop.itemId).kind == coinKind && !Leaderboard.dropLeft(prefs, drop)
+                    if (Shop.item(drop.itemId).kind == coinKind && Shop.item(drop.itemId).earned()
+                            && !Leaderboard.dropLeft(prefs, drop)
                             && !(wallet != null && wallet.owned.contains(drop.itemId))) {
                         gone |= 2 << i;
                     }
@@ -9756,8 +10472,20 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private final Rect toastRect = new Rect();
 
+    private boolean tappedToast(int x, int y) {
+        boolean calm = gameState == GameState.HOME || gameState == GameState.PANEL_SLIDING;
+        if (!toastOpens() || !calm || online.isOpen() || skinMaker.isOpen() || toastAge >= TOAST_SEC - 0.4f
+                || !toastRect.contains(x, y)) {
+            return false;
+        }
+        toastAge = TOAST_SEC - 0.4f;
+        vibrate(Haptics.BUTTON);
+        online.openScreen();
+        return true;
+    }
+
     private boolean toastOpens() {
-        return toastTitle != null && (toastTitle.equals("FRIEND REQUEST") || toastTitle.endsWith(" INVITED YOU"));
+        return "FRIEND REQUEST".equals(toastTitle);
     }
 
     private void drawToast(Canvas canvas) {
@@ -9791,10 +10519,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         float alpha = boardAlpha;
         float pixelSize = pixelSize(boardScreen.boardUnitFor());
         toastRect.set((int) x, (int) y, (int) (x + width), (int) (y + height));
-        int accent = toastCoin ? 0xFF3FA9C4
-                : toastOpens() ? toastTitle.equals("FRIEND REQUEST") ? BOARD_DROP : 0xFF3F9BFF
-                : isBadNews() ? BOARD_DROP
-                : BOARD_GAIN;
+        int accent = toastCoin ? 0xFF3FA9C4 : toastOpens() ? 0xFF3F9BFF : isBadNews() ? BOARD_DROP : BOARD_GAIN;
         drawSoftShadow(canvas, x, y, x + width, y + height, 8f * unit, 0.6f);
         boardShape.set(x, y + 1.5f * unit, x + width, y + height + 1.5f * unit);
         boardPaint.setColor(boardScreen.withBoardAlpha(BOARD_DARK));
@@ -13585,6 +14310,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             lightHitAt = 0L;
             lightPile = 0f;
             lightAt = 0L;
+            pixelWeather.clear();
+            pixelWeatherAt = 0L;
             removeCallbacks(playDieSound);
             gameState = GameState.WAITING;
             isFadingOut = false;
@@ -13642,7 +14369,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             filmTail = 0f;
             filmDieIn = -1f;
             filmTime = 0.0;
-            soundPlayer.updateWeatherSounds();
+            soundPlayer.restartWeatherFade();
             invalidate();
         }
 
@@ -13690,8 +14417,7 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         void filmSetAudible(boolean audible) {
             filmAudible = audible;
-            if (!audible && weatherSound != null) weatherSound.setLevels(0f, 0f);
-            soundPlayer.updateWeatherSounds();
+            if (!audible) soundPlayer.cutWeatherSounds();
         }
 
         void filmSetSink(RecordingListener sink) {
@@ -13704,6 +14430,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (filmLeadLeft > 0f) {
                 float deltaSec = Math.min(FILM_TAIL_STEP_SEC, filmLeadLeft);
                 filmLeadLeft -= deltaSec;
+                soundPlayer.fadeWeatherSounds(deltaSec);
                 filmTime += deltaSec;
                 return deltaSec;
             }
@@ -13736,11 +14463,18 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         private void filmAdvance(float deltaSec) {
             update(deltaSec);
+            soundPlayer.fadeWeatherSounds(deltaSec);
             filmTime += deltaSec;
             if (filmDieIn >= 0f) {
                 filmDieIn -= deltaSec;
                 if (filmDieIn < 0f) soundPlayer.playSound(soundDie);
             }
+        }
+
+        private boolean filmEnding() {
+            return filmTail >= FILM_TAIL_MAX_SEC - 0.8f
+                    || gameState == GameState.PANEL_SLIDING && panelFinishedSlidingTime >= 0
+                            && clock - panelFinishedSlidingTime >= FILM_AFTER_PANEL_SEC - 0.8f;
         }
 
         private boolean filmFinished() {
@@ -13771,7 +14505,6 @@ class GameView extends View implements Choreographer.FrameCallback {
                 filmAudible = audible;
                 filmFeel = feel;
             }
-            soundPlayer.updateWeatherSounds();
             invalidate();
             return filmTime;
         }
@@ -13957,6 +14690,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         myHandle = Leaderboard.ownHandle(prefs);
         myUid = Leaderboard.uid(prefs);
         invalidate();
+        walletSync.claimFirstItem();
+        walletSync.waitForDrops();
     }
 
     private void checkOwnHandle() {
@@ -13965,7 +14700,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             return;
         }
         long now = SystemClock.elapsedRealtime();
-        if (handleTried > 0L && now - handleTried < (Leaderboard.needsHandle(prefs) ? 40000L : 3600000L)) return;
+        if (handleTried > 0L && now - handleTried < (Leaderboard.needsHandle(prefs) ? 600000L : 3600000L)) return;
         handleTried = now;
         Leaderboard.checkIn(getContext(), this::post, (needs, error) -> {
             myHandle = Leaderboard.ownHandle(prefs);
@@ -13984,7 +14719,48 @@ class GameView extends View implements Choreographer.FrameCallback {
             return;
         }
         handleWanted = false;
-        boardHost.askHandle(false, handle -> handleTried = SystemClock.elapsedRealtime());
+        boardHost.askHandle(false, handle -> {
+            handleTried = SystemClock.elapsedRealtime();
+            int days = Leaderboard.handleDaysLeft(prefs);
+            if (handle != null) return;
+            if (days > 0) {
+                showToast(days + (days == 1 ? " DAY LEFT" : " DAYS LEFT"), "Pick a handle to keep your account", false);
+            } else if (Leaderboard.handleOverdue(prefs)) {
+                showToast("PLAYING OFFLINE", "Pick a handle to go online", false);
+            }
+        });
+    }
+
+    private static final String KEY_HINTS_SHOWN = "newPlayerHints";
+    private static final int HINT_SCORE_LIMIT = 30;
+    private float hintSec;
+
+    private void showNewPlayerHint(float deltaSec) {
+        boolean calm = gameState == GameState.HOME && !filmMode && !boardOpen && !coinOpen && !nameOverlayOpen
+                && !welcome.isOpen() && !unlocks.isOpen() && !online.isOpen() && !inviteCard.isShown()
+                && transitionAlpha <= 0f;
+        if (!calm) {
+            hintSec = 0f;
+            return;
+        }
+        boolean wasEarly = hintSec < 1.5f;
+        hintSec += deltaSec;
+        if (!wasEarly || hintSec < 1.5f || highScore < 1 || highScore > HINT_SCORE_LIMIT) return;
+        Map<String, ?> all = prefs.getAll();
+        Object shown = all.get(KEY_HINTS_SHOWN);
+        int hint = shown instanceof Integer ? (Integer) shown : 0;
+        if (hint > 1 || !Boolean.TRUE.equals(all.get(SettingsActivity.FIRST_KEPT))
+                || Boolean.TRUE.equals(all.get(SettingsActivity.FIRST_ORIGINAL))) {
+            return;
+        }
+        if (hint == 0 && dailyRounds.coinsOn()) {
+            showToast("EARN FLIGHT COINS", "Tap the coin for today's challenges", false);
+        } else if (hint == 1 && !versusRect.isEmpty()) {
+            showToast("RACE OTHER BIRDS", "Tap ONLINE. Practice is always free", false);
+        } else {
+            return;
+        }
+        prefs.edit().putInt(KEY_HINTS_SHOWN, hint + 1).apply();
     }
 
     private void askNameLater() {
@@ -14055,7 +14831,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     void physicsChosen(boolean classic) {
         if (gameState == GameState.HOME) resetGame();
         else loadSettings();
-        ActivityLog.add(getContext(), "SETTINGS", classic ? "Chose Classic physics" : "Chose Default physics");
+        ActivityLog.add(getContext(), "SETTINGS", classic ? "Chose Classic physics" : "Chose Alternative physics");
         invalidate();
     }
 
@@ -14068,8 +14844,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
     }
 
-    private static final String ENHANCED_ART = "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";
-    private static final String REGULAR_ART = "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";
+    private static final String ENHANCED_ART = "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";
+    private static final String REGULAR_ART = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgFBgcGBQgHBgcJCAgJDBMMDAsLDBgREg4THBgdHRsYGxofIywlHyEqIRobJjQnKi4vMTIxHiU2OjYwOiwwMTD/2wBDAQgJCQwKDBcMDBcwIBsgMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDD/wAARCAI6A8ADAREAAhEBAxEB/8QAGwABAAIDAQEAAAAAAAAAAAAAAAQFAQIDBgf/xABbEAABAwIBAwoPCwkGBwEBAQEAAQIDBBESBSExBhMUFkFCUXKBkQcVIjI0UmFxo7HB0dLh4jNUY2RldJKToaKyIyQ1NkNFYoOzJVNzgoTwFzdERsLD8ZS0pNP/xAAbAQEAAwEBAQEAAAAAAAAAAAAAAQIEAwUGB//EADsRAQABAgIECwcEAgMBAQEAAAABAgMREgQUUaETFSExMkFSYWJx4QUzNGOBwfAikbHRI0JDU7LxBkT/2gAMAwEAAhEDEQA/AL09h8KAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABlEVdAGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADx8v/MBf9/sjw/afu6/p9n1+g/A0/X/ANS9pQbzl8p8rK0PQUW5xSkrQuKXQnFKyumP9zaVSrqvd4xaFZUdd1/KpeFZUNVveUvCikqN6XVlWTbhZVzAh/8AcWT/APEj/Ge77M6P1/pon4S55T/D6Cmc+jfFi5gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAN0tuEJarbcJQwAAAAAAAAAAAAAAAAAAAAABlUVNIGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAePl/X9f9/sjw/afu6/p9n1+g/A0/X/ANS9pQbzl8p8rK0PQUW5xSkrQuKXc4pWVkx/ubSqVdV7vGLQiVHXe6cql4VlQ1W95S8KSpane8pdVVzbhZVzAh/9xZP/AMSP8Z7vszo/X+mifhLnlP8AD6G23KfRvix1uUDUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGUVU0AYAAAAAAAAAAAAAAAAAAAAAAAZVVXSBgAAAAAAAAAAAAABEvoA2VubMmcDUAAAAAAAAAAAAAAAAAAAAAAAAAePl/5gL/AL/ZHh+0/d1/T7Pr9B+Ap+v/AKl7Sg3nL5T5WVoegotzilJXhcUu5xSsrJj/AHNpUV1XoXjFoRKkrvdOVS8KyoKve8peFJUtRveUurKrm3CyrmBD/wC4sn/4kf4z3fZnR+v9NE/CXPKf4fQUzH0b4sXOAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADZXZgNQAAAAAAAAAAAAAAAAAAAAAAAAB4+X/mAv+/2R4ftP3df0+z6/QvgKfr/6l7Sh3nKfLStD0FFucU5yvC4pdCcUrKUx/ubSqVdV6F4xaESpK7r076l4VUFXveUvCilqN6XVlVzbhZVzAh/9xZP/AMSP8Z7vszo/X+mifhLnlP8AD6CfRviwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPHy/r+v+/wBkeH7T93X9Ps+v0H4Gn6/+pe0oN5y+U+VlaHoKLc4pSVoXFLoTilZXTH+5tKiuq9C8YtCJUld1/KpeFZUFVveUvCilqN7yl1ZVc24WVcwIf/cWT/8AEj/Ge77M6P1/pon4S55T/D6CfRviwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPHy/wDMBf8Af7I8P2n7uv6fZ9foPwFP1/8AUvaUG85fKfKytD0FFucUpK0Lil3OKVldMf7m0qK6r3eMWhEqOu905VLwrKhqt7yl4UUlRvS6sqybcLKuYEP/ALiyf/iR/jPd9mdH6/00T8Jc8p/h9BPo3xYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHisoT7H1cSS4cWG2a9v2SIeJ7T93X9Ps+v0L4Cn6/+l7Bqj1nD+aXt8J6j5fKjMsINW2tW/s++a3u3skZFs6ZF0Rdbt/ZV81uyPZK8F3p4TudndEy7UTpRo+M+wOC7zhO5Gl6IOufuu2e/ZHsk8H3nCdyDPqx1119gWzr+29knIrnQJcva5b82tb4T1E5UZkKSvx2/J2t/EWwRiivditmtYlDUCH/ANxZP/xI/wAZ7vszo/X+mifhLnlP8PoJ9G+LAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABUar/ANXar/J+NpyvdCXpey/i6Pr/ABLxNLk7X4Gy67hxXzYb7vfPn72m8FXNGXHDvfV3NIyVTTg69KPh/ues48Y+Hf6Oet9x0o+H+56xxj4d/oa33HSj4f7nrHGPh3+hrfcdKPh/uescY+Hf6Gt9x0o+H+56xxj4d/oa33HSj4f7nrHGPh3+hrfcdKPh/uescY+Hf6Gt9x0o+H+56xxj4d/oa33HSj4f7nrHGPh3+hrfcdKPh/uescY+Hf6Gt9zWXJetxPfr18LVW2HT9pejT89UU5efv9FqdKzTEYPUagv0PN84d+Fp9Bo/RfP+2viKfL7y9EaHiAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABUar/ANXar/J+NpyvdCXpey/i6Pr/ABL13Qv/AFKyb/N/qvPhvaHxFX0/iH1F3py9hDuGFzay+UCHPo5SRX1G73yysq2p3eMShWVPXcqloVlVzbhZVXy7hZCDJuEquBI5VfYs3Ed4jrY97T5wvb6cea41Bfoeb5w78LT7PR+i8v218RT5feXojQ8QAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKjVf8Aq7Vf5PxtOV7oS9L2X8XR9f4l67oX/qVk3+b/AFXnw3tD4ir6fxD6i705ewh3DCoxL5SEIU+73yyJV9Ru98tCFbU7vGLQrKsqeu5VJQq5twsqr5dwtCEGTcJQ4EocqvsWbiO8R1se9p84Xt9OPNcagv0PN84d+Fp9no/ReX7a+Ip8vvL0RoeIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFRqv8A1dqv8n42nK90Jel7L+Lo+v8AEvXdC/8AUrJv83+q8+G9ofEVfT+IfUXenL2EW4YXNiXygQpt3vkivqN3vloVVtTu8YlCrqeu5VLQqrJtwsqrpdwshDk3CUI5KHKr7Fm4jvEdbHvafOF7fTjzXGoL9DzfOHfhafZ6P0Xl+2viKfL7y9EaHiAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABR5U1U0FHdkC7Ll4I16lNGl3LuX0bhwrv0083K9bRvZV+9y1/pjv5/2/vBzyVkXVhq1pmS0kUdLk+RXMWZz9bjcqIt+F7kXrcyKl+8tstd6qrkl7tnQNG0acYjGe/l9Puu8t0mVtTuUKxuUYXz5LpKVkqV7YcKSuVWNtmVURVe5Uw6d3RnO1Gkdp5l/2TE0xNjnmfpEcv15OTaiUeWaGqpYZ2zJHrz9bYx6pjV10S1kVeFORUU703KZjF5d3Qr1quqiYxwjHGObDDHn/OVYHRjAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKjVf+rtV/k/G05XuhL0vZfxdH1/iXrehg9qai8nIrkRfyu78K8+H0/4ir6fxD6i705evhe3N1Sc5gc2ZLr1ufPuAQ52O7VdPATCEGeKR10SNy59xCyFdUU82f8jJp7VSUKypp58XuMmld6paFZVk9PPm/IyfRUtijBXTU82b8jJ9FS2KuCDJBMlrxP8AoqShGWORNLHJyEocatFSlmui9Y7xHWx72nzhe30481vqC/Q83zh34Wn2ej9F5ftr4iny+8vRGh4gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAolyNXar8p1FPk7KsOwafWllS62bivowpZ6pgvnVM62zZzx9O0uLM4c+L7D2TocU289dGFW2ef02d63r9TmpXUjkOV+VGy1k07dYWTCjpEc5M+Bq9SxUsrkVc6Z866DxaNKu6TeyUTEYcuH9/u96aIppxl7ToWZIoskamIXZPylJWxV9qmz2sajXKllRGtuqKiIjXIrnWVi2tnPameV51c4zyunRVlynFqHr3ZJRiqrcNTdiudrC3R+FLac6XVdDcS5lRBBRhm5XjtXuSKDVJ0PMnapMgUUVNsSNXPggjwo2NXLrjbI1FXA+63zJbG7dJXpmYqwlWZEyoysyTTT1EsbZHrrTruRLv0W766bd09O3XmpiZfG6ZotVq/VRRE4Ry/T+o5sVkdGEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABV6qYpJ8hVMcMb5HuwWaxFVV6tNxDldiZomIeh7Nrpo0qmqqcI5f4lVZE1SapMjZOhoaXJKPihxYVkppFct3Kq3sqcJ4d72bTermurHGfzY+pqvaNVOM3I/eFizV9qtZa2RYM3xWX0jjxRb8X59EcLov/ZH7w7N6I2q9ujIlP/8Alm9IcT2/F+fQ4XRv+yP3hh3RF1Xu05Fp/wD8s3pDie34vz6HC6L/ANkfvDROiBquRVXpLBn+KzekOJ7fi/PocLov/ZH7w1fq91Wu05Fh/wDyy+kOKLfi/PocJov/AGR+8OD9Wmql63XI8f8A+WX0ieKaPF+fRHCaL/2R+8ODtVOqZ1r5Ibm+LS+cnimjv/PojPov/ZH7w4Oy/qida+SdHxeTzjiqjv8Az6GfRf8Asj94cH5Vy++18lOzfF5POTxVR3/n0Rm0X/sj94cX1eXH6cmScHY7yeK6O/8APoZtF/7I/eHCZcsSxuY7JsyI5qtW0Dy1Hs6miqKox5PzYmmrRaZx4SP3h6PUVTzU2SpWVEMkLlnVUa9qtW2FufOe1YiYp5Xge17lFy/E0TExh1ecr47vIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKbVRVUWxW0FdPJTpVOamuthV6MajkVXbl7Wzoi3zpmM2kV5aJiOd6/smxXXfi7ThhHPy7eTz+3JzvV5C1KZL1MROfTSyy172YHTK5UVU6lVRGpmRLpfPde6p8J7Q06btOWZw2RH5+bH31i1hOODGXKBMp5IqqNUaqyxqjMSqiI9M7VW3AqIp4+i3tXvU3dk7uvc23KM9M0qLodasY9T+QKiny22eFlFMrYFSFy4nLdzosyWRyLdeqXfbiIfezVTVXGSYmZjHn6tvk+duWasc0Q+hzastT78iR12U6mCLJ9bDdrJrPdIi2RzFY2+K2KzkS9s9zrEzM4OURObB86y/0T4anJFTkTUxkJlLRTRviu9qJaN7VR9o2Zmricq3uqcKZ8yuui3GNc4ebVa0a5dqwoiap7oxeEp8lOtjqnpG1M6oi5+fQh5F72rTjlsRjP51c87n0+jewKsOE0urLEdUc/1nmjb1/R6bU26vrMoVFa+tSalRViwKq6bNXMiZk7+7n4bn0Gg13rluLl3knr/Or8h+ee37WhaLdq0bRY5McYmNnLyYzjM4c3fz49T0Z6L5YAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK/IsUmV8urUVNPk6vyVRvcxFemJXOcxFzZ1RVS6It82e9rolvl/bPtKmx/iif1c8Yfef62cr7n2L7Py2+FmJiZ54nu7uTf8ARb5b1V5Jyc57p6hkk2JUWGBcbkVFsqLnsmndVNCnyln2fpOlVZqacInlxnkj1+mL6Wq9RajCZxRcnasMnz5IZlCuVaFr5nQI1133c1EVbWS6pZzbrbNfvX63vZGkUXeDtxmjDHHm/nkx7sVaNJomnGrkXOUKKnyjSPpayPXIZLYm4lS9lRUzpn0oh5tm9XZri5bnCYd6qYrjLU+b6pek9XluSOkp9htpEWKVqNbGx7mvVLoieO91umi2f6a1c0yxo1M45pr5Y55mMY/O6MOvHktoWj6JpN6rhpyxT9Inlw5922ceTmVj8oxQokVDEjtxFtmVc25pU6U+zrt2eF0urD8/aPzmehX7Ys6PEWPZ9vH6cnV1c8z1cuE+bm6mq6lEdWSpFGllu5UT7POdY0nRdHnLo1Oaru/v+sYZqtD07TIz6bXkojDnw+nJGEY9XLhPL9HotRFHPAk9S3BsSfMxVXq1wqqIvezu7uY+k0OK8kVVxhMxy+b839v3bE3eCtTM5ZnDyn78z05tfNgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADD2NkY5j2o5rksrVS6KnAOdMTNM4xzvMZD1G6o8o1uUMn5EcsVDriMmqHyYI1TAqta5US7szrKjUVLuS+aynjXtHtzcia4xmnm7ubfyPvNF0vhbEV82PP/AB+z6Tqc6E+QMlta/KKPyrUtcjsUt2RoqKqpaNFzoua6OVyLbcvYtimbkzzOXReyZRVWphlPakon0So6jc9zY2rZLLE26ZkVqLZqWurW7iGKvSKqL0UZeT9/zld7NuJjNjyvKUFblWl1MMpESNtbFErI33R2ZE6lLZkRUSybqZrrc+ZvUaPc0vhOXJM8vV57Zw6+qerke9RZuRawnpPLVNDlDWV2XRrPUVkjnSLFZFRb3u5USyZ1zblj0oqt1XortXMtNERhjy9WGERPLhhz9eLRbuxb0SdHu2s1VU8uHJyc8TM8vLE83VggumZRzOpaOmV1Qj1jVXZ1V17WS2m9jvTod7TMK79fJPLER3/neVe09F9n0zTolvljHGqru34Th3RHPgsaDUzX5Qc2bKcqwR6Uaud6pm3NDc3LdNB7uj6DRajCmMI3viPaP/6GbtXLVnq3R5ftHNz7Xq8m5Pp8m02sUrVa2+JVVbq5bIl/s3D0qaIojCHyekaRc0ivPcnlSizOAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMPaj2OYt0RyWWyqi86Z0CYnCcYVvQ31Ry6lEynk7KyyQUCSY9fSFzmslzNVLo1V6pqtVFXtUtpPB0u3fy4Wvr/8AX31m/Yu5ZxjGYxiMeX9vzrStUHReyhXvZSamaVKRZFa1J50a6Rzlw6Grdrc+JM+K6Ki5lOmOSjNX1RyulNnNVhHW8t0kkqqlKjVFlN76qosiY5cUj1siJdzr3VNFkvuZzybvtOqcdXoxiOefz7/s9W3oNNOHC1YY9T0k88NOxHzysiaq2RXuRqX5TwKKKq5wojHyevVVTRGNU4KGv1UsxpDkyFaiRyoiOci2Vc2ZE0rupucp7Gj+ya6uW9OHdHP+fu82/wC0aKInJ+8835+y21NR1iUck2UokZUyvviwNa5zMKWvbgz6c6H1uiWYsW8lMYQ/Ofa+lRpOkZ6aseT6Y83J1c2HNyStjU8gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADSaJk8L4pUxMkarXJe10VLKRMYxhK1FU0VRVTzwrajU5kudYL0yMbCiphZ1OPNvlTOtrcJzmzROHI3Ue0tJozfqxmdvLh5dUfsr6XUoq176murJZEbJeNGuXGqIqYVc7TeyWzcimejQ6KYy4fp2PSve3LlURNuP1dczt7vtj+zR2pSarr5Zso1znxYlwYVu9W3WyKqpZu5mRFTToK2tCotRlp5I7nS97eqrpiYjGrrx5vp3c+xd5NyVR5NZalhRrrWWRc7naN3k0JmNlNFNHM8PSNLvaRONyeTZ1fm9NLsoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHl36gcNv7Tvf4D2j5HjTwb/R95rPcjP1GYbfn97/A+0Txn4N/oaz3I0mpfAl9mX/lesnjLwb/RGtdyO/IOH/qb5v7v1k8ZeHf6I1rucaSl2Jl2gjx47zRuva2/PR0S/wAPhVhhyovXOE0a5OHVP8PpB7T4YAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABTzZrH54+uV8u4ShEk3CyGoEP8A7iyf/iR/jPd9mdH6/wBNE/CXPKf4fQT6N8WAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAp5tw/PH1yBJuFkIcm4ShqBD/AO4sn/4kf4z3fZnR+v8ATRPwlzyn+H0E+jfFgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKabcPzx9cgS7hZCJJuEoagQ/wDuLJ/+JH+M932Z0fr/AE0T8Jc8p/h9BPo3xYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACjlmhW1pWL/mQ/PX10yhSPYtrObzkoRXre1iUNQIf/AHFk/wDxI/xnu+zOj9f6aJ+EueU/w+gn0b4sAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB832ZXe9vBuPlNW0bt74fc8DZ7W+DZld728G4ato3b3wcDZ7W+DZld728G4ato3b3wcDZ7W+GFrq1qKq06IiZ1VWOJjRdGmcIr3wmLNmeSKt8OmS2VddlajqUpnujjmYjnsYqtbZyKt15T09F0eLWEUY4Yuek1WrNiu3NUYzE8kzGPM+inrviQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFDNkuBlrPkz8Kp5j89xfXYIEsDWWsq5yYQjkocqvsWbiO8R1se9p84Xt9OPNcagv0PN84d+Fp9no/ReX7a+Ip8vvL0RoeIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADzu3PJ39zVfRb6Rn1il7fEukdqN/9G3PJ39zVfRb6Q1ik4l0jtRv/AKNueTv7mq+i30hrFJxLpHajf/Rtzyd/c1X0W+kNYpOJdI7Ub/6NueTv7mq+i30hrFJxLpHajf8A0bc8nf3NV9FvpDWKTiXSO1G/+jbnk7+5qvot9IaxScS6R2o3/wBG3PJ39zVfRb6Q1ik4l0jtRv8A6NueTv7mq+i30hrFJxLpHajf/Rtzyd/c1X0W+kNYpOJdI7Ub/wCjbnk7+5qvot9IaxScS6R2o3/0bc8nf3NV9FvpDWKTiXSO1G/+k3JGqCkyrUugp45muaxXqr2oiWuibirwl6LsVzhDLpXs67otEV1zGGOHJj/S1OrzgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFdVb3lPzx9fKon3paFUIlDlV9izcR3iOtj3tPnC9vpx5rjUF+h5vnDvwtPs9H6Ly/bXxFPl95eiNDxAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAUXQmyXSZS6abMpKeo1vWcOvRo/DfHe10zaEPk/adyu3kyzMc/N9H396ZjDCX0ePUtkbPfI+TV/wBMzzHjaze7c/vLhnq2pCamMhM67ImTV3exY/MNZvduf3lOara0lyBqeS/9h5O0e9I/MNYvduf3lGeraiyZF1PtdfpJQWRL9iR+YnWL3bn95Rnq2o8+TtTrb/2HRaNykj8xPD3u3P7ycJVtQKmk1PtTNkakTNuUsZaL97tz+8qzcq2q6pgyEmK2SaZNGimYTw17tz+8o4SragVDMjJitkyBP5DC3DXu3P7yjhKtsoE6ZK6rDk+JP5LCYvXe1P7yjhatsocrcnqvU0cafymk8Nd7U/vKOFq2yjvhpV0U0aZ+0Qnhrvan95Rwle2WdRiImqGrRqIiJE+yJudW0+p0GZmmJnZ/Th7XnHRaJ74/iXtD0nywAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACuqt7yn54+vVE+9LQqhEocqvsWbiO8R1se9p84Xt9OPNcagv0PN84d+Fp9no/ReX7a+Ip8vvL0RoeIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACv6CX74/kf+w+P9rf6fX7Pvr/U+qR7p4bO6S7veIEOfd7xYQKhNPeLQrKuqd3ikoVdXo5PKWhWVZU77kLQqrqjS4shBm3SUIr+uUlDAGdRv6xVf+G/8bT67QejT5R9lPa3wlHnH8S9oek+WAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAV1VveU/PIfXyqJ96WhVCJQ5VfYs3Ed4jrY97T5wvb6cea41Bfoeb5w78LT7PR+i8v218RT5feXojQ8QAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFf0Ev3x/I/wDYfH+1v9Pr9n31/qfVI908NndJfIQlDn3e8WQgVG73iYVV1Tu8UshV1ehe95Syqsqd9yFoQrqjfFoVQZt0lCK/rlJQwBnUb+sVX/hv/G0+u0Ho0+UfZT2t8JR5x/EvaHpPlgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFdVb3lPzx9eqJ96WhVCJQ5VfYs3Ed4jrY97T5wvb6cea41Bfoeb5w78LT7PR+i8v218RT5feXojQ8QAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFf0E/3x/I/wDYfH+1v9Pr9n39/qfVI908NmdJdC94hKHNu94shAqN3vEwrKtqd3ilkKyr0chaFZVdVpdyFoVV1RpcWhCDNpUlCM/rlJQwBnUb+sVX/hv/ABtPrtB6NPlH2U9rfCUecfxL2h6T5YAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABXVW95T88h9eqJ96WhVCJQ5VfYs3Ed4jrY97T5wvb6cea41Bfoeb5w78LT7PR+i8v218RT5feXojQ8QAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHk+h3qi6QbP/ADXZGv63+0wYcOLuLwnyXtSnNk+v2feaTVlwe0b0ScP7p/8A9PsnjcF3snCdzZ/RMxfui3+p9gcF3nCdzi/oiYv3VbNbsj2SeD7zhO5Hk1d4/wB22zW939kcH3ozo0urHH/0Fs1vdvZJyIzo0uqXXP8ApLfzPUTlMyLLlnXL/m9r/wAfqJyozI0lfjv+Stf+L1E4IxcHzYr9Ta/dCHNVutyRgDOo39Yqv/Df+Np9doPRp8o+yntb4Sjzj+Je0PSfLAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK6q3vKfnj6+VRPvS0KoRKHKr7Fm4jvEdbHvafOF7fTjzXGoL9DzfOHfhafZ6P0Xl+2viKfL7y9EaHiAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA+d6ocidJtY/ONf17FvMNrW7q8J59y3kw5X2ug6drmb9OGGHXjz49zn0o+H+56zxOMfDv9HTW+46UfD/c9Y4x8O/0Nb7jpR8P9z1jjHw7/Q1vuOlHw/3PWOMfDv8AQ1vuOlHw/wBz1jjHw7/Q1vuOlHw/3PWOMfDv9DW+46UfD/c9Y4x8O/0Nb7jpR8P9z1jjHw7/AENb7jpR8P8Ac9Y4x8O/0Nb7jpR8P9z1jjHw7/Q1vucK2h2LEj9cx3da2Gxp0fS+Hqy4YO1q/wAJOGD1upTImwtbr9ka5sinTqMFsOKztN8+g9qzby/qxfN+09O4bGxlwyzz47MY2PRGh4gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACuqt7yn52+vlUT70vCqEShyq+xZuI7xHWx72nzhe30481xqC/Q83zh34Wn2ej9F5ftr4iny+8vRGh4gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPI9EL/of5n/AImXSOp9H7C/5Pp93q6Tfch8JLbD0NFucYpK8Lml3OMUlaFiz3NxVKHVaF4paEKXKHWr3k8ZaFZUNfv+TyF4VlSVul/IXhSVTU6XchaEI5KEHLPYreOniU9D2f72fL+mrRenPk9xkb9D0XzeP8KH1tHRh8lpfxFzzn+UsuzAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK+p3vKfnb6+VPPvS8KoRKHKr7Fm4jvEdbHvafOF7fTjzXGoL9DzfOHfhafZ6P0Xl+2viKfL7y9EaHiAAAAAAAM2A2Rl90jFMQ3SPu/YRitkFj7oxJpaK226TirLWxKGAAAAAAAAAAAAAAAAAAAAAAAAAB5Hohf8AQ/zP/Ey6R1Po/YX/ACfT7vV0m+5D4SW16Ci3OMUlddUmhOMUlZYs9zcVSh1W7xS0IU2UOtXvJ4y0KyoK/f8AJ5C8KypK3S/kLwpKpqdLuQshHJQg5Z7Fbx08Snoez/ez5f01aL058nuMjfoei+bx/hQ+to6MPktL+Iuec/yll2YAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGUQDZrb7oG6R90rivFOIsfd+wYmRqrLbpOKsxg0VCUMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK6q3vKfnb69UT70vCqEShyq+xZuI7xHWx72nzhe30483oehxRz1GQ5nxQyyNSpcl2MVU61p9farpppwmWD2vaqrvxMRM8n3l6dcm1fvWo+rXzHaL1G2Hjzo9zsz+yM+FzHK1zXIqLZUVNB0iqJcZpmJwmHNWqm4pZVgABlEA7wUs0+LWoZH4dOFqrYpVXTTzy6UW6q+aJXOSchpUa7splRFhthzYb6b6UMd7SMuGXCW/R9Dz454mF9k/JcNDrmtOkXHa+JU3L9zumK5em5hi9Ozo9NrHDrTkjTunHFoysLGndGJNKvyhkeCtlSSV0qKjcPUqnd7ndO9u/VRGEMt3Rabs4zioMrZGdBOjaWKolYrLquG+e68CG6zpEVRjVMQ8zSNEmirCiJlU1FPJA7DLG9i2vZzVQ101RVyxLDXRVROExg4KWUAACygAAAAAAAAAAAAAAAAADKJcDrDBJK9GRse9y6Eal1KzVEcsytTRVVOEQ8l0S6aWnTJ2vRSR4tdtjaqX6wyXq4qwwl9L7Ft1UZ80Yc33ekpd9yHw8tL0FDoTjFJXXVJoTjFJWhYs9zcVSh1WheKWgUuUOtXvJ4y0KSoa/f8nkLwrKkrdL+QvCkqmp0u5C6EcIQcs9it46eJT0PZ/vZ8v6atF6c+T3GRv0PRfN4/wofW0dGHyWl/EXPOf5Sy7MAAAAAAsoAAAAAAAAAAAAAAGyNVdxQO0NJNNfWoZX204Wqtik10088ulNuqrmiXdMmVfvWo+rXzFOGo2w6avX2Z/Zhcm1fvWo+rXzDhqNsE6Pc7M/s4TU0sLsMsUjFVL2c1ULxXFXNLlVbqpnCYclaqbilsVcGFQlDABAOsML5XoyNj3uXQjUuqlaqopjGVqaZqnCIWeTckSzVUbKiGojjW93YVS2Zd1UM12/FNMzTMNlnRaqq4iqJiHoaLIlPSzsmjdMrm3sjlS2dLcBgr0iquMJwepb0Si3VFUYrNsaJwmfFsillY07oxMqJlDJ8dbCkcqvREdi6m3d7ndOlu7NE4w43bMXYwlRZWyCyCBH0qVEr1fZUtfNZeBDbZ0mapwqwh5ukaHFNONGMypKijngbikglY29ruYqIbablNXJEvOrtVUcsxKMqWOjkwAAWAWAAAAAAAAAAAAAAAAAMogGzWKu4pGKcJSkybV+9aj6tfMc5vUbYduAudmf2bdLKv3rUfVr5iOGo2wtq9fZn9mq5Nq/etR9WvmJi9RthXgLnZn9kVWKm4p0xccJaqhKGAAAAAArqre8p+dvr1RPvS6qEShyq+xZuI7xHWx72nzhe304830joHNvqTqvnz/6cZ712eVp0mMa48nvljTunLFkyqqo1P000r5HPnRXuVy2VLZ+Q006VXEYcjHXodFUzMzKtyrkFkECPpUqJXq+ypa+ay8CGm1pM1ThVhDHf0KKacaMZlS1FFPC3FJBKxL2u5iohspuU1ckS8+u1XRGMxKOrF4FL4ueEu9NSTT4tbhlfhtfC1VsUqrpp55dKLVVfNEvaZNyXFQ65rTpFx2viVNy/c7p49y9NzDF9BZ0em1jl61gjLcJwxaohtYhLISAYVAhq5l+EmJRMKbLuTIqiOSoe6RHxwrZEVLZrrwGyxemmYpjrl5+laPTXE1zzxDx0jFTcU9aJxeDMYNWsVdxRiYSkxUFRKxHsp5nNXQrWKqFJuUxyTMOtNmuqMYpl0TJlX71qPq18xXhqNsL6vX2Z/Zhcm1fvWo+rXzDhqNsInR7nZn9keaCSJ6skY9jk0o5LKdIqieWJcaqKqZwmHJUsWVYAAAAGcK8CgZwLwKRinCTAvAoxMJYwrwKShgABm3cA3jjc9yNa1zlVbIiJpImYjllaKZmcIWFJkqeSeNstPUNY56I5cCpZL944V3qYiZiYabejVTVETEvSUOQ6elnbNG6ZXNvZHKltFuA86vSKq4wnB69rRKLdUVRi+f9HhuFMiaf+o/9ZS1OOL2NFjDF1pd9yHy0ssPQUW5xikrwuqTc4xSVliz3NxVKHVaF4paEKbKHWr3k8ZaFZUFfv+TyF4VlSVul/IXhWVTU6XchaFUclCDlnsVvHTxKeh7P97Pl/TVovTnye4yN+h6L5vH+FD62jow+S0v4i55z/KWXZgABlEuBvHE57ka1rlVVsiImkiZiFopmZwiEpMm1fvWo+rXzHKb1G2HaNHudmf2ZXJlX71qPq18w4ajbCdXr7M/s5y0FRExXvp5mtTSrmKiFouUzyRMKVWa6YxmmUZzFTcUvi5YNbEoAAADKIBlGrwKDBnAvApGKcJYVq8CkmDFl4FCHeClmnxa1DI/DpwtVbFKq6aeeXSi3VVzRK5yTkNKjXdlMqIsNsObDfTfShjvaRlwy4S36PoefHPEwvsn5Lhodc1p0i47XxKm5fud0xXL03MMXp2dHptY4dackad044tGVhY07oxJpQK/I8FbKkkrpUVG4epVLbvc7p3t36qIwhmu6NTdnGcVfVanadkEj43VDntYqtS6LdbZtw70aVVMxE4MtzQaIpmYxx/O5QS5OqWNVy006IiXVVYtk+w3Rdpnkxh5lViuIxyz+yIrF4FOuLhhLpBA+WRrGMe5y6Eal1IqqimMZlamiapwiHqcg5IZEyCpkSZkyYrtdmRNKaLX0HmX78zM0xhg9nRdGimIrnHFetZZE0mGZelEN0QhZkJAFghqrb8JOKJhBylQR1sKRyq9ER2LqVTgXud07Wrs0TjDPesxdjCXia6BIaqaNuJWskc1FXgRT2aKs1MS+du0ZapiNqMjVXcU6OTtDSTTX1qGV9tOFqrYpNdNPPLpTbqq5ol3TJlX71qPq18xThqNsOmr19mf2FyZV+9aj6tfMOGo2wavX2Z/ZwnpJoETXYZY76MTVS5emumrmlzqt1U88TDgrVTcUu5sAAAADKIvABlGLwKRinCWcC8CjEwlqrV4FJQxYABmwGUaqroUJwlMhydUvajkpp1RUuioxbL9hxqu0xyYw7U2K55cs/s9BSanqd0Eb5HTte5iK5Lolltn3DBXpVUTMRg9S3oNE0xM44/ncvUjTumLF6WVtgTujFbK1WNO6MVcqmfqcpVt1c/OnmNcaXX3ME6Db2z+fR5ubJ1SxiuWmnRERVVVYtk+w9Gm7TM4Yw8mqxXEY5Z/ZDc1U3FOzO1AAAAFdVb3lPzt9eqJ96XhVCJQ5VfYs3Ed4jrY97T5wvb6ceb6X0DP1Sqvnz/6cZ7t7pNWkdJ9AOLOwqBDCtvwk4owQ8oUEdbEkcqvREdi6m3d7ndOtu7NucYcL1mm7GWVDlTIiQLHsVlRLivizYraLaEN1rSM2ObCHm3tEy4ZMZXeTsmRUOua06Rcdr4lTcv3O6Yrt6bmGL0LOj02scvWsESxwamQkAAAAADjUwpNE+N10R7Vatu6WpqyzEuddMVRMS8plbIzoahraaKeVisRVXDfPdeBD1LOkYxjVMQ8a/ouWrCiJlKydqfhlpY3z7IjkW925ktnXcVDlc0qYqmKcMHWzoVM0xNWOK7o6NlLTshjV6tbe2LTpuY67k1zjL0bdqLdMUwkIxO6UxdMrCxp3RiTSq67IdPVTumkdMjnWujVS2i3AaaNIqojCMGO7olFyqapxebq8lTxzyNip6hzGvVGrgVbpfvHo0XqZiJmYeRc0aqKpiIlXyRuY5Wua5qotlRUtY7xMTywyzExOEuZKGUS/CBIp6SadF1qGR9rXwtVbHOqumnnl0ot1V80SuMlZDSo13ZTKiLDbDmw3030oZbuk5cMuEt9jQ8+OeJhYpqapP7yo508xn1uvZDXGgW9s/n0F1NUn95Uc6eYa3XsgnQLe2fz6K7KuQ0p9a2KyolxXxZsVtFtCGi1pObHNhDJf0PJhkiZU09NLC5GyRSMVUvZzVRTXTXFUYxLBXbqpnCYaxwue9rWtcqqtkRE0kzVEcqsUzM4YLmiyGktBNLMyoZMzFhZa17JdM1r6THXpOFcRGGD0Leh5qJqqxxS8iZGarWzVDZ45I5btaqWvay7qHK/pE9GnDDB30bRY6VWMTEvRMZbhMEy9WIdESxVZ8q6Pv7k/1H/rO9nrbNG621LvuQ+XljegodzjFJXhdUu5xikrQsWe5uKpRKrQvFLQKXKHWr3k8ZaFJUFfv+TyF4VlSVul/IXhSVTU6XchZCOShByz2K3jp4lPQ9n+9ny/pq0Xpz5PcZG/Q9F83j/Ch9bR0YfJaX8Rc85/lLLswB0jjc9yNa1zlVbIiJe5EzEcspiJmcIWFJkqeSeNstPUNY56I5cCpZL944V3qYiZiYarejVTVETEvRU2QKaGVkjXzqrHI5Lqm5yHn1aVVVExyPVo0KimYmJlbJGndMuLblZVid0Ypyo9ZRsqqd8MivRrrXw6dNy9FyaJxhzuWouUzTKkylqfiipZJINkSSJazcy3zpuIhst6VM1RFWGDzr2hU00TNOMyoZ6Goia576eZrU0q5iohupuU1ckTDzKrNdMYzEojkVF0KdXFhEA3axV3FIxThKXFk6pe1HJTTqipdFRi2X7DlN2mOTGHemxXMY5Z/ZfU2pynfBG6R1Q17mIrkuiWW2fcMNel1RMxGD0qNBommJnHH87nba1Sf3lRzp5iut17IdNRt7Z/Po1dqapO3qOdPMTGl19yJ0C3tn8+iiTJdSn/AE1R9WvmNvDU7Yedq1fZn9nq8nZLiodc1pZFx2viVNy/c7p5dy9NzDF7VnR6bWOHWsEZbhOGLTENrEJZCQBYDVWhXBxqKds0T43YrParVt3S9NU0zEqV0RVE0z1qKvyBDFTPkg198iWs3Mt8/AiG23pVU1YVYYPNu6FTTTM044u+RMkMibDUvSZsyYrtdmTdTRa+gpfvzONMczpo2jRThXOOK8Y2yIY3oxDYhYAAAAADVyXJhWYecy5kdqNdNTtmkkklu5qJe17ruIb7F/8A1qwwweXpOix0qcZmZRclZDSfXdlMqIsNsObDfTfSh1vaTlwy4S4WNDirHPjC9yfkuGh1zWnSLjtfEqbl+53TFcvTcwxelZ0em1jh1pyRp3Tji0ZRY07oxMqDlHJcNcjNddImC9sKpu27ncO1u9NvHBnvaPTdwzdTzuVsjOgnRtLFUSsVl1XDfPdeBDfZ0iKoxqmIeVpGiTRVhREyqainlhdhljexbXs5qoa6aoq5YlhroqonCYcFQsoyiXA6wQPlejI2Pe5dCNS6laqopjGV6aJqnCIWWTskSzVUbKiGojjW93YVS2Zd1UM9y/FNMzTMYtdnRZqriKomIXLdTVJ29Rzp5jHOl19zfGgW9s/n0ZXU1SW90qOdPMNbr2QnUbe2fz6IuUNT8MVLI+DZEkiWs3Mt86biIdLelVTVEVYYON7QqaaJmnGZ/O5RVNFPCmKSCViXtdzFQ203KauSJebXZqo5ZiXBI14Hcx0xcsJW2SMjrVS2qI52RqzEjkS11zbqoZb2kZI/TMYt2j6Lwk/riYjBIosiY6+aKVlQyFuLC+1r2XNntbQc69IwoiYwxdrWiY3JpmJwempqdsMTI24rMajUv3DzqqpqnF69FEUxEO6Nsc3TBsEgADCtCHCpp2zQvjdis9qtW2nOhemqaZxc66IqpmHkctZIWll/N453xpHiVypdEXPuoh6ti/nj9Uxi8PSdFyT+mJmMFM5tl0KbHntQAACvqd7yn52+vU8+9LqyhEocqvsWbiO8R1se9p84Xt9OPN9L6Bn6pVXz5/8ATjPdvdJq0jpPoBxZwAAsENVaBlEsBkJAAAAAAAFCGqtJxRgI0hODawAJAMKlwhzey/CWiVZh5zLuRmo109O2eSSSW7mol7Xuu4h6FjSP9asMMHk6VosYZqcZmZedfA5r3Nc1yKi2VFTQb4qiYxeXNExOGC0yPkdaqX84jnZGseJHIlkVc26qGe9fyR+mYxbNH0XPP6omIwekybkuKhR+tOkXHa+JU3L9zunnXb03Od61nR6bWOHWnoy3CcMWnBtYhJYDVWX4ScUYK6vyPBWzJJK6VFRuHqVS273O6d7d+q3GEMt3Rqbs4zi5U+QKaGVkjXzXY5HJdU3OQvVpNUxMcjnRodFMxMTK2axETdMuLbEMo2xC2DYAEvlPR9/cn+o/9Z3s9bXo3W2pd9yHy8sb0FFucYpK8Lqk0JxikrQsWe5uKpQ6rQvFLQKXKHWr3k8ZaFVDX7/k8heFJUlbpfyF4UlU1Ol3IWhCOShByz2K3jp4lPQ9n+9ny/pq0Xpz5PcZGT+x6H5vH+FD62jow+S0v4i55z/KWXZnSGN0j0a1rnKqoiIiZ1ImcIxlNMTVOEPSZCyM1zWz1DZ45I5btaqWvay7qHnX9I/1pwwwevouixhmqxiYl6RjLcJ58y9aIdEQqsyEgCwQ1VtwYItdRsqqd8MivRrrXVunMtzrbuTROaHC7ai5TNMvIZXyW6lqJdbjmWFtrPVubQm7a2k9WzeiumMZjF4ekaPNFU4ROCFBSyTPVsccj1RL2a1VO1VcUxjMs9NqapwiHpKPU9TugjfI6dr3MRXJdEsts+4efXpVUTMRg9a3oNE0xM4/n0XlPTthiZG3FZjUal+4YqqpqmZejRRFMRTHU7I0ovgzYLMK0IwMKd0nFGDKIQlkJAAAAAAAYVoQIgGQkAAAAAAACGqtuDAw98nFGDNiEshIBhUCGrmX4SYlEwqMs5JjqmvnXXVkZEqNa22e11TcNdm/NGFPViw6To0XImrlxweSqKWSF6NkjkYqpezmqh6lNcVRjEvDqtVUzhMO2T8nyVMsf5KVY1kRrnNbmRM189ily7FMTy8rpasTXMck4YvUUGQ6elnbNG6ZXNvZHKls6W4DzbmkVVxll7NrRKLdUVRitWsROEy4tkQ3RpC2BYDCtvwk4owQ8oZPjrYkjlV6IjsXU24O93TrbuzbnGHG7ZpuxhKCmpylv18/OnmO2tV9zNqNvbP59FrTwNhiZG1XKjGo1L9wzVVZpmWyiiKYiIdUaVxXwbIQkCQAAAAFCEeqhbNDJG69nsVq27qF6KssxLnXRFVMxLxmXaCOiqmxxK9WrGjuq769zuHsWLs104y+f0qzFqvCnYqlQ0sbAGUaq7igV1TveU/O316nn3peFUIlDlV9izcR3iOtj3tPnC9vpx5vpfQM/VKq+fP/AKcZ7t7pNWkdJ9AOLOAAAAAAAAAAAAAAAAAAAAAAAho5t+EmJRMKqbIFNLM+Rz5kV7lctlS2de8aqdJqiIjkY6tDoqmZmZWNPA2GJkbVcqMajUv3DPVVmmZaqKIpiIh2RCi7ISAAACwGLAZAAAAHyno+/uT/AFH/AKzvZ62vRuttS77kPl5Y3oKLc4xSV4XVJoTjFJWWLPc3FVkOq3eKWhEqbKPWr3k8ZaFJUFfv+TyF4VlSVul/IXhWVTU6XchaFUclCDlnsVvHTxKeh7P97Pl/TVovTnyfRch5PqX5Dyc9tPO5HU0aoqMVUXqU7h9RRdpiIiZh8zpViub9cxTPPP8ALbW14F5jviwYSvNTWT46id8kiyIsLmObbQuddObuGLSbs0xhHXi9LQ7EVVTM9WD1zG2TdPKmXuRDchIEgAAAAwqXCEatpGVUD4ZFcjXWurdOZbnSiuaJzQ5XLcXKZplGoMkQUUyyROlVVbh6pUtudzuHS5fquRhLla0am3OMYrFrUQ4NMQ2IWAAAAAAAAAAAAAAAAAAAAAAAFfqhyxT5AyPPlOsZK+GDDibEiK5cTkalrqiaVTdJpjNOELU0zVOEPH/8YNT/ALzyn9VH6Z14Gp21eo/4wan/AHnlP6qP0xwNRq9R/wAYNT/vPKf1UfpjgajV6j/jBqf955T+qj9McDUavUf8YNT/ALzyn9VH6Y4Go1eo/wCMGp/3nlP6qP0xwNRq9R/xg1P+88p/VR+mOBqNXqY/4wan/eeU/qo/THA1Gr1ML0XtT6/9HlP6qP0xwVSNWq2q+v6JGpitmSSWmyuio3D1LIu7/F3TvbqrtxhGDNd9m8JOMz+fs7UHRQ1N0USxxUuVlRXYuqjj7n8fcK3IruTjOC9rQJtRhE/n7JSdF7U8n/R5T+qj9M5cFU7atVteq1KapKPVRk6StyfHPHFHKsKpO1EddERdxVzdUhzqpmmcJc66JonCVwVUAAADFgMgAAAAAAAAAGHJdAiVNl3JsVRHLUPWRHxwrZEVLZrrwGuxemmYpjawaVo9NcTXPVDxz41RdCnrxLwaqZh1p6KeZuKOCV6XtdrFVCtVymnkmV6LVdcYxErrJWQWTwOdVJURPRyoiWtmsnChju6TNM4U4S32NCiqnGvGJeJqt7ynxkPalUT70tCqEShyq+xZuI7xHWx72nzhe304830voGfqlVfPn/04z3b3SatI6T6AcWcAAAAAAAAAAAAAAAAAAAAAAAAFgAAAAAAAAAAAAAAPlPR9/cn+o/8AWd7PW16N1tqTfch8vLHD0FDucYpK66pNCcYpK0LFnubiqyHVbvFLQhS5Q61e8njLQpKhr9/yeQvCsqSt3/IXhSVTU6XchaEI5KEHLPYreOniU9D2f72fL+mrRenPk+9ako76k8jLn7Bg/ptN9U/qlyuR+ufNrtbpf7yf6TfMadbr2Q87UaNsp2TsmxUCv1pz1x2viVF0X7ndONy7NzDFptWKbWOCchxdwJAAAAAAAAFgAAAAAAAAAAAAAAAAAAAAAAAAAA8p0WP+X+U/5X9Vh0t9KHWz04ec6HmQcnVupSgqKnJ9FNI/XMT5YWuctpHJnVU7h4+m37lF+qKapiOTr7odbtVUVThL1UOpXIua+R8mr/pmeYxaze7c/vKmera7bW8gM67IeTV3OxI/MNYvduf3lOera4y5B1Pp+48n6fekfmGsXu3P7yjPVtRXZH1PMcquyJQKl7diR+Ynh73bn95Rnq2o09Bqdbe2RKJM+5SR+Ynh73bn95OEq2q+elyA12bI1ImddFLGW4e925/eVeEq2q6aLIaWtkqnT/TsJ4a925/eUcJVtQJW5HS1smwJ/IYW4a925/eVeEq2ygypkvNagiT+S0nhrvan95RwtW2UORlC7raSNM3920nhrvan95Rwte2USshpkppVZBG1UYtlRiJZbHazeuTcpiap54617dyqa4jF9M6Bn6pVXz5/9OM9i90nbSOk+gHFnAAAAAAAAAAAAAAAAHKohSaJ8blVEe1WrbulqassxKlVMVRMSqV1OUqr7pP9JPMatbr7mKdBonrlNoMnx0USxxK9UV2LqlTueY43Ls3JxlotWYtRhCYjLHLF2wfIKne8p88Sp596XhVCJQ5VfYs3Ed4jrY97T5wvb6ceb6X0DP1Sqvnz/wCnGe7e6TVpHSfQDizgAAAAAAAGFUILgMScIMS4MRFAyEgAAAAAAAAAAAAYuEGIGJiThBiXBiyEgAAAAAfKej7+5P8AUf8ArO9nra9G621LvuQ+XljegotzjFJXXVJoTjFJWhYs9zcVWQ6rd4paEKbKPWr3k8ZaFJUFfv8Ak8heFZUlbpfyF4UlU1Ol3IWhCOShByz2K3jp4lPQ9n+9ny/pq0Xpz5PvupBU2pZG+Ywf02m6rpSpc6crW6FVGwAJAAAAAAAAAAAAVQhi4DEnCDExAxEUDISAAAAAAAAAAAAAUIYuAxJwgxMQMXlOiut9QGU/5X9Zh0t9KHax7yEHoX/qVk3+b/VeeD7Q+Iq+n8Q6XenL2EW4YXNiXygQp93vkoV9Ru98siVbUbvGJQrKnruVS0Kyq5twsqr5dwshCk3CUI5KHKr7Fm4jvEdbHvafOF7fTjzfSugattSVV8+f/TjPdvdJq0jpPoFzizYmJOEGJcGLKAAkAAAAAAAAAAAABYAAA+O1O95T59VUT70vCqEShyq+xZuI7xHWx72nzhe304830voGfqlVfPn/ANOM9290mrSOk+gHFnAAAAAAAFCEStmfHgwOte98xaIcq6pjmRpJ6lrHLi0JfQhamKZmIc5qriMUeOprZG4mPumjQ00VU2qZwn7udNd2rlhus9e1qqrsyZ1zNIjgZ5I+6cbscs/ZNybM+aFXSOxKjraLbiHK7TFM4Q7WqpqjGUw4u4AAAAAAAAAAAMKoQrUqJ3da+9u4hfCIZ4qqnmcamrqY8PV2vfcQ7WqKasXOuuuk16v7b7Gk/wCH8xMb35g1fVVkdtcfa+jMhemm3VzImu5TzrpFMTayEgAAAA+U9H39yf6j/wBZ3s9bXo3W2pN9yHy8sb0FFucYpK66pdzjFJWhYs9zcVWQ6rd4paEKbKHWr3k8ZaFZUFfv+TyF4UlSVul/IXhSVTU6XchaEI5KEHLPYreOniU9D2f72fL+mrRenPk+0alpa5NTOSUY7qUo4bZm6MCHrzwWPL92K7N3hKsNs7Fi+qrI7a4+19GZC1NNurmcZruU865RTE2tgkAAAAAAAAAAChCNWSujjRWLZcVtBMQ511YRyIuv1KpdHfYhbkc8a5R0q6x8rmMfdUVc1kNOS3FMTU457kzMQ2Sav7b7Glf8P5itje/MEnJlRJPrmuOxYbWzInCVvURThg6Wa5qxxWCGdoAkAAAAAAAAAACgcaqRWQuc1bKlvGTEKVzhCFr9QqXR2bvIW5HHNXPMjpV1j5XMY+6oq5rIacluKYmXHPcmZiGyTV/bfY0r/h/MVsb35g830RqmaXUTlWOZ97NizWTTr0ZfJTGE0tOiV1Tewqb9C/8AUrJv83+q8+Y9ofEVfT+IbbvTl7CHcMKjEvlCEKbd75KJV9Ru98tCFbU7vGLQrKrqeu5VJQrJ10FlVfLuFoQhSbhKEclDlV9izcR3iOtj3tPnC9vpx5vfdBiaRmpipbG616162snaMPeuxGPK6aXVMXIiNj289TUsjV2O1u4hFuKaqohirqriMXJlRXPajmuui9xp1mLVM4T91IquzGMfZl1RXMbie6yJ3GiItVThH3TNV2IxlZUEjpaZj3rdy3utu6cLlMU1TENFuZqpiZSDm6gAAAAAAAAAAAAAAGFWwQ+PVW95T59Con3peFUIlDlV9izcR3iOtj3tPnC9vpx5vpfQM/VKq+fP/pxnu3uk1aR0n0A4s7VXImlQNHyZupXOEtNcdwgNddw/YTgh2xd0IxZxJwkGLVXE4IxUazVNTvsWHuIhsqpt0c7DjXXzMuSsc1UXOi5l0FImzE4/2nC7MYT9nakjfHC5HJZ11VOY5Xq4qqxh1tUzTThLd+LY8mLTZfEUo6ULVdGcW+R1tTO46+JDvf6StjorBFMzTi2CQAAA1c9EzKoHJ0i36lcwSwsjuH7AhtHIquzruE4Dpi7oRiYu6MDFAypUSw63rT8OK98yLwHezRFWOLPermnDBCRtW3rUtzF5mzP5LjEXY5vs0kiqpLY23tozoTTXap5vuiqi5Vzp0iPzYDFi1zj1I2Uf2fL5DXo/Wz3+pcNd3TNLXEt0UhLISxiThCMRFAyEvlPR9/cn+o/9Z3s9bXo3W2pd9yHy8scPQUW5xikrwuqTQnGKStCxZ7m4qsh1W7xS0IU2UOtXvJ4y0KSoK/f8nkLwrKkrdL+QvCsqmp0u5C0Ko5KEHLPYreOniU9D2f72fL+mrRenPk+26mEftWyPg95Q/wBNptqn9UuF3HPOG1Lyj+z5fIadH62S/wBS4a7umeWuJbopVLISAAMKtkuugDR0iWWy5wOeuO4Qk113D9hOCHRjrtRVUYIxbYu6QYsK4nBGKnqJqiaeSJrro1y2SycJrimimmJqYqqq6qpphp+eaE0f5Sv+H8xT/m/MG1JFK2Zz5G2ui57ppuVu3KJpiKVrVFUVTNSSzFd2LRuGbF382mRltr3+Xymy/wBTho/WtEcZWrFsQkCQABhVsBo6RLZlzgc1kdwhJrruH7CUOjHXaiqowRi2xd0gxFcTgjFU1087qp8DHdTmslk4LmqimiKM1TJcqqmqaYcUSsRLJo5CP8P5irEXY5vs2pIpWzOfI210XPdNNyt2uiaYile1RVFUzUktx41vo3DNi7cuLyHRF/VDLHej/rxm/wD1p/Oo0T4j90joX/qVk3+b/VefL+0PiKvp/EN93py9hDuGFzYm0coShT+UlCvqN3vllZVtTu8YlCsqeu5VLQrKrm3Cyqul3CyEKTcJQ4EocqvsWbiO8R1se9p84Xt9OPN7foQJPtbqFh0bMdwdow+jqm3/ALp06K+Eiadn9vavZVvarXJdF7xEVWaZxj7sMxdmMJ+yRAx7KZrVSzk85nuVRVXMw70UzFGDFTi2I7FpzeMmz04Rc6EpeTF/M4+XxqWvdOVrM/ohMRTi7MhLGIIxEUDISAAAGquRulQOb5O1UJa647h+wA2RyuS67vATgh2xd0IxMXdIMUevldHTPex1nJay27p1t0xNURLlcqmKZmHyeq3vKfNOion3peFUIlDlV9izcR3iOtj3tPnC9vpx5vpXQM/VKq+fP/pxnu3uk1aR0nv3ORNKnFncXuVd3NcJaXCWFUnBXFXumqXyyNiddGuVNCGrLbppiamOa7k1TFLfXq/tvsaR/h/MTG7+YMLUVzeudbkaT/h/MVZqu/mDvk2pln1zXX4sNrZkThK3aIpwwXtVzVjijZO/acnlGkdStjrSI1VY3KulDJLRHMyxyrG5VXOgInkc3uVaeRVXer4jpb6UKVdGUSnnqGNwwusirwJp5TdXFGP6mSiquOSlIiq6ptRGyV/XOS6WTRcpNFuaZml1iuuKoipbo7umPBsiWyKQlm4S0e9ERURc4HFzlVbqFmqqESjV0z4okVjrLitoO9qmKqsJcL1c004w4MlrbI5rsypwNOk8FE4T93DNdnl/ptr1f232NI/w/mJjd/MHN9ZVsTqpLZ7aEL0026uSFaq7lPO3yi9Xw0znLdVbdeZBajCaoLs4xTMusqq21sxhaZZmcrbWzXITUzM5W2wra4gmUTKS+58vkNmjdbNpHUy2prcKuR+ZNOZpfC1jh/asV3cMVhk2eSaBXSuxKjraO4hxu0xTVhDRarmqMZSJ3q2nkc1eqRqqnfscqYjGMXWqf0zgqEqq1Wq7HmTTmaastrHD+2OK7uGKdk2d80CukdiVHW0dxDldpimcId7Vc1RjKYju6cXfF8r6Pi36Sf6j/wBZ3s9bZo3W2pN9yHy0sb0FFucYpK66pNCcYpK0LFnubiqyHVbvFLQhTZQ61e8njLQrKgr9/wAnkOkKSpK3S/kLQrKpqdLuQtCqOShByz2K3jp4lPQ9n+9ny/pq0Xpz5Ptuplyt1LZHstr0UP8ATabKulLhdn9c+aTlJfc+XyGrRutj0jqZbVVqoqo/MmdczS+W1zf2rFdznWGTZ5JoFdK7EqOto7iHG7TFNWENFquaoxlLR3dOLviyikAq2CXKR98yLmCXJVCWFUnBWZQZ559kujid3ksnAaqKKMmapkrrrz5aRJa9Esjs3eaR/h/MUY3fzAdUVzc6uzd5o/w/mKJm7+YOlBVTS1DmSvuiNVbWTTdBcopimJpTbrqmrCXKHPXzd93jF33cIt+8l3jVVkci6EMktEc5G5VkcirmQgieVlrlVzkVdCkkK6nmmjxay619OZD0q4o/2YKKqo6KQ+rrI7Y32vozIUpot1czrNy5TzrlHd0xYNuLbEQnFm4Swq2A5PfwLmsEuaqEtVUlWUOrmmSdrIXaW3tZO6aLdNOWaqma7XVFWWlqkteiWR2bvNJ/w/mKmN38wFnrkS6uzd5o/wAP5iiZu/mDakq6h9W2OR90W90snATVRRkzUoouV58sy1lz5VX/AHvSJ9z+bU/8v5sd2quuqm5YyS0RzsRuVZHIq5kIInlGuVZHJfMgRE8rxvRIc5NSmVERcyqxF72utPSjDJCmiTOs/uoNRurTpRqdpKLpfr2tY+r17De73LowrwnzOnUY36p8v4huvV4VzC9Z0S8Nv7Ivb4z7Bj4LvcuE7mH9ErF+6bf6n2BwXecJ3OMnRCx/uu2e/ZHsk8H3nCdyPJq5x/u62e/u/sk8GjOjSarsf/Q2z3919kZEZ0WXVFjW+xbfzPUTlRmRX5WxW/IWt/H6icDFHfW4rfk7W7pOCMXF0t9z7QhzJHKr7Fm4jvEdbHvafOF7fTjze+6DaqmpSqVNOzXfgjPcvdJ30vpfR7m66zi3fWcGXqZxLrOK+f1gx5HGpcq0jlVeDxnaz04crvQlwp56pGIyF3UpoSyGuuLeP6meiq5hhSmZOqp5KhzJn3s1c1k03Q5XaKYpiaXe1XVNWErJHd0zNWKolqazZEjY35kctsyaLmmItYRj92OarmaYh1ydVTSVDmSvvhauayaboLtFMUxNK1quqasJWSO7pmasWUUgZCWrnImlQODnKulQlrcDnM9WxPVFsqNVUL0xjVEKVzhTMoMc9XImKN10ReBDVVTapnCWSK7lXLDpr1f232NKf4fzFON38wauqa1idU+2a+hpMRankj7qzVdjnb6++fJkrpHYlRyJotuoTlim5EQZpqtzMvmtVveU+UhslUT70tCqEShyq+xZuI7xHWx72nzhe304830joHORNSdUir/1z/6cZ7t7pNWkdJ76VbtS3CcXCHFQlzllZE3E91kvbQXppmrkhzqqimMZcVrIf7z7FOnBV7HKb1G1GgnjZLK5zrI510zd863KKpimIcKK6YqqmXSOqjz43/YcOBr2Lxdp65aS1MbrWffkUmLNexE3adrpkb9r/l8p3v8AUpo/W0yb+05PKc9J6ltH60puDAtut3TG0cg3BgXD1u6Dkc5cOsSYNGFfEdLfShWrozgrotdumt8Pc0noVzR/sw05v9XbWqpZGvVOqauZboc4uWojCPu6zRcmcUjXa/h+xpTGz+Yr43vzBvS1VRstscz82e6WTg7grooyZqVqK68+WpZNei5kUzNbnL16kJhoqglwlqYo3K1z7OTuKdabdUxjEOVV2mmcJlErZ45YkRjrrivoU72qKqZxlmvXKaqcIlltSxsLER+dERFzHOq1VNUzgmLtMUxGLdKqLCl35+8pTga9i3C0bUWplY9OpW+e+g72aKqZxlwuVxVHI7V3Y1LxPIha30qk3OjSlyYM2M89rnDrJMGbHyEE4dZJgzYwTh1oeUv2fL5Dbo3WzaR1ObG1TmKjU6lcy6C+NqJx/tSIuTGEOsCVkLcMfUoq33CKq7VU4z91qabtMYQ3kkrljcjlzKi3zNKxNn8xWnhcP/iOxtU5io1OpXMugtjaicf7c4i5MYQ6wJWQsVsfUoq33FFVdqqcZ+61NN2mMIbuqK6Nque6yJ3GkRFqqcI+601XYjGXzro2SumpshOe67vzi627sYpiKapiHqaDM1UzM/nOl0m+5D5OWeHoKLc4xSV11SaE4xSVoWLPc3FUodVoXiloFLlDrV7yeMtCsqGv3/J5C8KSpK3f8heFVTU77kLKyjkoQcs9it46eJT0PZ/vZ8v6atF6c+T7dqYwbVsj4/eUP9Npsq6UuF3DPOO1Iyl+z5fIatG62PSOpyjbUuRyMTMuZdB0mbUcv9udMXJ5IdoErIWq2PqUVb7hWqu1VOM/demm7TGEN1nrmoqudZEzrmaRHAzyR91sbscs/ZMydUulhV0r7uxW0dxDldpimcId7NU1U4ylq5FYtl3Di7OChZzkkbG1XOWyIWppmZwhSqqKYxlwWsh/vPsU6xar2OU3qNqIszNm65i6nht3DvNM8Hl62Wa44TN1Ouyo9c6/qe8ZuBr2OvC0487EtTE5LI/d4FJizXsRVdp2mS1RayRU3Wr40O9yMKIiXOzONcs0/Z83fd4yl73cLW/eSkswY1w9dumNp5BuDGuHrt0g5GEw4lw6b5yYIVTMefBynqV5f9nnU49Tu+Kqktjbe2jOhzpuWqeb7u1VFyrnSNcr+H7GnPGz+Yr/AOb8wayVdZFbG+19GZC9NFuroomu5TzrZJG8JjbYbOcitW3AQs4KEtHuRrVcq2REupMRjyKzOEYy4LWQ/wB59inaLVexxm9RtRZJ43VbJEd1KNsq2751iirg5p62eq5TNyKonkb7Kj1zr+p7xw4GvYvwtOPOSVUStVEf9ikxZr2E3aNrnRuR2UGKi3TP4jRMTFrCfzlcaJxuYw6yfpVf97051e5/Nq//ADfmxJTDjW3XWzmNp62G4Ma4eu3SDkY6jEuHrt0mDkeb1TZKdlrJ1Xk9sus685Orw4rWejtF04D0omMkYstu5Nq9niMcMXyDLORFyXqglyU6fXFjw/lMFr3YjtF14eE4XrsW6Jrjlwe7TembXCzDTpR8P9z1nn8Y+Hf6OOt9x0o+H+56xxj4d/oa33HSj4f7nrHGPh3+hrfcdKPh/uescY+Hf6Gt9x0o+H+56xxj4d/oa33HSj4f7nrHGPh3+hrfcdKPh/uescY+Hf6Gt9x0o+H+56xxj4d/oa33HSj4f7nrHGPh3+hrfcdKPh/uescY+Hf6Gt9znFkzXMrUlDr1tkyMjx4etxOte185u0e9w9ObDDldqb2NubmHM+16h9T6anMiSUrqrZKSzumxa3gtdGtta69r9pS908Hn13uGwrwweg6jW/4TgpyYHUa3/CDkwcKu2xXYdGbxnez04crvQlDgSf8AY8HcNdc28f1M1Gf/AFdomVccivYlnKmdcxWblqYwmV4ouROMO2u1/D9jTnjZ/MXT/N+YIybKWVyp1yqt9BfG1h/9co4THkbxR1ccivYlnO0rmJm5amMJlNNFyJxh212v7b7GlMbP5ivje/MHfJtVJLrmuvva1s3fK3aIpwwdLNc1Y4p6SN4TO0tJtwJhyA5TTMitjda+jMXpomrmc6q6aekjzVULonoj7qrVRMynam3VExODjXdommYiXClnZHC5HOst7pmLXqKqqsYcbVcU04S6sqo8K4n5+8px4GvY6xdp65cp543ouF181tBei1VExMw513KZjkltD+ipuP5jtV7yFKfdS+dVW95T5KG+VRPvSyqEShyq+xZuI7xHWx72nzhe304830ToJfqrVfPX/wBOM929ztekdJ9Bf1iHFnhyUEoWU/cE43kU02OkzaR0WIGxPY1Nbaq4UuqohzrrqiqeVWimmYjkbtjicqokbc38KHPhKtq+WnYw1kTr2jbm/hQnPVtMtM9SK1je1TmOk11bWeKY2OuSHo3Xb33PKd7/AFGj9bGTP2nJ5TnpPUnR+tKYxUjVq2upjaYjkZaxUjVua6hOHI5yNVtPIi9qviOlvpQpVGFMolJpTjGm/wA7LaT1cjXI1dKmNsxZVyI5G7qiEzzorf0n/vtTZHufzazx7782LKHr0M0tjMvXqQmHNxMIlXvw7OkxtxJZNKX4DRMzFqMGScJuzi6qyJGo5Y22X+FDhwlW10y07GXMiRqO1tuf+FCOEq2mWnY51EcaRoqMal14C9NdWPOpXTThzIlQjUjRUREz7iHezVM1TjLPciIp5Hatdip6ZEvmZ5EOlvpVJudGlMlYr7WtmPObJjFmVivta2YhMxixKxX2tbMTCJjFEyl+z5fIa9H62bSOp3ps0SrwKZ655XajmdWuRzVcmhDm6RLCuR0TlTgUmOdE80tKfNGq8Ck1TyqUczo1yK1XJoQq6RPI41TkdTPVO54zvZ6cOVzlol806MvYuQ/9R42Gn/eW7QOh+d6fS77kPkZcYegodzjFJXhdUm5xikrQsWe5uKpQ6rd4paBTZQ61e8njLQpKhr9/yeQvCsqOt0v5C8Kqmp0u5C8KyjhCDlnsVvHTxKeh7P8Aez5f01aL058n27UyxX6lsj2tmoof6bTZV0pcbsY1z5pGUv2fL5DTo/WxaR1O1LmR68FjhW62+t2a5Fark0IcnWJ5GkjkdBIqdqviOlHShSrlplrkz3BeN5EO9/pK6P0VjH7m4ztLkoTKNX9jP5PGh2tdOHC90JR6VI3RNRzEV2fOqE3aqornCXK3FM0xjDtgix4dbbfioceEq2umWnmwFZFjw622/FQZ6tplp5sEeVjElciManIdIrqw53GaYzczGTXIysk4MKpm76Gi57uFLXTlvTLevmXjeMpe93C1v3kpLGKkiuW1lMbTEcrLWKj1dmzkJiOVhGqjnKu6pKMFbT7433upht9azc5GWvumBuxwHvRlr3ziEzOCLlH9ny+Q16P1s1/qWDdJnlth2b1ikJclCXGp9wk4q+I6UdKHKvoyhUaRqyz2I5VdpVLnW9VMVckstqImOWEjW4saN1tt1/hQ4cJVtdstOwVkWPDrbb8VCM9W0y082CPKxiTKiManIdIrqw53GqmM3M0pVRmUG5syX0d40YzNrl/OVzp97hDq5cWVbp/vqStXufzav/zfmxKa1UkV24qGJqiOXEaxUers2cgiOVqjFR6rmspKMOVATsmTvr4zdV7uGKOnL5fqi/5qTd5n/wDOhj0r4ar863tU/DR+db09BvOXynzss8PQUW5xSkrQt6Xc4pWV0x/ubSorqvQvGLQiVHXdfyqXhWVDVb3lLwopaje8pZVVzbhdVzA4Un62ZK+cQ/1D3PZ3u58/6a6Ph6/r/D7rSorqNqJ3fGdL3vJYLXLRDtgXWsOa5wdMOTAwLrWHNcGHJg4VTVbSORe54zvZ6cOd2P0S0oPIvjLX+k52UprkVytTShnaIllrkVyt4CEuMXu7+Xxl5nkcqelLq1yK5WppQo6RIj0c5Wpe6EmKPkv9pyeU23+px0frWCGRsh0m3AQ5KCUGvtrkF86XW/2Gm10amW/z0tmsic1XJG2yfwocM9W1MU07GWsiVqu1tub+FCOEq2py07GqsiWNypG1LIu9QmK6sedE004cyK5rdbcuFNC7h2pqqzRys8xGWeRtC5Olkrc91f5jvV72EU+6l89qt7ynyMN6on3paFUIlDlV9izcR3iOtj3tPnC9vpx5vonQS/Vaq+ev/pxnu3udr0jpvoL+sQ4M8OSkkoWUvcU43kU0WOky6R0WaVio1q5s7UOFzpSmiOSHVjVa5yrbOc14hwdIlPbGiri0WO1Fua+ZzqrijnRNebuIp3m1LNFeLnBLreLOqX4DRcozYYKUVZUrJi+6cnlM+k9Tvo/WmteitVyXshiasRHorVcl7IDFzlcjoJFTtV8R0t9KFK5xplDpNKcY03+dmtJzmKr0dmshia8OtlzV1xHbiISYcqM39J/77U1x7n82uEe+/Niyh69DPLYzL16kJhzcTCJQHNxV0iJwJ5DvV7qGTDG7KQ5iujRqWuhlxdsORh7FWNG5roIJjkRZ6hmHW7Ou1bKaaLNXOz13Y6KNM9HMREvpNFqiaauVwrnGGHyY2MS69Sls5emnCZlWasYiFs56N03znlvSxwZe9GWvfOQTOA96Mte+cEzgh5S/Z8vkNmj9bLpHU7U6XicnCpmr53ajmdWMVI1atrqUXiMGMKthei8Ckxzk80tKdLxOThVRVzqUczdjFSNzVtdSF8MIcahqtpXovc8aHaz04c7kYUS+a9GXsXIf+o8bDV/vLdoHQ/O9Ppd9yHyMuL0FFucYpK8Lqk3OMUlaFiz3NxVZDqt3iloQpcodaveTxloUlQ12/wCQvCsqSt3/ACF4VlU1Ol3IWhVHJQg5Z7Fbx08Snoez/ez5f01aL058n2/Uu9Galsj3vnoof6bTZV0pcbs4Vz5pGUv2fL5DTo/WxaR1OlMl0enCZ63SjrdmMVI3NW11ObrhhDR7VbBIi8C+I6UdKFaowpljJnuC8byId73SV0forGP3NxnaXJQmUau7GfyeM7WulDhe6EuNGxcDHZrZyt7py52o/TEu+BdcxZrHB1w5XOZdbcsrutTg0l6KZqnCFapy/qlEkqGvkVURyXNMWaojlZpuRVPI4xyYJXORVS99BoqozURDlFWFUykUDr1L1z52qv2ocr8YURDrZnGuZTmvRzlRL3QwtkSyj0VytS90IMWEcjlVE3CYMVbT7433upgt9awkYr7WtmMDbMYsysV9rWzCEzGKNlH9ny+Q1aP1s+kdSwbpOEtsOzesUqlyUlLjU+4ycVfEdKOlDlc6ModExVbfNmcX0jpM1mORLVqrIjs1kMrvhyuUy625ZXdanBpL0UzVOEK1Tl/VKJJUNfIqojs5qizVEM1VyKp5HHXLT40un/w7xT+jK5ZsKsXWmfjrGuuue+nvHO5GW1MOlucbkSsmuRXK3dQwS249Qj0VytS90IMWEeiuVqXuhMGKu/6mTvr4zdV7uGL/AHl8v1Rf81Ju8z/+dDHpXw1X51vZp+Gj863pqDecvlPnZZ4egotzilJWhcUuhOKVldMf7m0qK6r3eMWhEqSu6/lUvCsqCq3vKXhRS1G9Lqyq5twsq5gR6X9bMlfOIf6h7ns73c+f9NdHw9f1/h92o3YaVir3fGdL/TlgtT+iHdHpgxZ7HB1x5MRXpgxZ7Ax5MXCrXFSvVO54zvZ6cOV2caJc6DyL4y1/pOdlJYxUerltZTM0RHWy1io9XLayhMc7lF2Q/l8ZaeZzp6UujGKkiuW1lKrxA1io9XZrKSRHK4ZL/acnlNl/qcdH609DK2Q6zbgIclBKDXJeSBO75jRb6NTJe6VLqxipGrc11MsusRyMtYrY1atrqQRHIjyzNhasb0VVVL5jvbtTXyw5V1xR+mUV0qKxUS+g0RamKoxZ5qxhzZJaJWXXOt+4dppxqipzir9ODw1VveU+Oh6ion3paFUIlDlV9izcR3iOtj3tPnC9vpx5vofQTW2paq+ev/pxnu3udr0jpvfueitRM+Y4s7RVBKHlL3FON5FNFnpMukdEpFVURLr1pwudKU2+aHWNVVz7roU5rwgViquC6quk26P1sl7qS3Nhjtiiat+BqGfNXPNLRhRTzw5VEcbcNmNTToQvTcq2uVdMRzQ0yavunJ5TppPUjR+tMY1UjVN1THMtMRyMsYrY1atrqCI5HKRqtp5EXtV8R0t9KFaowplEpFzpxjTf52W0mucuuNRFW2YxNfW2cq681LraxMJ60dv6T/32prj3P5tcI99+bFjGuFUVTPLZA9cTlVCFmrtBMKyrpHWrZLXTMniQ7Ve6hjn3spD3LrTbKt8xldseQkcutNW63zEwTzIdM1r6mTGiO06Uvum2uZi3GDLRETXOKSiQuVWpE26fwoZc1ccuLRhRPJghVKNa+zURM66ENlmqZjlZLkRE8ixexX2tbMYW6YxbSsV9rWzFSYxYlYr7WtmJgmMUTKX7Pl8hr0frZtI6neD3F3fUz187rRzN43LrTlVVvnOa8czDXXhfdVXT4hHOY8ksQe4u5fEWq51aOZtGqrE5VVb5yq0czjOqrSPut86eNDvZ6cOdzoS+bdGXsXIf+o8bDT/vLfoHQ/O9Ppd9yHyLi9BQ7nGKSuuqXc4xSVoWLPc3FUodVoXiloFLlDrV7yeMtCkqGv3/ACeQvCsqSt3/ACF4UVNTpdyF0SjhCDlnsVvHTxKeh7P97Pl/TVovTnyfbtTLFdqWyPa2aih/ptNlXSlwux+ufNIyl+z5fIadH62PSOp0p16l/eM9bpR1u0blWJyqq3znN0jmaKqrTyXW+ZfEdKOlCJ6EmTPcF43kQ73ukro/RTmvRGKmfOZ2pqoJRq9fzZ/J40O1rpQ4XuhKPRu6liXW2cre6cuVqeSHfEuvWutuDkODr1uFa5cL0utsx3sdOHK9P6ZKdIm07XPjR17poRd0temrNMRKLeWKYmYJ2R62jmsal14EK011c2JXTThjEOdD2Q+3AvjO97ltw52enKbGxUerltZTFLXEcrLGKkiuW1lIIjlYRqtc5V3VJIhXU++N97qYbfWnzKqWsqoYG2WZ1VMNlVBBKPlH9ny+Q1aP1uGkdSeinCW10R6I1Uz5yEtLgcqj3GTir4jpR0oc7nRlCo1VERLr1xfSOky2eZLVV11EvmsZWjrR61VwvS62zHex04cbvRkpmxpTNe9jV07mfSWu1VZ5iJRbimKYmYZlZEsSvbG1P8qFKa6onCZTVFMxjEI1PZK1qIltPiNNc42sfzncaOS4sGNXXFduKhhmWzrxZYxUkVy2spBEcrVGKj1dmspJhyoF/wA5k76+M3Ve7hijpy+X6os/RTm7zP8A+dDHpXw1X51vao+Gj863pqDecvlPnpZ4egotCcU5ysuKXQnFKysmP9zaVSrqvQvGLQhSV3Xp31LwqoKre8peFJUtRveUvCsqubcLKuYEel/WzJXziH+oe57O93Pn/TXR8PX9f4fdaVMVI1E7vjOl7py8+10Id8C61hzXODrhyYGBdaw5rgw5MHCqRW0jkXueM72enDld6EtKDyL4y1/pKWeZIjVdcciqtjM7xzkblWVyXXdCYnlaRdkP5fGWnmUp6Ut41VZXIqrbOVWjnYYqrK5FVbZySOdxyZ+05PKbL/U5aN1p6KZWyG8kiOta4IaKoJQq9bSQ99fIaLfRqZL3SpdI1VYnLdb5zLLpHMMVVicqqt84I5kKXqqmPFn0Jn75stcluWWvlrjFLc2Fq4Vibdf4UM+aueXFowojkwRqxjGda1Ezbid07Wa5meWWe7TEc0PntVveU+YhulUT70sqhEocqvsWbiO8R1se9p84Xt9OPN7noSVsdFqSqHyo9UWuc3qf8NnmPbv1ZZddNuxamJl6xdUFLfrJ+ZPOZeEh52u0bJSaLKsNZIscbZEVG4uqRPP3S9NcTyOtvSKbk4Q2yi/8g3T13kU12OkjSJ/S6Ur2qxqImfChwudKVrcxhDqjm3WyWXdOa8K+vkauDCltPkNuj9bJemORJl6q1twx44NFXKqp8t078NmS5uFE85Wm5EMNelUTtc6PLEEOPE2Vb20InnOt6/TXhgpa0imnHFdQyXiddVucpejTOMNmP/JOVVW+cLRPI4yy2pJnOVVs1y/YWpqimYlyrq/RKnhytDGqYmy6b5kTzl7t+mueRgpv00psGWqaaVjEZLic5GoqonnOGaGqjSqKpiMJWONuuIllvwl4as0YuLV/tJP9702x7n82uMe+/NieimaWyGVcQnFo9+nSMVZlSVeUoabKMqStkdZETMiLuJ3Sa7sZIoedcvU0XZxZTLtKuZY5rcVPOZ88Gt0bJTXVcex45Va7C9EVEtwod7dM18kO83aYpipHo5UdVSKl7KiqnOar3JbiHC1VE1zLg/LFPDUSNcyW7XK1bInD3zBNaJ0mimqYmJRZ8qwyOu1siZ10onnNFrSKaOdnrv01TyLyWRUtZVQ44vTmXSZ6payqhC1TM7lTDZVQmCpEykttb5fIbNG62fSOp2p3Jra98y187rRPIj1uU4KORI5GSKqtxdSiW8fcOU1YKXL9NucJR25bpnqkbGSor1smZLZ+UUVY1RDjrdE8kRKwppEWBzrLZFW/Maq7cxVFLRbqiaZlvHMx0LntaqNS90sVqtzTVFMrU1xNMy4zTMkpHuYioiKifah1oomi5ESpXXFVuZh826Ma3psh/wCo8bDt/vU9D2f0J/Nqxpd9yHyMuL0FFucYpK66pNzjFJWWLPc3FUodVu8UtCFLlDrV7yeMtCsqGv3/ACeQ6QrKkrd/yFoVlU1Ol3IXVRwhByz2K3jp4lPQ9n+9ny/pq0Xpz5Ps+QJ0i1L5G67PRQ6OI09CLc11TgyaRcimucdsuuWqpsOs4kcuLFo5CLV6m3jixaTXEYOEGW6dl7slW/cTzmeq5EqUaVRHPisqKtiqoHSRtcjUVUVHInAInFst3aa4xh1c9roJFalksviO1vpQtVMTTJk1fyC8byId73SRo/RTLmeWphzswxJlByrM2Kile69kto76Fqa4onNLLpFWFuZVkGWqaONrXRy4k3URPOcrl2KqpmGOjSqKYwmJSqXK1PUztiYyRHuvZVRODvlIqxl2o0imucIdqyVusvSy4s2c02enC12qMso01WymyfG+RHKiutm5Reqwrlym5FFuJlHky3Tuja1GTXTuJ5zPFyIlzq0qiYw5XTJNYyerejEenUqufvoaK79NdMUwnR7kVVzgtIpFWVyKq2OOLdTPK3jcqyuRVWwTHOw1VV77quksRKvp99yG291MVvrWT3NS2JLmBuxhmVzW2xJcEoeUne58vkNmj9bPf6kqaZIonyOvZjVctu4ZpnCGmqvLEzKtdqgpb9ZPzJ5zlwkMuuUbJbwZcp5ZGRtZNd7kal0Td5RFyOZanS6KpiIxTp3/AJCTT1q+I0UdKHeuf0yjUD24LKl1xeYvpHSZ7MxgmK5uJEVM/CZmjrRq57daels+bOd7HThxvTGWWtOuKkaid3xkXpwrlFucaIRKzKkNOr6d7ZFc211REtw8JwzxE8rjcv00Y0ShR5WgbUpIrZbJ3E4O+dp0imbeVmpv0xXmXFDVtqUSVmNGuRbI7v2OOOMPQt3IrjGHeN95HXVbB1ieVq2RVlciqts5OKuPKpZsoxRVcyObItnOTMicPfO1WkUzTFOx51V6Ka5xfOcrztqeiZJKxFRrkbp05oETyHLSJx0WZ/Od71mqK9EiqPzleroN5y+U+flyh6Ci3OKUleFxS7nFKysmP9zaVFdVaF4xaESpK7r+VS8KyoKve8peFFLUb3lLqyq5twsq5gRoXIzVRkxy6GzRLm457WgTltTM7ftDVTOGjVz3T/D7fQTpJk9j24kvfxqWruRXVmh5tmrG3EpTXqsF7rfh5SjvjyNsS6xe634eUHU41K/mblXPo8Z3s9OHO77uXKhclt3QvjJv9Jzsy3rKyKjjSSRrlRXYepRL/wC8xlmcHS5dptxjKF0+pUW6RzIveTzlM8OGt0bJTKGds78bUciObiS5smiYoip0tXIrnGHeOZjpXMa1Ucl7rYrVbmmmKpdaa4mqYYZOx0rmNaqObe62JqtzTTFUkVxNUxDhk13umnc8p30jqc9Hnnb12UoqLBrrZFx3thRNzl7piqqil0u36beGKJtgpe0n5k85ThIcddo2Sl0OUoq3HrTZEwWviRN3l7hemqKna1fpuY4Na6REkhVbqiKq+I2WYxiqHO9VhNMu0U7Hwue1qo1t7pY41W5pqimXSmuJpmRk8bonPa1Ual7pYTbmmqKZIriaZmEJ8zJKqNWIqJdE0d01RRNFuYllqriquJhIqXoxFmW+GNuJbac2cwTVhDvXOH6tiqq8sQS9ayXRuonnJt3oonGWK7pFNXM8dVb3lPAesqJ96XhVCJQ5VfYs3Ed4jrY97T5wvb6ceb0PQ4c7pHM1XKseyXLhvmvhbnselptWFcQwe2K5i9FOPV95emVG8Ccx5+aXiZ5bY3sS8D3Ru0KrVtm5C9NcwvTdmmeSZbMq5o1vUTSyN0ImJVz8ptsX4pqxl2pv1T0plcZKyhHUSa2xHorWXz27ndLTXFUzMPRsXoqnCNjvWV8dEqLKj11y9sPc5e6VmrB1uXot8/WqKjKsL8Nmy5r6UTzna1fpoxxYLmkU1YYIDKurkvapmzcMimKqvBlm/XtlsuHtU5jPmlwzCI3tU5hmkip1p6ioikY+SeRzGuRzmo9c6bp2i5ytVvSKomMZlYS5bgkhfHE2ZrntVrVsiWVU751muMG2rS6JpmIxViy1K5nVEitXSmNbKhxm48+q9VPJjLVUb2qcxyzS4ZhFw52dS5M6KmaykxVKaa5h3pK2aCobNUTSyRtvdMSrfN3TvRcxlrtaRMVRNUyn0+VYZK9r2tlst9KJwd89G3ciqmLcc7VRpFM3My1kr446RahyPwJuJp02OVf6Jwlv4amKM/UhO1Q0qX6ifmTznHhIcJ02jZKorcpy1FW9aeaeNjrWbiVLZu4pzqr62G9pM1VTNMzg4ucr88qq966XOzqvKZ6q5mWGu5NU4zImHtU5iuaVc0tXyVKphSd+BNDca2Q7U3pp5pl04WrDDGXHZU8blwzyoqZro9TpN2qqOWZTFyqOaXZqo9qOd1TlS6qudVUzTVOLnNczLKI3tU5iM0oiptr1Xu1Mi/51O3CNEX6tsrhMvUq6Y5l5E853zw9ONLo2SspJmpbEiqXiWqqqIUtbliCbBhbKlr6UTznW1fpoxxedd0imrDDFBq8pPlmbseWaNqpa2K2fkUzXK8eWGevSJx/TMw0xvfnne6R3C5b5uUy1V4s1V2apxmW0KtSZlm75NwvZqnhafOEUVfqh6GhXFSyNTSqqn2HsXqoi5Evcs8tEw7RRuZTvjVUu69uY5V3YqriqHSmmYpmFdW1bKKJ1PKjle+z0Vui1/UKr9PCRUyXLkWqZonnfNuihM6d2TnYnKz8rha5dHWXLWrkXK6pjueh7JrzzX9Pu9DS77kPmHV6Ci3OMUleF1SaE4xSVoWLPc3FUodVu8UtApsodaveTxloUlQ1+/wCTyF4VlR1ul/IXhVU1Ol3IWhWUclCDlnsVvHTxKeh7P97Pl/TVovTnyfS8m1uyNT2SY4HSMWGkja662Reobot3jtduzTVOEvC06/E3ZiOqZdVfK/siR0ttGJyrbnMlVzF5td2qrnljqe1TmKZpUzMpLMzNDK+Nq6Ua5US/IXpuYOtF6qmMImU2kyo2mpnw1CyyPcqqiot8ypbdU1WrkYxMtlvSYiiaascVhknKEbosKI+6vtudzum6qeFjPT1Nej36cMvek1uVoaORI5WyqqtxdSiefuGWquId7mkU25wlXZQy7FLTPZBr7JFtZ2ZLZ+4pzm5GHIy3dMpqpmKccVUlRUSp+UnkfGulrnqt+Qz13J5nnV36pjCZljqb9anMcs0s+ZtiVqXiVWPTQ5MyoTFcxK1NyY5YlzlmqUYrnVEipx1O1N2ceSXThqp65aRVEkq4JJHvYiXRrnXRFIuVzPLMq1XKsMJl1s3tU5jjmlzzMo57M8D1jduq1bZuQtTXgvRcmmcYlKyfXvpJlkqpJZGq3DZHXz3ThU7U3OVssaTlqxqmZW9DlSCrlVkTJGuRuJVciec7ROL0LekU3JwhiqyrBTPs9kl1VU6lE3OU61RNERM9atek00zgi5PqmzY8KOS1tPKdqr1NzmcLVcTiuH9Xa24ZsXoc5P1VrbgxKlHW5YgmwYWypa+lE850tX6aMcXm3tIpqwwxQFnqnZn1MjmrpRXqt0MNV3kY5v1zGGMtVw8CcxwmqXDOIuFLs6lyZ0VM1lJiqYTFyYnnbNqapqor6mVzUzqmNVuhqt3sKomXeNIr65lPoMqRLIyPDJdz0RMybtu6arl6mucYbLN+nGI71rV1DaeNZ34lay10TTpt5TlM4N1dyKIzSqavLEEiORrZc9tKJ5y9u7FNUTLDd0mmqJiMVa+umfMqQzzMauhMaoiZu4c712Kqpqhjqv1RzTJiV2eVVe9dLlzqpjqrmZcKrk1TjMiI2/WpzFc07VczZslQxbRTPY3cRrlSx0puYQ7UXqqeSJlZw5bgiiYyRszntajXOsmdd3dO8Vxg9GnS6YpjHFXz1NRJK+SKeVrXuVzUxqlkU5Tc5WKvSKpmZiZclsud/VOXSq57qcpqlmmuZnF4art/xEdbMmb+iba+XQvza+r0KcdBp+v8vY0G85fKeHKYegotzilJWhcUu5xSsrJj/c2lUq6r0Lxi0IlSV3unKpeFZUFVveUvCkqSo3vKXVVk24WVcwIjP1lyb/ixfjPX0T4ev6/w0/8A8tzyn+H05JKhvUxzPYzcaj1RE5DJTcwh8pTeqiMMZWVHlmKnp2Q1CTPe291zLfPfdU7014w9C1pVMUxFWK1p6uOelbKxrkY7cVO7Y6ROLbTciqnNCBlHKsDEkgwyYktoRLbi8Jei5FFeMst7SKYiaVZU5URYGtgdLG9Fuqots2fgUi9diucYY6r/ACYU4uCTTSImvSvkaudEc5VMVVePIz1XqqowmZOp7VOY55pcs69yQ/O3T7n5j3Kp/wAFH0/h7GizzeSbDG5k75FVLOvbnOddyKqIphqopmKplGqJkoHunmu5j3K1Ebpz5/IRcvUzRFLlVVwUzXV1qV9bJJbY0ksduus61+Y5aRpEV4YYvNm/MdGZhz1yV/ZEjpbaMTlW3OYKrmLjVeqq55lrZvAnMc80ueeW2uSs7HkdFfThcqX5jpTcwdKb1VPNMto62SJfzmSWS/W9Ve3Oeho+kRTjji6035npTK5yXOlRRSYMSXcrc/eQ61Xqaq4qh6NirNbnBzqK2OgjdBMj3Pe1XIrdGfN5CLl6ma4qVquxapmirrVcmUmYVwa411sy8C85evSqJpmIxYZvbHBlTUyp1VRKrdCor1zoeZXW5VXqubGWVwrvU5jhmlxmpRVW95TG+rVE+9LwqhEocqvsWbiO8R1se9p84Xt9OPN6DodfoSb5y78LTdp3vI8v7eX7a+Ip8vvL01zC8QuBzlk1tt7Xz2LRGK0crVJNf6m2G2e+kv0eVfHB1iZrd897laqsUTU2Uripi5Sxa5bqrW7hMVYETg5+4fxYuQnpJ53SKXXL5rW7pExgiYwdLlRpKv5N3eUtHORLlAuGJy8CqpNXOmedjX8fU4bYs17k5cDLgbG/j+wZjMa3rPV3vbcGbHkTjjyNmy671GG1925bo8qeZ0ijwPRb3sRNeKczq5Tnirmc5G42K29riJwRi44NY6q+K+bgLY5jHFvFLjdbDbNwkTGCJh1KoYUkR4fd38vjLzzLTzOksut2zXv3SsRiiIxc/d/4cPKW6K3M4otjpisk6x/F9hXhO4zpFzlipi0cmJqpwpYYoxcNYwdVivhz6C2bFObFlJsSo3DbFmvcmIw5UxHW6JDbffYX4TudIrSY67YlJLTa3j1xFXFita6W0HSK8YaaNIy0TRhzo0Drxrm3TjXLJVOLx/RL/d383/wN2gf7fT7vf9h/8n0+70lJvuQ8KWx6Ci3OMUleF1S7nGKStCxZ7m4qsh1WheKWhEqXKHWr3k8ZaFJUNfv+TyF4VlSVul/IXhWVTU6XchaFUclCDlnsVvHTxKeh7P8Aez5f01aL058nusnfoTJ3zaP8KFa/eVecvldJ+Iuec/ynyy63bNe/dOERiyRGLXsj+HDyluinosbG/j+wZzMyj9Y6m2K+e+gmP1cqedsn5fquttmtpJzZeROODtEmBippzlJqxJqZVSuKuLhJBjersVr9wmKjMwkmtdRa9t0nDHlMMeV1jdjai2tcrMYImGykIcKrrE75ennWp53SNfybe8hWedE87k6os5Uw6F4S8Upysazj6rFbFntYZsORObBskH8X2E8InM6xM1u+e9yJqxJqZlZrls9rCK8CKmNZ/i+wvndIrdcp5S2brf5LW8F99e97dzuHSasXe9f4TDkaq6+4ZpljmWLlVABcDVy2aq8CXJhMOSVGPqcNsWa9zphhyrxyOkcWFyOve3cImvGE5uR0VblMVJlpIzG1Uva4icJRi461rPV3vbcsWxx5E448jeObE5G4bX7pE0omHVFKoYVSU4o8Xu7+Xxl6uZaeZlajC5Uw6FtpIilGV4yfP0QXLw5/Am+58HP51vrtC+Bp+v8AL2dBvOXynhSmHoKLc4pSVoXFLoTilZXTH+5tKiuq9C8YtCJUdd1/KpeFZUNXveUvCkqWo3vKXVlVzbhZVzAhouHVHk9eCWJfvnr6J8PX9f4aJ+FueU/w+iLLrvUWtfduYcMOV8dhhyuT24Hql72LxPItEu0UWNiOxWv3BNeBmwSI0wsRumxymrGVZqFIxVxcHU93KuLSvAWipOZjXsHU4b4c2kZcTDF0bFiRHXtiz2sdOEwjDB0irBJo6npfIsuDXMTcNr27vkL03O5otX+DnHBHSbXaqWTDbGqutfRdStcuNyvNMy3ucMXAIQXAwBHqt7ynWiV6SCPG297Z+AtNeC2bBIibgaqXvnOdVWKJqbKVxUmXGWHXHXxWzcBaKsExODRHax1NsV8/AMMxzqqq3vKY31qon3pdVCJQ5VXYs3Ed4jrY97T5wvb6cea76H6Y8jTM0fnDlv8A5WnoabyXInueZ7a5NIie77y9Hsf+P7DFmeLmMOsdVfFfNbQOlyGOZrAt5nLwopNXMmeZJQ5qNkAyQkA1VCUI9XveU6UrUt5JcDrYb5uErEYoiMWis1/qr4bZraS2OXkTjgxsb+P7BmMxi1jqbYr576CMM3KYZnWN+Nt7WzkTGCJjBo7slve85P8AqmOZ3RCirZEISAAMKhKHCp6xO+Wp51obxr1De8hEolzdPZyph0LwlsqcGNYx9Vitiz2sTmw5DNgxsb+P7BnMznLJrls1rExGC0Rglohyc2yIBsQkAwqEoY3QNrBLVQYuMsWuOvitmtoLxVgmJweN6InU7AZ2uuZ+HrT0tB/2ny+76P2H/wAk+X3eppd9yHgNb0FFucYpK8Lqk0JxikrQsWe5uKpRKrQvFJFJlDrV7yeMvCkqGv3/ACeQvCsqSt0v5C8KKmp0u5CyJRyUIOWexW8dPEp6Hs/3s+X9NWi9OfJ7vItPiyNQri008a6P4UKXav8AJV5y+U0ur/Pc85/lL2N/H9hzzM2Zls93ImHSvCRlMrpJ7m7vKRHOiOdrS+5r3yaudNTuiFFWSEgBUA1VCUI//Vf74C/+q3U6vfhYq2vYrEYyrDkq6/1PW2z8Jfo8q3MbG/j+wZjMxh1jqr4r5uAY5uQxzN4pcbrWtm4SsxgTGDsVVbIAISWJGqgxRtj/AMf2HTMnMyk+PqcNr5tIy4GGBsf+L7CMxmNZwdVivhz2sMceQzYtFfjmYtrZ0LYYQnDCEpDko2QDJCQDCoShyqPcnFqedMc7RkmCBq2vnJmMZThjLCu1/qettnvpJ6PKcxsb+P7BmMzGHWOqvivm4Bjm5DHM8bO7H0QXOta//wDxN1cYaF+bX12hcmg0/X+Xs6DecvlPClMPQUW5xSkrwuKXQnFKysmP9zaVSrqrd4xaFZUld7pyqXhWVBVb3lLwopaje8pZWVXNuF1XMCGiX1RZPThliT756+ifD1/X+GifhbnlP8PoUjsDVite26YYjGcXx0cvK6we5NK1c6s87siFUNk0EJAMWAwpKGUTMEigxcpma4217Z7lonAicHLsf+LFyFuknpNvd/4cPKR0TmY2P/H9gzGY9w/ixcg6R0mKXfchNZUkIhzVbIQlkABqqEoUVVveUzPr1RPvS8KoRKHKr7Fm4jvEdbHvafOF7fTjzeg6HKXyJN85d+Fpu073keX9vL9tfEU+X3l6exheIKgHOWPG217ZyYnBMTg54dY6q+K+bgLY5uRPO7sXE1F4UKKtiEgGFJQjKmyP4cPKdOit0XWGPW22vfPcrM4omcXSxVBYAqAcJ4sV3XtZOAvTK0TgUqdQvfIr5yrnSE0FEAAAAA1VCUIiR45npe2dTrjhC+OEJTG2aicCHKZUbWAWAxYYjhsf+L7C+ZbF0il1y+a1u6VmMETGDqVQBIShyfJhka22m2e5MRyJwxdSo1etkVeBCUI+DX+qvhtm4S+OXkXxweR6I7cDMnNve2u/+J6Ogzjm+n3fQ+w5x4T6fd6el33IeDLY9BRbnGKSuuqXc4xSVoWLPc3FUodVoXiloFLlDrV7yeMtCkqGu3/IXhWVJW6X8h0hSVTU6XchZCOEIOWexW8dPEp6Hs/3s+X9NWi9OfJ9DyEn9iUHzaP8KHC97yrzl8lpfxFzzn+U2xzZmr23aqcKCJSirHgmYl750OuOMLY4wlohyUbEJAAAAugDjUJ+ScXp5yOdzgi619+SxNU9SZnqSEQoqzYBYDnLHjS17ZyYnBMTg54dY6q+K+bgLY5uRPO7sXE1F4UKKtiEgQ4yya3bNe5aIxTEYuexv4/sLZlsyQiFFGbALAaubdqpfShMSOOs4OqxXw59BbNjyLY4usL8aXtbOVmMETyOhUAC6CUI8jsblita+6Xjk5VojDlZih1t18V81tAmrEmcXZEKKlgFgPC1f/MR/J/RPRr+C/Nr6/QvgKfr/wCpexod5ynhytD0FFucUpK8Lil0JxSsrJj/AHNpVKuq93jFoVlSV3X8ql4VlQVW95S8KKWp3vKWVVc24XVcwIjP1lyb/jRfjPW0X4av6/w0T8Jc8p/h9MVDzsXxblJDicrsVr9wtFWC0SRuwPSK17bomMeUna7poKqhCQDnK/A29r57FojEjlbsW7UXhS5WQXQShHcuuuVmiy3uWjk5Vo5OVvFFrd8979wTOKJnF1RCqCxAKhI5Sx47Z7W7haJwTE4NWrrTkZput7ieXlTz8ruhVVkhIBpK7A1XWvYtEYyRGKjqt7ymV9cqJ96XVQiUOVX2LNxHeI62Pe0+cL2+nHm9D0Of0JN85d+Fpu0/3keX9vL9tfER5feXpzA8UAAYsShlABCQAEMWJGSEgAABixKBEAyQkAAAAADFiUMkJAAADFggsSMkJAAGLZyRkgCUMWA8X0TP3d/N/wDA9P2f/t9Pu+k9h/8AJ9Pu9JS77kPClsehoV0cYpK8Lmk3OMUlaFiz3NxVZDqtC8UtCFLlDrV7yeMvCsqGv3/J5C8KSpK3f8haFZVNTpdyF1UcIQcs9it46eJT0PZ/vZ8v6atF6c+T6JkL9CUHzaP8KHC97yrzl8npfxFzzn+U05MwoGLEoZISAAAAAAVCUMWAyQkAAAMWJQygAhIBixKCxAyEgAABixKBEAyQkAAYsShlEISAAAHhKz/mK/k/onpVfBfm19foXwNP1/mXsaDecvlPDlMPQUW5xSkrLil0JxSsrpj/AHNpVKuqt3jFoVlSV3unKpeFZUFXveUvCilqd7yllVXNuF1XMCJH+suTf8aL8Z62i/DV/X+GifhLnlP8Ppx5r4wVAMWJQyQkAAYVCUMkJAMWJQyQkAAACgYsShkhIAAKhKFBVb3lM8Pr1RPvS0KoRKHKr7Fm4jvEdbHvafOF7fTjzeh6HP6Em+cu/C03af7yPL+3l+2viI8vvL05geKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADxXRM/d383/wAD0/Z/+30+76P2H/yfT7vSUm+5Dw2yHoKLc4xSV4XVJoTjFJWWLPc3FVkOq3eKWhClyh1q95PGWhSVDX7/AJPIdIVlSVul/IWhWVTU6XchdVHCEHLPYreOniU9D2f72fL+mrRenPk+iZC/QlB82j/Chwve8q85fJ6X8Rc85/lNOTMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwlb/zFfyf0T0avgvza+v0L4Gn6/zL2NBvOXyniSmHoKLc4pSVoXFLucUrK6Y/3NpVKuqt3jFoVlSV3X8ql4VlQVW95S8KSpane8pdVVzbhZVzAiR/rLk3/Gi/Getovw1f1/hon4S55T/D6cea+MAAAAAAAAAAAAAAAAAAAAAAKCq3vKcIfXSqJ96WhVCJQ5VfYs3Ed4jrY97T5wvb6ceb0PQ5/Qk3zl34Wm7T/eR5f28v218RHl95enMDxQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAeK6Jn7u/m/+B6fs/wD2+n3fR+w/+T6fd6Sl33IeHLY9BRbnGKSvC6pNzjFJXWLPc3FUodVu8UtCqmyh1q95PGWhWVBX7/k8h0hWVJW6X8haFZVNTpdyF1UcIQcs9it46eJT0PZ/vZ8v6atF6c+T6JkL9CUHzaP8KHC97yrzl8npfxFzzn+U05MwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPCVn/ADFfyf0T0avgvza+v0L4Gn6/y9jQbzl8p4kph6Ci3OKUleFxS6E4pWUwmP8Ac2lVldVbvGLQrKkrvdOVS8KyoKre8peFJUtRveUurKrm3CyrmBEj/WXJv+NF+M9bRfhq/r/DRPwlzyn+H04818YAAAAAAAAAAAAAAAAAAAAAAfO5dVuuW/MbW+F9k9Dizx7vV91q3ehvy/jt+bWt8J6ieLfFu9Uar3uPTf4D7/qHF3i3eqNU72suVNciezWbYmql8Wj7C9GgZKoqzc3d6rU6LlmJxWGpzVR0koX02w9fxyLJi13Da6IlrWXgO9/ReGqzY4Mum+zdbuRXmw5MObH7rPb/APJnh/ZM/F/i3erFxH8zd6m3/wCTPD+yOL/Fu9TiP5m71Nv/AMmeH9kcX+Ld6nEfzN3qbf8A5M8P7I4v8W71OI/mbvU2/wDyZ4f2Rxf4t3qcR/M3ept/+TPD+yOL/Fu9TiP5m71Nv/yZ4f2Rxf4t3qcR/M3ept/+TPD+yOL/ABbvU4j+Zu9Tb/8AJnh/ZHF/i3epxH8zd6m3/wCTPD+yOL/Fu9TiP5m71Nv/AMmeH9kcX+Ld6nEfzN3qbf8A5M8P7I4v8W71OI/mbvU2/wDyZ4f2Rxf4t3qcR/M3ept/+TPD+yOL/Fu9TiP5m71Nv/yZ4f2Rxf4t3qcR/M3ept/+TPD+yOL/ABbvU4j+Zu9Tb/8AJnh/ZHF/i3epxH8zd6m3/wCTPD+yOL/Fu9TiP5m71Nv/AMmeH9kcX+Ld6nEfzN3qbf8A5M8P7I4v8W71OI/mbvU2/wDyZ4f2Rxf4t3qcR/M3ept/+TPD+yOL/Fu9TiP5m71Nv/yZ4f2Rxf4t3qcR/M3ept/+TPD+yOL/ABbvU4j+Zu9Tb/8AJnh/ZHF/i3epxH8zd6m3/wCTPD+yOL/Fu9TiP5m71Nv/AMmeH9kcX+Ld6nEfzN3qbf8A5M8P7I4v8W71OI/mbvU2/wDyZ4f2Rxf4t3qcR/M3ept/+TPD+yOL/Fu9TiP5m71Nv/yZ4f2Rxf4t3qcR/M3ept/+TPD+yOL/ABbvU4j+Zu9Tb/8AJnh/ZHF/i3epxH8zd6m3/wCTPD+yOL/Fu9TiP5m71Nv/AMmeH9kcX+Ld6nEfzN3qpdU2qDp7sf8ANdj6xi/aYsV7dxOA1aPo/A48uOL0dB0HU836sccOrDmx71lFq11u/wDZ97/DeyYeLPHu9XbVu9YQdEnWrf2TfPfsn2SvFXj3eq2r96bF0WNb/cl89+yvYI4p8e71TwHekt6MVmqnSHT8c9gjinx7vVPAd7jL0W9cv/Yds1uy/YJ4p8e71RwHehVHRM15LdKMOa3ZPsEx7K8e71Rq/egT6utexf2da/w/sluK/Hu9Uat3oM+qnXb/AJna/wAL6ieLfHu9Uar3okmXMd/ze1/4/UTxd4t3qjVe9z6b/Aff9Q4u8W71NU73CtrtlRIzW8FnXviuadH0TgKs2OLrascHOOL0VBq42JQ09N0ux6zG2PFr9r2REvbD3DnXoOaqas3P3eryLvsbhLlVefnmZ5tv1dtv/wAmeH9kpxf4t3q58R/M3ept/wDkzw/sji/xbvU4j+Zu9Tb/APJnh/ZHF/i3epxH8zd6m3/5M8P7I4v8W71OI/mbvU2//Jnh/ZHF/i3epxH8zd6m3/5M8P7I4v8AFu9TiP5m71Nv/wAmeH9kcX+Ld6nEfzN3qbf/AJM8P7I4v8W71OI/mbvU2/8AyZ4f2Rxf4t3qcR/M3ept/wDkzw/sji/xbvU4j+Zu9Tb/APJnh/ZHF/i3epxH8zd6m3/5M8P7I4v8W71OI/mbvU2//Jnh/ZHF/i3epxH8zd6m3/5M8P7I4v8AFu9TiP5m71Nv/wAmeH9kcX+Ld6nEfzN3qbf/AJM8P7I4v8W71OI/mbvU2/8AyZ4f2Rxf4t3qcR/M3ept/wDkzw/sji/xbvU4j+Zu9Tb/APJnh/ZHF/i3epxH8zd6m3/5M8P7I4v8W71OI/mbvU2//Jnh/ZHF/i3epxH8zd6m3/5M8P7I4v8AFu9TiP5m71Nv/wAmeH9kcX+Ld6nEfzN3qbf/AJM8P7I4v8W71OI/mbvU2/8AyZ4f2Rxf4t3qcR/M3ept/wDkzw/sji/xbvU4j+Zu9Tb/APJnh/ZHF/i3epxH8zd6m3/5M8P7I4v8W71OI/mbvU2//Jnh/ZHF/i3epxH8zd6m3/5M8P7I4v8AFu9TiP5m71Nv/wAmeH9kcX+Ld6nEfzN3qbf/AJM8P7I4v8W71OI/mbvU2/8AyZ4f2Rxf4t3qcR/M3ept/wDkzw/sji/xbvU4j+Zu9Tb/APJnh/ZHF/i3epxH8zd6qKbLmu6olytse1/2WP8Agw6bcug0zo2Njgcfr9cXr2NG4KxFjHHDr+uK5g1dazh/s69vh/ZMXFfj3eqdW71hD0Tdat/ZF7Jbsn2CvFXj3eqdX70yLoua3b+xL2S3ZfsEcU+Pd6p4DvdndGK7UTpDo+OewRxT493qngO9Gl6LGufuS2e/ZXsE8U+Pd6o4DvQZ+iRrzr9KbZ1Xsj2S3Ffj3eqNX70CXVrrlv7Ptb4b2SeLPHu9Uat3oUmqXHb80tb4T1E8W+Pd6o1XvRX5ZxW/N7W/j9RPF3i3eqNU72vTf4D7/qHF3i3eqNU73JuUbZTpqzWvcHtfgxddhdfTY12tH4O3NvHnddX/AMVVrHnx3w9Nt/8Akzw/smbi/wAW71eLxH8zd6m3/wCTPD+yOL/Fu9TiP5m71Nv/AMmeH9kcX+Ld6nEfzN3qbf8A5M8P7I4v8W71OI/mbvU2/wDyZ4f2Rxf4t3qcR/M3ept/+TPD+yOL/Fu9TiP5m71Nv/yZ4f2Rxf4t3qcR/M3ept/+TPD+yOL/ABbvU4j+Zu9Tb/8AJnh/ZHF/i3epxH8zd6m3/wCTPD+yOL/Fu9TiP5m71Nv/AMmeH9kcX+Ld6nEfzN3qbf8A5M8P7I4v8W71OI/mbvU2/wDyZ4f2Rxf4t3qcR/M3ept/+TPD+yOL/Fu9TiP5m71Nv/yZ4f2Rxf4t3qcR/M3ept/+TPD+yOL/ABbvU4j+Zu9Tb/8AJnh/ZHF/i3epxH8zd6m3/wCTPD+yOL/Fu9TiP5m71Nv/AMmeH9kcX+Ld6nEfzN3qbf8A5M8P7I4v8W71OI/mbvV9apcv7IgbLsbDivm1y+73j5jM76z3OvTn4D7/AKhmNZ7jpz8B9/1DMaz3K2bVdrcr2bBvhcrb67pt/lGc1nua7cfiHhvZIzms9xtx+IeG9kZzWe5Yw5c1yJj9j2xNR1sei/ITmNZ7m/Tn4D7/AKhmNZ7jpz8B9/1DMaz3Kvbj8Q8N7JGc1nuNuPxDw3sjOaz3NodV2uSsZsG2JyNvrui/+UnOaz3LLpz8B9/1DMaz3HTn4D7/AKhmNZ7mk2XNbie/Y98LVdbHptyDMaz3K7bj8Q8N7JGc1nuNuPxDw3sjOaz3OtLqr2RO2LYWHFfPrt9zvE5zWe5P6c/Aff8AUMxrPcdOfgPv+oZjWe5yqsv7HgdLsbFhtm1y273hmNZ7kDbj8Q8N7JGc1nuNuPxDw3sjOaz3O9Fqo2VKrNh4LNxX12/kJzms9yb05+A+/wCoZjWe46c/Aff9QzGs9yPW6otixI/YuO7sNtct5BmNZ7kPbj8Q8N7JGc1nuNuPxDw3sjOaz3JVBql2Xj/NMGC37S978ncJzGs9yV05+A+/6hmNZ7jpz8B9/wBQzGs9yFW6qNiyozYeO7cV9dt5BnNZ7nDbj8Q8N7JGc1nuNuPxDw3sjOaz3JlFqi2VEr9i4LOw21y/kJzGs9yR05+A+/6hmNZ7jpz8B9/1DMaz3IFVqr2PO6LYWLDbPrttzvDOaz3OW3H4h4b2SM5rPcbcfiHhvZGc1nuT6XL+yIGy7Gw4r5tcvu94nMaz3OvTn4D7/qGY1nuOnPwH3/UMxrPcrZtV2tyvZsG+Fytvrum3+UZzWe5rtx+IeG9kjOaz3G3H4h4b2RnNZ7ljDlzXImP2PbE1HWx6L8hOY1nub9OfgPv+oZjWe46c/Aff9QzGs9yr24/EPDeyRnNZ7jbj8Q8N7Izms9zaHVdrkrGbBticjb67ov8A5Sc5rPcsunPwH3/UMxrPcdOfgPv+oZjWe5pNlzW4nv2PfC1XWx6bcgzGs9yu24/EPDeyRnNZ7jbj8Q8N7Izms9zrS6q9kTti2FhxXz67fc7xOc1nuT+nPwH3/UMxrPcdOfgPv+oZjWe5yqsv7HgdLsbFhtm1y273hmNZ7kDbj8Q8N7JGc1nuNuPxDw3sjOaz3O9Fqo2VKrNh4LNxX12/kJzms9yb05+A+/6hmNZ7jpz8B9/1DMaz3I9bqi2LEj9i47uw21y3kGY1nuQ9uPxDw3skZzWe424/EPDeyM5rPclUGqXZeP8ANMGC37S978ncJzGs9yV05+A+/wCoZjWe46c/Aff9QzGs9yFW6qNiyozYeO7cV9dt5BnNZ7nDbj8Q8N7JGc1nuNuPxDw3sjOaz3JlFqi2VEr9i4LOw21y/kJzGs9yR05+A+/6hmNZ7jpz8B9/1DMaz3IFVqr2PO6LYWLDbPrttzvDOaz3OW3H4h4b2SM5rPcbcfiHhvZGc1nuT6XL+yIGy7Gw4r5tcvu94nMaz3OvTn4D7/qGY1nuOnPwH3/UMxrPcrZtV2tyvZsG+Fytvrum3+UZzWe5rtx+IeG9kjOaz3G3H4h4b2RnNZ7ljDlzXImP2PbE1HWx6L8hOY1nub9OfgPv+oZjWe46c/Aff9QzGs9yr24/EPDeyRnNZ7jbj8Q8N7Izms9zaHVdrkrGbBticjb67ov/AJSc5rPcsunPwH3/AFDMaz3HTn4D7/qGY1nuaTZc1uJ79j3wtV1sem3IMxrPcrtuPxDw3skZzWe424/EPDeyM5rPc60uqvZE7YthYcV8+u33O8TnNZ7k/pz8B9/1DMaz3HTn4D7/AKhmNZ7nKqy/seB0uxsWG2bXLbveGY1nuQNuPxDw3skZzWe424/EPDeyM5rPc70WqjZUqs2Hgs3FfXb+QnOaz3JvTn4D7/qGY1nuOnPwH3/UMxrPcj1uqLYsSP2Lju7DbXLeQZjWe5D24/EPDeyRnNZ7jbj8Q8N7Izms9yVQapdl4/zTBgt+0ve/J3CcxrPcldOfgPv+oZjWe46c/Aff9QzGs9yFW6qNiyozYeO7cV9dt5BnNZ7nDbj8Q8N7JGc1nuNuPxDw3sjOaz3JlFqi2VEr9i4LOw21y/kJzGs9yR05+A+/6hmNZ7jpz8B9/wBQzGs9yqKsjV72RpeR7Wpou5bAU+Uq1KhFiaxERr7o5HXva6ECCQNmMfIto2OcumzUuBcZNolp1SVz1VXMsrVba17KSJxI1kljjtrj2svoxLa4FHX1my8H5PBgvu3vf/4VEUDeOKSS+tsc+2nCl7AXdBR7Ex/lMeO25a1v/pIlEjlUVEcLHK5zcSNVyNV1lUCkranZUqPwYLNw2vcqI4HekpX1MiNRHIxbor8N0TMBeUsOx4GxYsWG+e1t0sOoHCqq46eNy4mue23UYrKBR1U2yJ3S4cOK2a99wqOQEqkoZKh9nI6NuHEjlbmUC8hZrcTGXvhajb8Niw2Ai1ddHTsu1WyOxYVajs6ECkmfrkr32ticrrcFyBoBNpMnST4tcxQ4bWxM0k4C7JACHV5Rjgw63hmxXvhfoIxFGQMoiuVEaiqq5kRALDJ+T3uVssiujVj0XC5um1lJwFuSMKqNRVcqIiZ1VQKvKVc17ZKdjUc1bdWjrpuKRIrCBljXPcjWNVzl3ES6gWmTaFzHR1D3K1yX6hW2XdQmBZkjV72RpeR7Wpou5bAU+Uq1KhFiaxERr7o5HXva6ECCQNmMfIto2OcumzUuBcZNolp1SVz1VXMsrVba17KSJxI1kljjtrj2svoxLa4FHX1my8H5PBgvu3vf/wCFRFA3jikkvrbHPtpwpewF3QUexMf5THjtuWtb/wCkiUSOVRURwscrnNxI1XI1XWVQKStqdlSo/Bgs3Da9yojgd6SlfUyI1EcjFuivw3RMwF5Sw7HgbFixYb57W3Sw6gcKqrjp43Lia57bdRisoFHVTbIndLhw4rZr33Co5ASqShkqH2cjo24cSOVuZQLyFmtxMZe+FqNvw2LDYCLV10dOy7VbI7FhVqOzoQKSZ+uSvfa2JyutwXIGgE2kydJPi1zFDhtbEzSTgLskAIdXlGODDreGbFe+F+gjEUZAyiK5URqKqrmREAsMn5Pe5WyyK6NWPRcLm6bWUnAW5Iwqo1FVyoiJnVVAq8pVzXtkp2NRzVt1aOum4pEisIGWNc9yNY1XOXcRLqBaZNoXMdHUPcrXJfqFbZd1CYFmSNXvZGl5Htami7lsBT5SrUqEWJrERGvujkde9roQIJA2Yx8i2jY5y6bNS4Fxk2iWnVJXPVVcyytVtrXspInEjWSWOO2uPay+jEtrgUdfWbLwfk8GC+7e9/8A4VEUDeOKSS+tsc+2nCl7AXdBR7Ex/lMeO25a1v8A6SJRI5VFRHCxyuc3EjVcjVdZVApK2p2VKj8GCzcNr3KiOB3pKV9TIjURyMW6K/DdEzAXlLDseBsWLFhvntbdLDqBwqquOnjcuJrntt1GKygUdVNsid0uHDitmvfcKjkBKpKGSofZyOjbhxI5W5lAvIWa3Exl74Wo2/DYsNgItXXR07LtVsjsWFWo7OhApJn65K99rYnK63BcgaATaTJ0k+LXMUOG1sTNJOAuyQAh1eUY4MOt4ZsV74X6CMRRkDKIrlRGoqquZEQCwyfk97lbLIro1Y9FwubptZScBbkjCqjUVXKiImdVUCrylXNe2SnY1HNW3Vo66bikSLR7msarnuRrU3VWyEimypVrK9YWqx0bVRUc3PfN6yJEEgbMY+RbRsc5dNmpcC6yfRsgRsqK/G5iI5HbmhSRMJGskscdtce1l9GJbXAoaurkqsOuI1MN7YU4SojgbxxSSX1tjn204UvYC+pKSOlxa2rlxWviXgLDuBxqZ2QxvVXsR6NVWtcukCjqqh9TIj5EaiolupKjiB2poHzSMRGPViuRHOamgC8padlNGrI1cqKt+qLDsBGrapsEL1Y9iytt1Krn5gKSomdPM6R6IjncGgqOYEmipXTzMR7HpE6/VImbnAvY2JHG1jb2aiIlyw2Ah19akEd4XRufisrVW9tJApZHrJI57rXcqqtiBqBPoMn69j2Q2SO1rZrX50JwFySAECvyhrODY7o5L3vnvbmUjEUxAyiK5URqKqrmREAssm0CORJZkkY9j7oi5tFl4CRakjCqjUVXKiImdVUCtylXq1VihWN7Hssqpn03ThIFUQMsa57kaxqucu4iXUC3ybRNY2Od+NsqX6lcybqaCYFgSMPc1jVc9yNam6q2QCmypVrK9YWqx0bVRUc3PfN6yJEEgbMY+RbRsc5dNmpcC6yfRsgRsqK/G5iI5HbmhSRMJGskscdtce1l9GJbXAoaurkqsOuI1MN7YU4SojgbxxSSX1tjn204UvYC+pKSOlxa2rlxWviXgLDuBxqZ2QxvVXsR6NVWtcukCjqqh9TIj5EaiolupKjiB2poHzSMRGPViuRHOamgC8padlNGrI1cqKt+qLDsBGrapsEL1Y9iytt1Krn5gKSomdPM6R6IjncGgqOYEmipXTzMR7HpE6/VImbnAvY2JHG1jb2aiIlyw2Ah19akEd4XRufisrVW9tJApZHrJI57rXcqqtiBqBPoMn69j2Q2SO1rZrX50JwFySAECvyhrODY7o5L3vnvbmUjEUxAyiK5URqKqrmREAssm0CORJZkkY9j7oi5tFl4CRakjCqjUVXKiImdVUCtylXq1VihWN7Hssqpn03ThIFUQMsa57kaxqucu4iXUC3ybRNY2Od+NsqX6lcybqaCYFgSMPc1jVc9yNam6q2QCmypVrK9YWqx0bVRUc3PfN6yJEEgbMY+RbRsc5dNmpcC6yfRsgRsqK/G5iI5HbmhSRMJGskscdtce1l9GJbXAoaurkqsOuI1MN7YU4SojgbxxSSX1tjn204UvYC+pKSOlxa2rlxWviXgLDuBxqZ2QxvVXsR6NVWtcukCjqqh9TIj5EaiolupKjiB2poHzSMRGPViuRHOamgC8padlNGrI1cqKt+qLDsBGrapsEL1Y9iytt1Krn5gKSomdPM6R6IjncGgqOYEmipXTzMR7HpE6/VImbnAvY2JHG1jb2aiIlyw2Ah19akEd4XRufisrVW9tJApZHrJI57rXcqqtiBqBPoMn69j2Q2SO1rZrX50JwFySAECvyhrODY7o5L3vnvbmUjEUxAyiK5URqKqrmREAssm0CORJZkkY9j7oi5tFl4CRakjCqjUVXKiImdVUCtylXq1VihWN7Hssqpn03ThIFUQJWUsswPdJAyopnRLbqkeiruLpuXmirYnLOxX7LpvfEX00IyVbDLOw2XTe+IvpoMlWwyzsW+T6jJkCNlSvgxuYiOR0zc2hS2SrYZZ2JnTTJ/v+l+ub5xkq2GWdh00yf7/AKX65vnGSrYZZ2KbKGVYKiVWrUU+GNzkarXpnTn7hGSrYZZ2Iuy6b3xF9NCMlWwyzsNl03viL6aDJVsMs7F5SVOS6XFreUKdcVr4pm7hbJVsMs7Hfppk/wB/0v1zfOMlWwyzsazZWoGxPcyupVcjVVE11udecZKthlnYpKrKcNTIj5J4EVEt1L085GSrYZZ2OOy6b3xF9NCMlWwyzsbw1NI6VjX1MSNVyIq64mZCclWwyzsXVLWZMpo1ZHlCnVFW/VTNJyVbDLOx26aZP9/0v1zfOMlWwyzscqrLFFHA58NZSvelrJrrVvn74yVbDLOxS1GUYJ5nSPnhRzuB6W8ZGSrYZZ2Oey6b3xF9NCMlWwyzsdaWoopJ2smqomMW911xqWzE5KthlnYuqevybBC2NlfTK1vDM2/jJyVbDLOx06aZP9/0v1zfOMlWwyzscK3LNJFEjoKule5XWVNcRc3IoyVbDLOxSyV1PJI57qiG7lVVs9CMlWwyzsa7LpvfEX00IyVbDLOxIopqCWVWz1kTGo26LrrUz8pOSrYZZ2Lvppk/3/S/XN85OSrYZZ2HTTJ/v+l+ub5xkq2GWdiLX5bpocGx6qlkve/5RFtzKMlWwyzsU2y6b3xF9NCuSrYZZ2Gy6b3xF9NBkq2GWdidk2bJzkSWauhY9j7oiytTRZSclWwyzsWvTTJ/v+l+ub5yclWwyzsOmmT/AH/S/XN84yVbDLOxByllqnaqxQ1NM9j2WVUkRdN04Rkq2GWdiq2XTe+IvpoVyVbDLOw2XTe+IvpoMlWwyzsWeTZ8msbHO+vhbKl+pWZqJupoJiirYZZ2LDppk/3/AEv1zfOTkq2GWdh00yf7/pfrm+cZKthlnYrMpZZge6SBlRTOiW3VI9FXcXTciaKthlnYr9l03viL6aEZKthlnYbLpvfEX00GSrYZZ2LfJ9RkyBGypXwY3MRHI6ZubQpbJVsMs7Ezppk/3/S/XN84yVbDLOw6aZP9/wBL9c3zjJVsMs7FNlDKsFRKrVqKfDG5yNVr0zpz9wjJVsMs7EXZdN74i+mhGSrYZZ2Gy6b3xF9NBkq2GWdi8pKnJdLi1vKFOuK18Uzdwtkq2GWdjv00yf7/AKX65vnGSrYZZ2NZsrUDYnuZXUquRqqia63OvOMlWwyzsUlVlOGpkR8k8CKiW6l6ecjJVsMs7HHZdN74i+mhGSrYZZ2N4amkdKxr6mJGq5EVdcTMhOSrYZZ2LqlrMmU0asjyhTqirfqpmk5KthlnY7dNMn+/6X65vnGSrYZZ2OVVliijgc+GspXvS1k11q3z98ZKthlnYpajKME8zpHzwo53A9LeMjJVsMs7HPZdN74i+mhGSrYZZ2OtLUUUk7WTVUTGLe6641LZiclWwyzsXVPX5NghbGyvpla3hmbfxk5KthlnY6dNMn+/6X65vnGSrYZZ2OFblmkiiR0FXSvcrrKmuIubkUZKthlnYpZK6nkkc91RDdyqq2ehGSrYZZ2Ndl03viL6aEZKthlnYkUU1BLKrZ6yJjUbdF11qZ+UnJVsMs7F300yf7/pfrm+cnJVsMs7Dppk/wB/0v1zfOMlWwyzsRa/LdNDg2PVUsl73/KItuZRkq2GWdim2XTe+IvpoVyVbDLOw2XTe+IvpoMlWwyzsTsmzZOciSzV0LHsfdEWVqaLKTkq2GWdi16aZP8Af9L9c3zk5KthlnYdNMn+/wCl+ub5xkq2GWdiDlLLVO1VihqaZ7HssqpIi6bpwjJVsMs7FVsum98RfTQrkq2GWdhsum98RfTQZKthlnYs8mz5NY2Od9fC2VL9SszUTdTQTFFWwyzsWHTTJ/v+l+ub5yclWwyzsOmmT/f9L9c3zjJVsMs7FZlLLMD3SQMqKZ0S26pHoq7i6bkTRVsMs7Ffsum98RfTQjJVsMs7DZdN74i+mgyVbDLOxb5PqMmQI2VK+DG5iI5HTNzaFLZKthlnYmdNMn+/6X65vnGSrYZZ2HTTJ/v+l+ub5xkq2GWdimyhlWColVq1FPhjc5Gq16Z05+4Rkq2GWdiLsum98RfTQjJVsMs7DZdN74i+mgyVbDLOxeUlTkulxa3lCnXFa+KZu4WyVbDLOx36aZP9/wBL9c3zjJVsMs7Gs2VqBsT3MrqVXI1VRNdbnXnGSrYZZ2KSqynDUyI+SeBFRLdS9PORkq2GWdjjsum98RfTQjJVsMs7G8NTSOlY19TEjVciKuuJmQnJVsMs7F1S1mTKaNWR5Qp1RVv1UzSclWwyzsdummT/AH/S/XN84yVbDLOxyqssUUcDnw1lK96WsmutW+fvjJVsMs7FLUZRgnmdI+eFHO4HpbxkZKthlnY57LpvfEX00IyVbDLOx1paiiknayaqiYxb3XXGpbMTkq2GWdi6p6/JsELY2V9MrW8Mzb+MnJVsMs7HTppk/wB/0v1zfOMlWwyzscK3LNJFEjoKule5XWVNcRc3IoyVbDLOxSyV1PJI57qiG7lVVs9CMlWwyzsa7LpvfEX00IyVbDLOxIopqCWVWz1kTGo26LrrUz8pOSrYZZ2Lvppk/wB/0v1zfOTkq2GWdh00yf7/AKX65vnGSrYZZ2ItflumhwbHqqWS97/lEW3MoyVbDLOxTbLpvfEX00K5KthlnYbLpvfEX00GSrYZZ2J2TZsnORJZq6Fj2PuiLK1NFlJyVbDLOxa9NMn+/wCl+ub5yclWwyzsOmmT/f8AS/XN84yVbDLOxByllqnaqxQ1NM9j2WVUkRdN04Rkq2GWdiq2XTe+IvpoVyVbDLOw2XTe+IvpoMlWwyzsddqEPa1nMnomzNc2PpNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3wbUIe1rOZPRGa5sNSsdrfBtQh7Ws5k9EZrmw1Kx2t8G1CHtazmT0RmubDUrHa3w92a1AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/9k=";
 
     void previewIcon(boolean shown) {
         settingHideSettingsIcon = !shown;
@@ -14171,7 +14947,8 @@ class GameView extends View implements Choreographer.FrameCallback {
     final class WelcomeDialog {
         private static final float LEAVE_SEC = 0.17f, WAIT_SEC = 0.5f;
         static final int CARD = 1, NEXT = 3, ROLL = 4, LATER = 5, FIELD = 6;
-        private static final String FREE_NAME = "Nobody has this name yet", FREE_HANDLE = "This handle is free";
+        private static final String FREE_NAME = "Nobody has this name yet", FREE_HANDLE = "This handle is free",
+                KEEP_HANDLE = "You can't change it later. Keep it?", CHECKING = "Checking...";
 
         private DialogPage current;
         private ChoiceListener onChosen;
@@ -14195,7 +14972,6 @@ class GameView extends View implements Choreographer.FrameCallback {
         private final Leaderboard.Entry sampleEntry = new Leaderboard.Entry();
         private final Shop.Item[] plainLook = new Shop.Item[Shop.KINDS.length()];
         private final Shop.Item[] fancyLook = new Shop.Item[Shop.KINDS.length()];
-        private Bitmap sharpBackdrop, blurredBackdrop;
         private final Bitmap[] backdropShots = new Bitmap[2];
         private boolean shotsRead;
 
@@ -14258,7 +15034,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             this.nameListener = namer;
             this.onSkip = skip;
             onlineNote = fresh.details;
-            fresh.laterLabel = fresh.asksHandle ? "LATER" : "PLAY OFFLINE";
+            fresh.laterLabel = fresh.asksHandle && !Leaderboard.handleOverdue(prefs) ? "LATER" : "PLAY OFFLINE";
             offline = false;
             isProbing = false;
             checkConnection();
@@ -14312,7 +15088,13 @@ class GameView extends View implements Choreographer.FrameCallback {
                 note = "Use at least one letter or number";
                 color = 1;
             } else if (note != null) {
-                color = note.equals(FREE_NAME) || note.equals(FREE_HANDLE) ? 2 : note.endsWith("...") ? 0 : 1;
+                color = note.equals(FREE_NAME) || note.equals(FREE_HANDLE) ? 2
+                        : note.endsWith("...") || note.equals(KEEP_HANDLE) ? 0
+                        : 1;
+            }
+            if (current != null && current.asksHandle && !KEEP_HANDLE.equals(note)) {
+                current.nextLabel = "CONTINUE";
+                if (!CHECKING.equals(note)) confirmText = "";
             }
             String said = note != null ? note
                     : current != null && current.asksHandle
@@ -14379,8 +15161,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             }
             if (current.asksHandle && !name.equals(confirmText)) {
                 confirmText = name;
-                showNote("@" + name + " is yours for good. Press again if you're sure");
-                shakeSec = 0.6f;
+                showNote(KEEP_HANDLE);
+                current.nextLabel = "YES, KEEP IT";
                 vibrate(Haptics.TICK);
                 return;
             }
@@ -14390,7 +15172,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                 typeBox.hideKeyboard();
                 typeBox.setLocked(true);
             }
-            showNote("Checking...");
+            showNote(CHECKING);
             nameListener.onSubmit(name);
         }
 
@@ -14465,7 +15247,8 @@ class GameView extends View implements Choreographer.FrameCallback {
                 visibility = Math.max(0f, visibility - deltaSec / 0.34f);
                 if (visibility <= 0f) {
                     closing = false;
-                    sharpBackdrop = blurredBackdrop = backdropShots[0] = backdropShots[1] = null;
+                    backdropShots[0] = backdropShots[1] = null;
+                    sharpBackdrop = blurredBackdrop = null;
                     shotsRead = false;
                 }
             }
@@ -14600,7 +15383,9 @@ class GameView extends View implements Choreographer.FrameCallback {
             boolean footed = !current.footer.isEmpty() && !isTyping;
             float dockTall = (isTyping ? 34f : footed ? 57f : 46f) * unit;
             float free = high - dockTall;
-            float wantedTall = isTyping ? 36f * unit : Math.max(92f * unit, getPlayableHeight() * 0.25f);
+            float wantedTall = isTyping ? 36f * unit
+                    : naming || current.kind == ASK_UPDATE ? Math.max(92f * unit, getPlayableHeight() * 0.25f)
+                    : 42f * unit;
             float words = wrappedLines(current.question, 12.5f * unit, half * 2f - 8f * unit) * 15.5f * unit;
             float body;
             if (naming) {
@@ -14666,12 +15451,12 @@ class GameView extends View implements Choreographer.FrameCallback {
             float head = 22f * unit + words + gap * 0.6f;
             float maxWidth = free - wantedTall - head - 16f * unit;
             float cellWidth = (maxWidth - 11f * unit) / 2f;
-            float best = (usable > 330f * unit ? 116f : 104f) * unit;
+            float best = current.kind == ASK_UPDATE ? 104f * unit : (half * 2f - 12f * unit) * 0.74f + 46f * unit;
             if (cellWidth > best) {
                 wantedTall += Math.min((cellWidth - best) * 2f, getPlayableHeight() * 0.13f);
                 maxWidth = free - wantedTall - head - 16f * unit;
                 cellWidth = Math.min(best, (maxWidth - 11f * unit) / 2f);
-            } else if (cellWidth < 62f * unit) {
+            } else if (cellWidth < 62f * unit && current.kind == ASK_UPDATE) {
                 wantedTall = Math.max(70f * unit, wantedTall - (62f * unit - cellWidth) * 2f);
                 maxWidth = free - wantedTall - head - 16f * unit;
                 cellWidth = (maxWidth - 11f * unit) / 2f;
@@ -15031,7 +15816,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             drawPixelRect(canvas, left + rim, top + rim, right - rim, bottom - rim, pixel,
                     on ? 0xFFFFF7DA : 0xFFF3ECC6);
             float pad = 6f * unit, high = bottom - top - pad * 2f;
-            boolean tall = twoColumns;
+            boolean tall = twoColumns || high > 104f * unit;
+            boolean stacked = tall && !twoColumns;
             float pl = left + pad;
             float pt = top + pad;
             float pr;
@@ -15039,15 +15825,15 @@ class GameView extends View implements Choreographer.FrameCallback {
             float tx;
             float ty;
             float maxWidth;
-            float name = (tall ? 11.5f : Math.min(14f * unit, high * 0.19f) / unit) * unit;
-            float small = (tall ? 8.2f : 9.2f) * unit;
+            float name = (stacked ? 13f : tall ? 11.5f : Math.min(14f * unit, high * 0.19f) / unit) * unit;
+            float small = (twoColumns ? 8.2f : 9.2f) * unit;
             float step = small * 1.24f;
             if (tall) {
                 String[] words = wrapText(current.choiceNotes[index], small, right - left - pad * 2f);
                 float text = name * 1.35f + words.length * step + 4f * unit;
                 pr = right - pad;
                 pb = bottom - pad - text;
-                tx = (left + right) / 2f;
+                tx = stacked ? pl + 2f * unit : (left + right) / 2f;
                 ty = pb + 5f * unit;
                 maxWidth = right - left - pad * 2f;
             } else {
@@ -15066,14 +15852,15 @@ class GameView extends View implements Choreographer.FrameCallback {
             drawPreview(canvas, index, Math.round(pl + pixel), Math.round(pt + pixel), Math.round(pr - pixel),
                     Math.round(pb - pixel), unit);
             canvas.restore();
-            Paint.Align align = tall ? Paint.Align.CENTER : Paint.Align.LEFT;
+            boolean centered = tall && !stacked;
+            Paint.Align align = centered ? Paint.Align.CENTER : Paint.Align.LEFT;
             boardScreen.drawText(canvas, current.choiceNames[index], tx, ty + name * 0.85f, name,
-                    on ? 0xFFD9482C : BOARD_DARK, align, maxWidth - (tall ? 0f : 15f * unit));
+                    on ? 0xFFD9482C : BOARD_DARK, align, maxWidth - (centered ? 30f : 15f) * unit);
             wrappedText(canvas, current.choiceNotes[index], tx, ty + name * 1.35f, small, step, 0xE6543847, align,
                     maxWidth);
             float dot = 6.5f * unit;
-            float centerX = tall ? pr - dot - 2f * unit : right - pad - dot;
-            float centerY = tall ? pt + dot + 2f * unit : ty + name * 0.5f;
+            float centerX = right - pad - dot;
+            float centerY = ty + name * 0.5f;
             drawPixelRect(canvas, centerX - dot, centerY - dot, centerX + dot, centerY + dot, pixel, BOARD_DARK);
             drawPixelRect(canvas, centerX - dot + pixel, centerY - dot + pixel, centerX + dot - pixel,
                     centerY + dot - pixel, pixel, on ? 0xFF6CC04A : 0xFFFFFFFF);
@@ -15082,7 +15869,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                 float size = 6.4f * unit;
                 boardTextPaint.setTextSize(size);
                 float words = boardTextPaint.measureText("RECOMMENDED") + 9f * unit;
-                float tagLeft = tall ? (left + right - words) / 2f : right - words - 7f * unit;
+                float tagLeft = centered ? (left + right - words) / 2f : right - words - 7f * unit;
                 float tagTop = top - 5.5f * unit;
                 drawPixelRect(canvas, tagLeft, tagTop, tagLeft + words, tagTop + 11f * unit, pixel, 0xFF9A5410);
                 drawPixelRect(canvas, tagLeft + pixel, tagTop + pixel, tagLeft + words - pixel,
@@ -15120,264 +15907,484 @@ class GameView extends View implements Choreographer.FrameCallback {
             rowStyles.drawTiledBand(canvas, unscaledLand, 1, 12, left, ground, right, ground + 4f * pixel, drift);
         }
 
-        private void drawMiniPipes(Canvas canvas, float left, float top, float right, float ground, float pixel,
-                float drift) {
-            float spacing = 52f * pixel;
-            for (int i = 0; i < 4; i++) {
-                float x = left + i * spacing - drift % spacing - 26f * pixel;
-                int gate = i + (int) (drift / spacing);
-                float centre = top + (ground - top) * (0.38f + 0.24f * noise(gate, 97));
-                shop.drawPipeAt(canvas, null, Math.round(x), Math.round(centre - 14f * pixel), top, pixel, true);
-                shop.drawPipeAt(canvas, null, Math.round(x), Math.round(centre + 14f * pixel), ground, pixel, false);
+        private static final int FLIGHT_RATE = 120, FLIGHT_FRAMES = FLIGHT_RATE * 64;
+        private static final float FLIGHT_SKY = 82f, GROUND_TALL = 14f, CROSSING_SEC = 7f;
+        private final float[] feelGaps = {48f, 52.7f};
+        private final float[] feelSpacings = {78.3f, 97.9f};
+        private final float[] feelSpeeds = {60.1f, 66f};
+        private final float[] feelGravities = {540f, 720f};
+        private final float[] feelFlaps = {149.8f, 192f};
+        private static final int DAY_PLACE = 0, NIGHT_PLACE = 1, RAIN_PLACE = 2, SNOW_PLACE = 3, SUNSET_PLACE = 4,
+                STORM_PLACE = 5;
+        private final int[] changingPlaces = {DAY_PLACE, RAIN_PLACE, SNOW_PLACE, SUNSET_PLACE, STORM_PLACE};
+        private final int[] classicPlaces = {DAY_PLACE, NIGHT_PLACE};
+        private final String[] tapHandArt = {
+            "....oo........",
+            "...owwo.......",
+            "...owwo.......",
+            "...owwo.......",
+            "...owwooo.....",
+            "...owwowwooo..",
+            "...owwowwowwo.",
+            ".oowwwwwwwwwwo",
+            "owwowwwwwwwwwo",
+            "owwwwwwwwwwwwo",
+            ".owwwwwwwwwweo",
+            "..owwwwwwwwweo",
+            "...owwwwwwweo.",
+            "....oeeeeeeo..",
+            "....oooooooo.."
+        };
+        private Bitmap tapHand, sharpBackdrop, blurredBackdrop;
+        private final float[][] flightHeights = new float[2][];
+        private final boolean[][] flightFlaps = new boolean[2][];
+
+        private float gateCenter(int gate) {
+            return 0.5f + 0.34f * (noise(gate, 97) - 0.5f);
+        }
+
+        private void learnFlight(int feel) {
+            if (flightHeights[feel] != null) return;
+            float[] heights = new float[FLIGHT_FRAMES];
+            boolean[] flaps = new boolean[FLIGHT_FRAMES];
+            float y = FLIGHT_SKY * gateCenter(0);
+            float speed = 0f;
+            float step = 1f / FLIGHT_RATE;
+            for (int i = 0; i < FLIGHT_FRAMES; i++) {
+                float along = i * step * feelSpeeds[feel];
+                int gate = (int) Math.ceil((along - 32f) / feelSpacings[feel]);
+                float low = FLIGHT_SKY * gateCenter(gate) + feelGaps[feel] * 0.23f;
+                if (y > low && speed > 0f) {
+                    speed = -feelFlaps[feel];
+                    flaps[i] = true;
+                }
+                speed += feelGravities[feel] * step;
+                y += speed * step;
+                heights[i] = y;
+            }
+            flightHeights[feel] = heights;
+            flightFlaps[feel] = flaps;
+        }
+
+        private void fillStage(Canvas canvas, float left, float top, float right, float bottom, float pixel,
+                float drift, boolean night) {
+            float ground = bottom - GROUND_TALL * pixel;
+            boardPaint.setColor(boardScreen.withBoardAlpha(night ? 0xFF008793 : 0xFF4EC0CA));
+            canvas.drawRect(left, top, right, bottom, boardPaint);
+            rowStyles.drawTiledBand(canvas, night ? unscaledBgNight : unscaledBgDay, 262, 400, left,
+                    ground - 69f * pixel, right, ground, drift * 0.2f);
+            drawStageGround(canvas, left, right, bottom, pixel, drift);
+        }
+
+        private void drawStageGround(Canvas canvas, float left, float right, float bottom, float pixel, float drift) {
+            float ground = bottom - GROUND_TALL * pixel;
+            boardPaint.setColor(boardScreen.withBoardAlpha(BOARD_PANEL));
+            canvas.drawRect(left, ground, right, bottom, boardPaint);
+            rowStyles.drawTiledBand(canvas, unscaledLand, 0, 24, left, ground, right, ground + 12f * pixel, drift);
+        }
+
+        private float flightClock(float run) {
+            return 2f + run % (FLIGHT_FRAMES / (float) FLIGHT_RATE - 4f);
+        }
+
+        private float flightHeight(int feel, float at) {
+            int frame = Math.max(0, Math.min(FLIGHT_FRAMES - 2, (int) (at * FLIGHT_RATE)));
+            float part = Math.max(0f, Math.min(1f, at * FLIGHT_RATE - frame));
+            return flightHeights[feel][frame] + (flightHeights[feel][frame + 1] - flightHeights[feel][frame]) * part;
+        }
+
+        private float flightTilt(int feel, float at) {
+            float rise = (flightHeight(feel, at + 0.03f) - flightHeight(feel, at - 0.03f)) / 0.06f;
+            return Math.max(-20f, Math.min(60f, rise / feelFlaps[feel] * 40f));
+        }
+
+        private void drawGates(Canvas canvas, int feel, float at, float left, float top, float right, float ground,
+                float pixel, float birdAt) {
+            float travel = at * feelSpeeds[feel];
+            float stage = ground - FLIGHT_SKY * pixel;
+            int first = (int) Math.floor((travel - (birdAt - left) / pixel - 30f) / feelSpacings[feel]);
+            for (int gate = Math.max(0, first);; gate++) {
+                float x = Math.round(birdAt + (gate * feelSpacings[feel] - travel) * pixel);
+                if (x > right) break;
+                float middle = stage + FLIGHT_SKY * gateCenter(gate) * pixel;
+                float half = feelGaps[feel] * 0.5f * pixel;
+                shop.drawPipeAt(canvas, null, x, Math.round(middle - half), top, pixel, true);
+                shop.drawPipeAt(canvas, null, x, Math.round(middle + half), ground, pixel, false);
             }
         }
 
-        private void drawMiniSky(Canvas canvas, float left, float top, float right, float bottom, float ground,
-                float pixel, float run, boolean first) {
-            float x = (left + right) / 2f;
-            float scroll = time * 26f * pixel;
-            float part = first ? run / 2.6f % 4f : 0f;
-            int now = (int) part;
-            drawMiniScene(canvas, left, top, right, bottom, pixel, scroll);
-            float turn = clamp01((part - now) / 0.22f);
-            float half = run / 3.4f % 2f;
-            float night = !first
-                            ? half < 1f
-                                    ? 1f - clamp01(half / 0.1f) * (run > 3.4f ? 1f : 0f) - (run > 3.4f ? 0f : 1f)
-                                    : clamp01((half - 1f) / 0.1f)
-                    : now == 3 ? turn
-                    : now == 0 && run > 2.6f ? 1f - turn
-                    : 0f;
-            float wet = first && (now == 1 || now == 3) ? turn : 0f;
-            float cold = first && now == 2 ? turn : 0f;
-            if (night > 0f || wet > 0f) {
-                boardPaint.setColor(scaleAlpha(0xFF0A1238, 0.62f * night + 0.2f * wet * (1f - night)));
-                canvas.drawRect(left, top, right, ground, boardPaint);
+        private void drawFlightTrail(Canvas canvas, int feel, float at, float left, float stage, float pixel,
+                float birdAt) {
+            for (int i = 1; i < 60; i++) {
+                float back = i * 0.045f;
+                float x = birdAt + (8f - feelSpeeds[feel] * back) * pixel;
+                if (x < left - 3f * pixel || at - back < 0.1f) break;
+                float y = stage + flightHeight(feel, at - back) * pixel;
+                wornEffects.drawBlock(canvas, x, y, 2f * pixel, 0xFFFFFFFF, 0.95f - i * 0.012f);
             }
-            drawMiniPipes(canvas, left, top, right, ground, pixel, scroll);
-            float spacing = 52f * pixel;
-            float along = (scroll + (x - left) + 13f * pixel) / spacing;
-            int gate = (int) Math.floor(along);
-            float between = along - gate;
-            float easedProgress = between * between * (3f - 2f * between);
-            float from = 0.38f + 0.24f * noise(gate, 97);
-            float to = 0.38f + 0.24f * noise(gate + 1, 97);
-            drawStyledBird(canvas, null, null, x,
-                    top + (ground - top) * (from + (to - from) * easedProgress) + demoSway(run) * 2f * pixel, pixel,
-                    demoWing(run), demoTilt(run), 1f, time);
-            if (wet > 0f || cold > 0f) {
-                for (int i = 0; i < 46; i++) {
-                    float speed = cold > 0f ? 0.32f + 0.2f * noise(i, 181) : 1.5f + 0.5f * noise(i, 181);
-                    float fall = (time * speed + noise(i, 182)) % 1f;
-                    float dx = left + ((noise(i, 183) + 1f - fall * 0.18f) % 1f) * (right - left)
-                            + (cold > 0f ? (float) Math.sin(time * 2f + i) * 2f * pixel : 0f);
-                    float dy = top + fall * (ground - top);
-                    if (dx < left + pixel || dx > right - pixel) continue;
-                    if (cold > 0f) {
-                        wornEffects.drawBlock(canvas, dx, dy, (0.9f + noise(i, 184)) * pixel, 0xFFFFFFFF, 0.95f * cold);
-                    } else {
-                        boardPaint.setColor(scaleAlpha(0xFFD8EEFF, 0.75f * wet));
-                        canvas.drawRect(dx, dy, dx + Math.max(1f, pixel * 0.6f), Math.min(ground, dy + 5f * pixel),
-                                boardPaint);
-                    }
+            int now = (int) (at * FLIGHT_RATE);
+            for (int back = 2; back < FLIGHT_RATE * 3; back++) {
+                if (now - back < 0 || !flightFlaps[feel][now - back]) continue;
+                float x = birdAt + (8f - feelSpeeds[feel] * back / FLIGHT_RATE) * pixel;
+                float y = stage + flightHeights[feel][now - back] * pixel;
+                wornEffects.drawBlock(canvas, x, y, 5f * pixel, 0xFF543847, 1f);
+                wornEffects.drawBlock(canvas, x, y, 3f * pixel, 0xFFFFC83C, 1f);
+            }
+        }
+
+        private void drawTag(Canvas canvas, String text, float x, float y, float pixel) {
+            float size = 8f * pixel;
+            boardTextPaint.setTextSize(size);
+            float half = boardTextPaint.measureText(text) / 2f + 3f * pixel;
+            drawPixelRect(canvas, x - half, y - 9f * pixel, x + half, y + 2f * pixel, pixel, 0xB0281C28);
+            boardScreen.drawText(canvas, text, x, y - 0.8f * pixel, size, Color.WHITE, Paint.Align.CENTER, 0f);
+        }
+
+        private void drawPill(Canvas canvas, Bitmap art, String text, float left, float top, float pixel) {
+            float size = 11f * pixel;
+            boardTextPaint.setTextSize(size);
+            float right = left + boardTextPaint.measureText(text) + 24f * pixel;
+            float bottom = top + 18f * pixel;
+            drawPixelRect(canvas, left, top, right, bottom, pixel, BOARD_DARK);
+            drawPixelRect(canvas, left + pixel, top + pixel, right - pixel, bottom - pixel, pixel, Color.WHITE);
+            drawArt(canvas, art, left + 10f * pixel, (top + bottom) / 2f, 14f * pixel, 1f);
+            boardScreen.drawText(canvas, text, left + 19f * pixel, bottom - 5f * pixel, size, BOARD_ORANGE,
+                    Paint.Align.LEFT, 0f);
+        }
+
+        private void drawStylePreview(Canvas canvas, boolean full, float left, float top, float right, float bottom,
+                float pixel, float run) {
+            float ground = bottom - GROUND_TALL * pixel;
+            float birdAt = left + (right - left) * (full ? 0.44f : 0.24f);
+            float at = flightClock(run), drift = at * feelSpeeds[0] * pixel;
+            fillStage(canvas, left, top, right, bottom, pixel, drift, false);
+            drawGates(canvas, 0, at, left, top, right, ground, pixel, birdAt);
+            drawStageGround(canvas, left, right, bottom, pixel, drift);
+            float x = birdAt + 8f * pixel;
+            float y = ground - (FLIGHT_SKY - flightHeight(0, at)) * pixel;
+            if (full) {
+                for (int i = 0; i < 2; i++) {
+                    float gap = i == 0 ? 0.62f : 1.08f;
+                    float late = at - gap;
+                    float behind = x - feelSpeeds[0] * gap * pixel;
+                    float high = ground - (FLIGHT_SKY - flightHeight(0, late)) * pixel;
+                    plainBird = i == 0 ? 1 : 2;
+                    drawStyledBird(canvas, null, i == 0 ? Shop.item("h_cat") : Shop.item("h_phones"), behind, high,
+                            pixel, demoWing(run + i * 0.2f), flightTilt(0, late), 1f, time);
+                    drawTag(canvas, i == 0 ? "MIA" : "LEO", behind, high + 19f * pixel, pixel);
+                }
+                plainBird = 0;
+                wornEffects.demoTrail(canvas, sampleOutfit()[Shop.TRAIL], x, y, 0f, 30f * pixel, pixel, run + 2f);
+                drawStyledBird(canvas, null, sampleOutfit()[Shop.HAT], x, y, pixel, demoWing(run), flightTilt(0, at),
+                        1f, time);
+                boardTextPaint.setTextSize(11f * pixel);
+                float edge = right - 29f * pixel;
+                drawPill(canvas, PixelSprites.spriteAt(PixelSprites.indexOf("trophy")), "1ST",
+                        edge - boardTextPaint.measureText("1ST"), top + 5f * pixel, pixel);
+                drawPill(canvas, PixelSprites.coinSpinFrame((int) (time * 9f)), "1,250",
+                        edge - boardTextPaint.measureText("1,250"), top + 26f * pixel, pixel);
+                return;
+            }
+            drawStyledBird(canvas, null, null, x, y, pixel, demoWing(run), flightTilt(0, at), 1f, time);
+            int score = (int) Math.floor((at * feelSpeeds[0] - 14f) / feelSpacings[0]) + 1;
+            shop.drawScoreAt(canvas, null, Math.max(0, score), (left + right) / 2f, top + 16f * pixel, pixel, 1f);
+        }
+
+        private void drawPhysicsPreview(Canvas canvas, int feel, float left, float top, float right, float bottom,
+                float pixel, float run) {
+            float ground = bottom - GROUND_TALL * pixel;
+            float birdAt = left + (right - left) * 0.5f;
+            float at = flightClock(run), drift = at * feelSpeeds[feel] * pixel;
+            fillStage(canvas, left, top, right, bottom, pixel, drift, false);
+            drawGates(canvas, feel, at, left, top, right, ground, pixel, birdAt);
+            drawStageGround(canvas, left, right, bottom, pixel, drift);
+            drawFlightTrail(canvas, feel, at, left, ground - FLIGHT_SKY * pixel, pixel, birdAt);
+            drawStyledBird(canvas, null, null, birdAt + 8f * pixel,
+                    ground - (FLIGHT_SKY - flightHeight(feel, at)) * pixel, pixel, demoWing(run), flightTilt(feel, at),
+                    1f, time);
+            drawTag(canvas, feel == 0 ? "SMALL HOPS" : "BIG HOPS", left + 36f * pixel, bottom - 4f * pixel, pixel);
+        }
+
+        private void drawIcon(Canvas canvas, Bitmap art, float x, float y, float size) {
+            if (art == null) return;
+            spriteTintFor(1f);
+            float wide = art.getWidth() * size / 2f;
+            float tall = art.getHeight() * size / 2f;
+            boardShape.set(Math.round(x - wide), Math.round(y - tall), Math.round(x + wide), Math.round(y + tall));
+            canvas.drawBitmap(art, null, boardShape, spritePaint);
+        }
+
+        private void takeMenuPicture(int wide, int tall, float pixel) {
+            if (wide < 8 || tall < 8
+                    || sharpBackdrop != null && sharpBackdrop.getWidth() == wide && sharpBackdrop.getHeight() == tall) {
+                return;
+            }
+            float oldAlpha = boardAlpha;
+            boardAlpha = 1f;
+            try {
+                sharpBackdrop = Bitmap.createBitmap(wide, tall, Bitmap.Config.ARGB_8888);
+                var picture = new Canvas(sharpBackdrop);
+                float ground = tall - GROUND_TALL * pixel, birdAt = wide * 0.16f;
+                fillStage(picture, 0f, 0f, wide, tall, pixel, 60f * pixel, false);
+                drawGates(picture, 0, 3.1f, 0f, 0f, wide, ground, pixel, birdAt);
+                drawStageGround(picture, 0f, wide, tall, pixel, 60f * pixel);
+                drawStyledBird(picture, null, null, birdAt + 8f * pixel,
+                        ground - (FLIGHT_SKY - flightHeight(0, 3.1f)) * pixel, pixel, 1, flightTilt(0, 3.1f), 1f, 0f);
+                Bitmap half = Bitmap.createScaledBitmap(sharpBackdrop, Math.max(2, wide / 4), Math.max(2, tall / 4),
+                        true);
+                Bitmap small = Bitmap.createScaledBitmap(half, Math.max(2, wide / 14), Math.max(2, tall / 14), true);
+                Bitmap soft = Bitmap.createScaledBitmap(small, Math.max(2, wide / 5), Math.max(2, tall / 5), true);
+                blurredBackdrop = Bitmap.createScaledBitmap(soft, wide, tall, true);
+            } catch (OutOfMemoryError | IllegalArgumentException e) {
+                blurredBackdrop = sharpBackdrop;
+            } finally {
+                boardAlpha = oldAlpha;
+            }
+        }
+
+        private void drawMenuPreview(Canvas canvas, boolean blur, float left, float top, float right, float bottom,
+                float pixel) {
+            takeMenuPicture(Math.round(right - left), Math.round(bottom - top), pixel);
+            Bitmap back = blur ? blurredBackdrop : sharpBackdrop;
+            if (back != null) {
+                spriteTintFor(1f);
+                boardShape.set(left, top, right, bottom);
+                canvas.drawBitmap(back, null, boardShape, spritePaint);
+            }
+            boardPaint.setColor(boardScreen.withBoardAlpha(blur ? 0x14181018 : 0x96181018));
+            canvas.drawRect(left, top, right, bottom, boardPaint);
+            float x = (left + right) / 2f;
+            float y = (top + bottom) / 2f;
+            float half = 50f * pixel;
+            float high = 42f * pixel;
+            drawPixelRect(canvas, x - half, y - high + 7f * pixel, x + half, y + high, pixel * 1.5f, BOARD_DARK);
+            drawPixelRect(canvas, x - half + 1.5f * pixel, y - high + 8.5f * pixel, x + half - 1.5f * pixel,
+                    y + high - 1.5f * pixel, pixel * 1.5f, BOARD_PANEL_EDGE);
+            drawPixelRect(canvas, x - half + 4f * pixel, y - high + 11f * pixel, x + half - 4f * pixel,
+                    y + high - 4f * pixel, pixel, BOARD_PANEL);
+            drawPixelRect(canvas, x - 36f * pixel, y - high, x + 36f * pixel, y - high + 18f * pixel, pixel,
+                    BOARD_DARK);
+            drawPixelRect(canvas, x - 35f * pixel, y - high + pixel, x + 35f * pixel, y - high + 17f * pixel, pixel,
+                    BOARD_ORANGE);
+            boardScreen.drawText(canvas, "PAUSED", x, y - high + 13f * pixel, 11f * pixel, Color.WHITE,
+                    Paint.Align.CENTER, 0f);
+            String[] names = {"KEEP PLAYING", "MAIN MENU"};
+            for (int i = 0; i < 2; i++) {
+                float at = y - 17f * pixel + i * 27f * pixel;
+                drawPixelRect(canvas, x - 41f * pixel, at, x + 41f * pixel, at + 21f * pixel, pixel, BOARD_DARK);
+                drawPixelRect(canvas, x - 40f * pixel, at + pixel, x + 40f * pixel, at + 18f * pixel, pixel,
+                        i == 0 ? 0xFF6CC04A : Color.WHITE);
+                boardScreen.drawText(canvas, names[i], x, at + 13f * pixel, 9f * pixel,
+                        i == 0 ? Color.WHITE : BOARD_DARK, Paint.Align.CENTER, 74f * pixel);
+            }
+        }
+
+        private void drawButtonPreview(Canvas canvas, boolean shown, float left, float top, float right, float bottom,
+                float pixel, float run) {
+            fillStage(canvas, left, top, right, bottom, pixel, time * 30f * pixel, false);
+            boolean narrow = right - left < 172f * pixel;
+            float x = left + (right - left) * (narrow ? 0.5f : 0.42f);
+            float head = top + (narrow ? 58f : 24f) * pixel;
+            drawIcon(canvas, unscaledTitle, x, head, pixel * 0.62f);
+            drawStyledBird(canvas, null, null, x, head + 29f * pixel + demoSway(run) * 2f * pixel, pixel, demoWing(run),
+                    0f, 1f, time);
+            float key = pixel * 0.42f;
+            drawIcon(canvas, unscaledButtonPlay, x - 28f * pixel, bottom - 28f * pixel, key);
+            drawIcon(canvas, unscaledButtonScore, x + 28f * pixel, bottom - 28f * pixel, key);
+            float gearX = right - 24f * pixel;
+            float gearY = top + 24f * pixel;
+            float pulse = run % 1.8f / 1.8f;
+            if (shown) {
+                wornEffects.drawPixelRing(canvas, gearX, gearY, (17f + 9f * pulse) * pixel, 1.5f * pixel, pixel,
+                        0xFFFFFFFF, 0.95f - 0.95f * pulse, 28);
+                Bitmap gear = unscaledButtonSettings;
+                if (gear != null) drawIcon(canvas, gear, gearX, gearY, 26f * pixel / gear.getHeight());
+                return;
+            }
+            boardPaint.setColor(boardScreen.withBoardAlpha(0xD0FFFFFF));
+            for (int i = 0; i < 5; i++) {
+                float along = (i * 7f - 16f) * pixel, edge = 16f * pixel;
+                canvas.drawRect(gearX + along, gearY - edge, gearX + along + 4f * pixel, gearY - edge + 1.5f * pixel,
+                        boardPaint);
+                canvas.drawRect(gearX + along, gearY + edge - 1.5f * pixel, gearX + along + 4f * pixel, gearY + edge,
+                        boardPaint);
+                canvas.drawRect(gearX - edge, gearY + along, gearX - edge + 1.5f * pixel, gearY + along + 4f * pixel,
+                        boardPaint);
+                canvas.drawRect(gearX + edge - 1.5f * pixel, gearY + along, gearX + edge, gearY + along + 4f * pixel,
+                        boardPaint);
+            }
+            float press = clamp01(1f - Math.abs(pulse - 0.45f) / 0.16f);
+            if (press > 0.6f || pulse > 0.45f && pulse < 0.8f) {
+                float grow = clamp01((pulse - 0.45f) / 0.35f);
+                wornEffects.drawPixelRing(canvas, gearX, gearY, (3f + 11f * grow) * pixel, 1.5f * pixel, pixel,
+                        0xFFFFFFFF, 0.9f - 0.9f * grow, 22);
+            }
+            if (tapHand == null) tapHand = PixelSprites.paint(tapHandArt);
+            float handX = gearX + (3f + 4f * (1f - press)) * pixel;
+            float handY = gearY + (10f + 6f * (1f - press)) * pixel;
+            drawArt(canvas, tapHand, handX, handY, 18f * pixel, 1f);
+        }
+
+        private void drawPhotoPreview(Canvas canvas, int index, float left, float top, float right, float bottom,
+                float pixel) {
+            if (!shotsRead) {
+                shotsRead = true;
+                backdropShots[0] = graphicsPreview(true);
+                backdropShots[1] = graphicsPreview(false);
+            }
+            Bitmap shot = backdropShots[index];
+            if (shot == null) {
+                fillStage(canvas, left, top, right, bottom, pixel, time * 14f * pixel, false);
+                return;
+            }
+            spriteTintFor(1f);
+            spritePaint.setFilterBitmap(true);
+            float fit = Math.max((right - left) / shot.getWidth(), (bottom - top) / shot.getHeight());
+            float wide = shot.getWidth() * fit, tall = shot.getHeight() * fit;
+            float from = left - (wide - right + left) * 0.4f;
+            float high = top - (tall - bottom + top) * 0.35f;
+            boardShape.set(from, high, from + wide, high + tall);
+            canvas.drawBitmap(shot, null, boardShape, spritePaint);
+            spritePaint.setFilterBitmap(false);
+        }
+
+        private void drawPlace(Canvas canvas, int place, float left, float top, float right, float bottom, float ground,
+                float pixel) {
+            canvas.save();
+            canvas.clipRect(left, top, right, bottom);
+            boolean night = place == NIGHT_PLACE || place == STORM_PLACE;
+            fillStage(canvas, left, top, right, bottom, pixel, 0f, night);
+            int sky = place == SNOW_PLACE ? SkyArt.SNOWY_PEAKS : place == SUNSET_PLACE ? SkyArt.MOUNTAIN_SUNSET : -1;
+            Bitmap far = sky < 0 ? null : SkyArt.farIfReady(sky, sky == SkyArt.MOUNTAIN_SUNSET ? 3 : 0);
+            if (far != null) {
+                float skyTall = (ground - top) / pixel;
+                int rows = Math.min(198, Math.round(skyTall));
+                float middle = (left + right) / 2f;
+                rowStyles.drawTiledBand(canvas, far, 200 - rows, 200, left, ground - rows * pixel, right, ground,
+                        (sky == SkyArt.MOUNTAIN_SUNSET ? 72f : 40f) * pixel - (middle - left));
+            }
+            boolean wet = place == RAIN_PLACE || place == STORM_PLACE;
+            if (wet) {
+                boardPaint.setColor(boardScreen.withBoardAlpha(place == RAIN_PLACE ? 0x6A24405C : 0x78101838));
+                canvas.drawRect(left, top, right, ground, boardPaint);
+                for (int i = 0; i < 5; i++) {
+                    float x = left + (right - left) * (0.1f + 0.2f * i);
+                    float wide = (13f + 5f * noise(i, 191)) * pixel;
+                    float low = top + (7f + 5f * noise(i, 192)) * pixel;
+                    drawPixelRect(canvas, x - wide, top - 6f * pixel, x + wide, low, 3f * pixel,
+                            place == RAIN_PLACE ? 0xFF6C8094 : 0xFF343C5C);
                 }
             }
-            if (first && now == 3 && part - now > 0.45f && part - now < 0.5f) {
-                boardPaint.setColor(boardScreen.withBoardAlpha(0x88FFFFFF));
-                canvas.drawRect(left, top, right, ground, boardPaint);
+            if (place == STORM_PLACE) {
+                float flash = time % 2.6f;
+                if (flash < 0.34f && (flash < 0.09f || flash > 0.15f)) {
+                    float x = left + (right - left) * 0.6f, y = top + 10f * pixel;
+                    int[] turns = {0, -5, 3, -7, -1, -9, -4};
+                    for (int i = 0; i + 1 < turns.length; i++) {
+                        float reach = (ground - y) / (turns.length - 1);
+                        for (int k = 0; k < 8; k++) {
+                            float part = k / 8f;
+                            float at = x + (turns[i] + (turns[i + 1] - turns[i]) * part) * pixel;
+                            wornEffects.drawBlock(canvas, at, y + (i + part) * reach, 3.4f * pixel, 0xFFA8D0FF, 0.6f);
+                            wornEffects.drawBlock(canvas, at, y + (i + part) * reach, 1.8f * pixel, 0xFFFFFFFF, 1f);
+                        }
+                    }
+                    boardPaint.setColor(boardScreen.withBoardAlpha(0x38FFFFFF));
+                    canvas.drawRect(left, top, right, ground, boardPaint);
+                }
             }
+            int count = wet ? 34 : place == SNOW_PLACE ? 30 : 0;
+            for (int i = 0; i < count; i++) {
+                float pace = wet ? 1.3f + 0.5f * noise(i, 181) : 0.16f + 0.14f * noise(i, 181);
+                float fall = (time * pace + noise(i, 182)) % 1f;
+                float y = top + fall * (ground - top);
+                float x = left + (noise(i, 183) + 1f - fall * (wet ? 0.12f : 0f)) % 1f * (right - left);
+                if (wet) {
+                    boardPaint.setColor(boardScreen.withBoardAlpha(0xD0D8EEFF));
+                    canvas.drawRect(x, y, x + pixel, Math.min(ground, y + 7f * pixel), boardPaint);
+                    if (fall > 0.93f) {
+                        wornEffects.drawBlock(canvas, x - 2f * pixel, ground - pixel, pixel, 0xFFFFFFFF, 0.9f);
+                        wornEffects.drawBlock(canvas, x + 3f * pixel, ground - 2f * pixel, pixel, 0xFFFFFFFF, 0.9f);
+                    }
+                } else {
+                    float sway = (float) Math.sin(time * 1.6f + i) * 2.4f * pixel;
+                    wornEffects.drawBlock(canvas, x + sway, y, (1.2f + 1.6f * noise(i, 184)) * pixel, 0xFFFFFFFF,
+                            0.96f);
+                }
+            }
+            if (place == SNOW_PLACE) {
+                boardPaint.setColor(boardScreen.withBoardAlpha(0xFFF4FAFF));
+                for (float x = left; x < right; x += 4f * pixel) {
+                    float deep = (3f + 2f * noise(Math.round((x - left) / pixel), 185)) * pixel;
+                    canvas.drawRect(x, ground - deep, x + 4f * pixel, ground + pixel, boardPaint);
+                }
+            }
+            canvas.restore();
+        }
+
+        private void drawSkyPreview(Canvas canvas, boolean changing, float left, float top, float right, float bottom,
+                float pixel, float run) {
+            int[] places = changing ? changingPlaces : classicPlaces;
+            float ground = bottom - GROUND_TALL * pixel;
+            float part = (right - left) / places.length;
+            for (int i = 0; i < places.length; i++) {
+                float from = Math.round(left + i * part);
+                float to = i == places.length - 1 ? right : Math.round(from + part);
+                drawPlace(canvas, places[i], from, top, to, bottom, ground, pixel);
+            }
+            float skyTall = ground - top, gap = 26f * pixel;
+            for (int i = 1; i < places.length; i++) {
+                float x = Math.round(left + i * part - 13f * pixel);
+                float middle = top + skyTall * crossingHeight(i);
+                shop.drawPipeAt(canvas, null, x, Math.round(middle - gap), top, pixel, true);
+                shop.drawPipeAt(canvas, null, x, Math.round(middle + gap), ground, pixel, false);
+            }
+            drawStageGround(canvas, left, right, bottom, pixel, 0f);
+            float lap = run % CROSSING_SEC / CROSSING_SEC;
+            float along = lap * (places.length + 0.4f) - 0.2f;
+            int from = (int) Math.floor(along + 0.5f);
+            float ease = clamp01(along + 0.5f - from - 0.15f) / 0.7f;
+            ease = clamp01(ease);
+            ease = ease * ease * (3f - 2f * ease);
+            float high = crossingHeight(from) + (crossingHeight(from + 1) - crossingHeight(from)) * ease;
+            drawStyledBird(canvas, null, null, left + along * part, top + skyTall * high + demoSway(run) * 3f * pixel,
+                    pixel, demoWing(run), demoTilt(run), 1f, time);
+        }
+
+        private float crossingHeight(int gate) {
+            return 0.5f + 0.2f * (noise(Math.max(0, gate), 98) - 0.5f);
         }
 
         private void drawPreview(Canvas canvas, int index, float left, float top, float right, float bottom,
                 float unit) {
-            float pixel = Math.max(1f, Math.round(Math.min(bottom - top, (right - left) * 1.1f) / 62f));
-            float ground = bottom - 8f * pixel;
-            float x = (left + right) / 2f;
-            float y = top + (ground - top) * 0.5f;
-            boolean first = index == 0;
+            boolean isFlying = current.kind == ASK_STYLE || current.kind == ASK_PHYSICS || current.kind == ASK_SCENE;
+            float pixel = Math.max(1f,
+                    Math.round(Math.min((bottom - top) / (isFlying ? 96f : 112f), (right - left) / 172f)));
             float run = time + index * 0.37f;
+            boolean first = index == 0;
+            for (int feel = 0; feel < 2; feel++) learnFlight(feel);
             plainBird = 0;
             switch (current.kind) {
                 case ASK_STYLE:
-                    drawMiniScene(canvas, left, top, right, bottom, pixel, time * 26f * pixel);
-                    if (first) {
-                        wornEffects.demoTrail(canvas, sampleOutfit()[Shop.TRAIL], x + 6f * pixel, y + 3f * pixel,
-                                2f * pixel, 46f * pixel, pixel, run + 2f);
-                        drawStyledBird(canvas, null, sampleOutfit()[Shop.HAT], x + 6f * pixel,
-                                y + 3f * pixel + demoSway(run) * 2f * pixel,
-                                pixel * (bottom - top > 90f * pixel ? 2f : 1f), demoWing(run), demoTilt(run), 1f, time);
-                        for (int i = 0; i < 3; i++) {
-                            float centerX = left + (right - left) * (0.2f + 0.3f * i);
-                            float centerY = top + 15f * pixel + (float) Math.sin(time * 2.6f + i * 1.4f) * 2f * pixel;
-                            Bitmap coin = PixelSprites.coinSpinFrame((int) (time * 9f + i * 3f));
-                            drawArt(canvas, coin, centerX, centerY, 14f * Math.max(1f, Math.round(pixel * 0.6f)), 1f);
-                        }
-                        float stripe = (right - left) / 7f;
-                        for (int i = 0; i < 7; i++) {
-                            boardPaint.setColor(boardScreen.withBoardAlpha(i % 2 == 0 ? 0xFFE8503C : 0xFFFFF7E8));
-                            canvas.drawRect(Math.round(left + i * stripe), top, Math.round(left + (i + 1) * stripe),
-                                    top + 5f * pixel, boardPaint);
-                            canvas.drawRect(Math.round(left + i * stripe) + pixel, top + 5f * pixel,
-                                    Math.round(left + (i + 1) * stripe) - pixel, top + 6.5f * pixel, boardPaint);
-                        }
-                    } else {
-                        float scroll = time * 26f * pixel;
-                        drawMiniPipes(canvas, left, top, right, ground, pixel, scroll);
-                        float spacing = 52f * pixel;
-                        float along = (scroll + (x - left) + 13f * pixel) / spacing;
-                        int gate = (int) Math.floor(along);
-                        float part = along - gate;
-                        float easedProgress = part * part * (3f - 2f * part);
-                        float from = 0.38f + 0.24f * noise(gate, 97);
-                        float to = 0.38f + 0.24f * noise(gate + 1, 97);
-                        drawStyledBird(canvas, null, null, x,
-                                top + (ground - top) * (from + (to - from) * easedProgress)
-                                        + demoSway(run) * 2f * pixel, pixel, demoWing(run), demoTilt(run), 1f, time);
-                    }
+                    drawStylePreview(canvas, first, left, top, right, bottom, pixel, run);
                     break;
-                case ASK_PHYSICS: {
-                    drawMiniScene(canvas, left, top, right, bottom, pixel, time * 30f * pixel);
-                    float pulse = first ? 0.74f : 0.92f;
-                    float radius = (first ? 17f : 10f) * pixel;
-                    float boxX = left + (right - left) * 0.62f;
-                    float speed = 30f * pixel;
-                    for (int i = 1; i < 26; i++) {
-                        float back = i * 0.06f, dx = boxX - speed * back;
-                        if (dx < left - 2f * pixel) break;
-                        wornEffects.drawBlock(canvas, dx, y + hopOffset(run - back, pulse, first) * radius,
-                                1.8f * pixel, 0xFFFFFFFF, 0.95f - i * 0.02f);
-                    }
-                    float at = (run % pulse) / pulse;
-                    float tilt = first ? at < 0.3f ? -20f : -20f + 74f * (at - 0.3f) / 0.7f : -13f + 28f * at * at;
-                    if (at < 0.08f) tilt = first ? 54f - 74f * at / 0.08f : 15f - 28f * at / 0.08f;
-                    drawStyledBird(canvas, null, null, boxX, y + hopOffset(run, pulse, first) * radius, pixel,
-                            at < 0.5f ? (int) (run * 16f) % 3 : 1, tilt, 1f, time);
+                case ASK_PHYSICS:
+                    drawPhysicsPreview(canvas, index, left, top, right, bottom, pixel, run);
                     break;
-                }
-                case ASK_BLUR: {
-                    takeBackgroundPicture(Math.round(right - left), Math.round(bottom - top), pixel);
-                    Bitmap back = first ? blurredBackdrop : sharpBackdrop;
-                    if (back != null) {
-                        spriteTintFor(1f);
-                        spritePaint.setFilterBitmap(first);
-                        boardShape.set(left, top, right, bottom);
-                        canvas.drawBitmap(back, null, boardShape, spritePaint);
-                        spritePaint.setFilterBitmap(false);
-                    }
-                    if (!first) {
-                        boardPaint.setColor(boardScreen.withBoardAlpha(0x8C181018));
-                        canvas.drawRect(left, top, right, bottom, boardPaint);
-                    }
-                    float half = 20f * pixel, high = 17f * pixel;
-                    drawPixelRect(canvas, x - half, y - high + 4f * pixel, x + half, y + high + 4f * pixel, pixel,
-                            BOARD_DARK);
-                    drawPixelRect(canvas, x - half + pixel, y - high + 5f * pixel, x + half - pixel,
-                            y + high + 3f * pixel, pixel, BOARD_PANEL_EDGE);
-                    drawPixelRect(canvas, x - 15f * pixel, y - high, x + 15f * pixel, y - high + 9f * pixel, pixel,
-                            BOARD_DARK);
-                    drawPixelRect(canvas, x - 14f * pixel, y - high + pixel, x + 14f * pixel, y - high + 8f * pixel,
-                            pixel, BOARD_ORANGE);
-                    boardPaint.setColor(boardScreen.withBoardAlpha(Color.WHITE));
-                    canvas.drawRect(x - 8f * pixel, y - high + 3.5f * pixel, x + 8f * pixel, y - high + 5.5f * pixel,
-                            boardPaint);
-                    for (int i = 0; i < 2; i++) {
-                        drawPixelRect(canvas, x - 14f * pixel, y - 3f * pixel + i * 10f * pixel, x + 14f * pixel,
-                                y + 5f * pixel + i * 10f * pixel, pixel, BOARD_DARK);
-                        drawPixelRect(canvas, x - 13f * pixel, y - 2f * pixel + i * 10f * pixel, x + 13f * pixel,
-                                y + 3f * pixel + i * 10f * pixel, pixel, i == 0 ? 0xFF6CC04A : Color.WHITE);
-                    }
+                case ASK_BLUR:
+                    drawMenuPreview(canvas, first, left, top, right, bottom, pixel);
                     break;
-                }
-                case ASK_SCENE: {
-                    drawMiniSky(canvas, left, top, right, bottom, ground, pixel, run, first);
+                case ASK_ICON:
+                    drawButtonPreview(canvas, first, left, top, right, bottom, pixel, run);
                     break;
-                }
-                case ASK_ICON: {
-                    drawMiniScene(canvas, left, top, right, bottom, pixel, time * 14f * pixel);
-                    float half = pixel * 0.5f;
-                    drawIcon(canvas, unscaledTitle, x, top + (ground - top) * 0.34f,
-                            Math.min(half, (right - left) * 0.74f / 178f));
-                    drawStyledBird(canvas, null, null, x, top + (ground - top) * 0.58f + demoSway(run) * 1.4f * pixel,
-                            Math.max(1f, Math.round(pixel * 0.8f)), demoWing(run), 0f, 1f, time);
-                    float key = Math.min(pixel * 0.34f, (right - left) * 0.3f / 116f);
-                    drawIcon(canvas, unscaledButtonPlay, x - 22f * pixel * key / (pixel * 0.34f),
-                            top + (ground - top) * 0.85f, key);
-                    drawIcon(canvas, unscaledButtonScore, x + 22f * pixel * key / (pixel * 0.34f),
-                            top + (ground - top) * 0.85f, key);
-                    float gx = right - 9f * pixel;
-                    float gy = top + 9f * pixel;
-                    float pulse = (time % 1.6f) / 1.6f;
-                    if (first) {
-                        wornEffects.drawPixelRing(canvas, gx, gy, (7f + 5f * pulse) * pixel, 1f, pixel, 0xFFFFFFFF,
-                                0.9f - 0.9f * pulse, 20);
-                        drawIcon(canvas, unscaledButtonSettings, gx, gy, 0.42f * pixel);
-                    }
+                case ASK_SCENE:
+                    drawSkyPreview(canvas, first, left, top, right, bottom, pixel, run);
                     break;
-                }
-                default: {
-                    if (!shotsRead) {
-                        shotsRead = true;
-                        backdropShots[0] = graphicsPreview(true);
-                        backdropShots[1] = graphicsPreview(false);
-                    }
-                    Bitmap shot = backdropShots[index];
-                    if (shot == null) {
-                        drawMiniScene(canvas, left, top, right, bottom, pixel, time * 14f * pixel);
-                        break;
-                    }
-                    spriteTintFor(1f);
-                    spritePaint.setFilterBitmap(true);
-                    float fit = Math.max((right - left) / shot.getWidth(), (bottom - top) / shot.getHeight());
-                    float w = shot.getWidth() * fit;
-                    float h = shot.getHeight() * fit;
-                    float from = left - (w - right + left) * 0.24f;
-                    boardShape.set(from, (top + bottom - h) / 2f, from + w, (top + bottom + h) / 2f);
-                    canvas.drawBitmap(shot, null, boardShape, spritePaint);
-                    spritePaint.setFilterBitmap(false);
+                default:
+                    drawPhotoPreview(canvas, index, left, top, right, bottom, pixel);
                     break;
-                }
             }
             plainBird = -1;
-        }
-
-        private float hopOffset(float at, float pulse, boolean heavy) {
-            float part = (at % pulse + pulse) % pulse / pulse;
-            float rise = 4f * part * (1f - part);
-            return 0.5f - (heavy ? rise : rise * rise * (3f - 2f * rise));
-        }
-
-        private void drawIcon(Canvas canvas, Bitmap art, float x, float y, float zoom) {
-            if (art == null) return;
-            spriteTintFor(1f);
-            float w = art.getWidth() * zoom, h = art.getHeight() * zoom;
-            boardShape.set(Math.round(x - w / 2f), Math.round(y - h / 2f), Math.round(x + w / 2f),
-                    Math.round(y + h / 2f));
-            canvas.drawBitmap(art, null, boardShape, spritePaint);
-        }
-
-        private void takeBackgroundPicture(int w, int h, float pixel) {
-            if (w <= 0 || h <= 0
-                    || sharpBackdrop != null && sharpBackdrop.getWidth() == w && sharpBackdrop.getHeight() == h) {
-                return;
-            }
-            float oldAlpha = boardAlpha;
-            try {
-                sharpBackdrop = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-                var canvas = new Canvas(sharpBackdrop);
-                boardAlpha = 1f;
-                boolean lit = uiLit;
-                uiLit = false;
-                drawMiniScene(canvas, 0f, 0f, w, h, pixel, 0f);
-                drawMiniPipes(canvas, 0f, 0f, w, h - 8f * pixel, pixel, 14f * pixel);
-                drawStyledBird(canvas, null, null, w * 0.24f, h * 0.36f, pixel, 0, -14f, 1f, 0f);
-                uiLit = lit;
-                Bitmap small = Bitmap.createScaledBitmap(sharpBackdrop, Math.max(2, w / 6), Math.max(2, h / 6), true);
-                Bitmap less = Bitmap.createScaledBitmap(small, Math.max(2, w / 14), Math.max(2, h / 14), true);
-                blurredBackdrop = Bitmap.createScaledBitmap(less, Math.max(2, w / 5), Math.max(2, h / 5), true);
-            } catch (OutOfMemoryError | RuntimeException e) {
-                blurredBackdrop = sharpBackdrop;
-            }
-            boardAlpha = oldAlpha;
         }
 
         private int buttonAt(float x, float y, float unit) {
@@ -15539,6 +16546,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     }
 
     final class OnlineScreen {
+        private static final long INVITE_AGAIN_MS = 15000L, MAIL_ANSWER_MS = 40000L;
         private static final int OFF = 0, HUB = 1, BUSY = 2, LOBBY = 3, FLY = 4, DONE = 5;
         private static final int A_CLOSE = 1, A_TAB = 2, A_DUEL = 3, A_ROYALE = 4, A_MAKE = 5, A_CODE = 6, A_CPU = 7,
                 A_JOIN = 8, A_ADD = 9, A_YES = 10, A_NO = 11, A_INVITE = 12, A_DROP = 13, A_LEAVE = 14, A_START = 15,
@@ -15555,7 +16563,8 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         private final String[] TIPS = {"Everyone gets the same pipes", "Other birds can't bump into you",
                 "Crashed early? You can watch the rest", "Each win gives you 20 coins",
-                "Say something with the buttons after a match", "Your skin and hat show up for everyone"};
+                "Say something with the buttons after a match", "Your skin and hat show up for everyone",
+                "Matches always use Classic feel"};
         private final String[] TEAM_NAMES = {"RED", "BLUE"};
         private final int[] TEAM_INK = {0xFFC8402A, 0xFF2F6FC0};
         private final int[] TEAM_COLORS = {0xFFFF9C8A, 0xFF8CC8FF};
@@ -15607,7 +16616,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         private float endSec, feedAge = 9f, fallSec, sayAge = 9f, doneAge;
         private int sayLine;
         private String feedText = "", claimNote = "";
-        private final Set<String> invitedUids = new HashSet<>();
+        private final Map<String, Long> invitedAt = new HashMap<>();
 
         private boolean confirmingLeave;
 
@@ -15617,10 +16626,12 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         private boolean wasCut;
 
-        private boolean sentWhole, checkingInbox;
+        private boolean sentWhole, checkingInbox, checkedForFriends;
+        private int mailTrouble;
         private float mailSec = 99f, crewSec;
         private long homeSince;
         private final Set<String> notifiedInvites = new HashSet<>();
+        private long mailAskedAt;
 
         private float aheadSec;
 
@@ -15951,24 +16962,20 @@ class GameView extends View implements Choreographer.FrameCallback {
             for (int i = 0; i < count; i++) {
                 if (Leaderboard.MATCH_ORDER[i] == from) at = i;
             }
-            boolean old = hasOldPlayers();
-            for (int i = 1; i <= count; i++) {
-                int mode = Leaderboard.MATCH_ORDER[((at + step * i) % count + count) % count];
-                if (!old || mode < Leaderboard.OLD_MODES) return mode;
-            }
-            return from;
+            return Leaderboard.MATCH_ORDER[((at + step) % count + count) % count];
         }
 
         private int roomyMap(int from, int step) {
-            int count = hasOldPlayers() ? Leaderboard.OLD_MAPS : Leaderboard.MATCH_MAPS.length;
+            int count = mapsEveryoneHas();
             return ((Math.min(from, count - 1) + step) % count + count) % count;
         }
 
-        private boolean hasOldPlayers() {
-            for (Leaderboard.Seat seat : room.players) {
-                if (seat.version < Leaderboard.NEW_MODES_VERSION) return true;
+        private int mapsEveryoneHas() {
+            int oldest = Integer.MAX_VALUE;
+            if (room != null && !againstBots) {
+                for (Leaderboard.Seat seat : room.players) oldest = Math.min(oldest, seat.version);
             }
-            return false;
+            return Leaderboard.mapsKnownTo(oldest);
         }
 
         private float teamPoints(int team) {
@@ -16019,8 +17026,8 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         Map<String, ?> applyRules(Map<String, ?> all) {
             Map<String, Object> merged = new HashMap<>(all);
-            SettingsActivity.useStandardRules(merged);
-            merged.putAll(Challenges.settingsFor(currentTwist));
+            SettingsActivity.useClassicRules(merged);
+            merged.putAll(Challenges.matchSettingsFor(currentTwist));
             return merged;
         }
 
@@ -16036,7 +17043,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (friends == null) return 0;
             long now = Leaderboard.serverNow();
             for (int i = friends.invites.size() - 1; i >= 0; i--) {
-                if (now - friends.invites.get(i).sentAt > 180000L) friends.invites.remove(i);
+                if (now - friends.invites.get(i).sentAt > Leaderboard.INVITE_MS) friends.invites.remove(i);
             }
             return friends.invites.size();
         }
@@ -16176,6 +17183,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                 if (fresh != null) {
                     friends = fresh;
                     sentWhole = true;
+                    announceInvites();
                     Leaderboard.notifyFriends(getContext(), fresh.friends);
                 } else if (phase == HUB && currentTab == 1) {
                     showNote(error);
@@ -16221,6 +17229,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (seatKeeper != null) seatKeeper.stop();
             seatKeeper = null;
             pollSec = 9f;
+            mailSec = 99f;
         }
 
         void onLeftApp() {
@@ -16264,7 +17273,6 @@ class GameView extends View implements Choreographer.FrameCallback {
             rivals.clear();
             standings.clear();
             if (gameState == GameState.PLAYING) takeReplay();
-            soundPlayer.stopWeatherSounds();
             isPaused = false;
             resetGame();
             gameState = GameState.HOME;
@@ -16346,7 +17354,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             room = found;
             newestChat = 0L;
             for (Leaderboard.ChatLine line : found.chat) newestChat = Math.max(newestChat, line.at);
-            invitedUids.clear();
+            invitedAt.clear();
             lonelySince = SystemClock.elapsedRealtime();
             showPage(LOBBY);
             vibrate(Haptics.CONFIRM);
@@ -16366,6 +17374,42 @@ class GameView extends View implements Choreographer.FrameCallback {
             });
         }
 
+        void openChosenInvite() {
+            Leaderboard.Invite invite = Leaderboard.takeRoomToOpen();
+            if (invite == null) return;
+            if (friends == null) friends = new Leaderboard.FriendLists();
+            boolean listed = false;
+            for (Leaderboard.Invite known : friends.invites) listed |= known.key().equals(invite.key());
+            if (!listed) friends.invites.add(0, invite);
+            postDelayed(() -> acceptInvite(invite), 250);
+        }
+
+        boolean allowsInviteCard() {
+            if (phase == OFF) return gameState == GameState.HOME || gameState == GameState.PANEL_SLIDING;
+            return phase == LOBBY || phase == DONE || phase == HUB && currentTab == 1;
+        }
+
+        void declineInvite(Leaderboard.Invite invite) {
+            if (friends != null) friends.invites.remove(invite);
+            Leaderboard.answerInvite(getContext(), invite);
+        }
+
+        void acceptInvite(Leaderboard.Invite invite) {
+            if (gameState == GameState.PLAYING && !inRound) {
+                showToast("FINISH YOUR ROUND FIRST", "The invite will be here when you land", false);
+                return;
+            }
+            if (phase == FLY) return;
+            boardScreen.closeBoard();
+            coinScreen.closeCoins();
+            if (phase == LOBBY || phase == DONE || phase == BUSY) leaveRoom(null);
+            if (phase == OFF) openScreen();
+            if (phase == OFF || stoppedByPass()) return;
+            if (friends != null) friends.invites.remove(invite);
+            Leaderboard.answerInvite(getContext(), invite);
+            joinWithCode(invite.code);
+        }
+
         private void joinWithCode(String code) {
             if (stoppedByPass()) return;
             isOpen = false;
@@ -16378,10 +17422,16 @@ class GameView extends View implements Choreographer.FrameCallback {
                     (found, error) -> onRoomJoined(turn, found, error));
         }
 
+        private boolean wasJustInvited(Leaderboard.Friend friend) {
+            Long sent = invitedAt.get(friend.uid);
+            return sent != null && SystemClock.elapsedRealtime() - sent < INVITE_AGAIN_MS;
+        }
+
         private void inviteFriend(Leaderboard.Friend friend) {
-            if (room == null || friend == null || !invitedUids.add(friend.uid)) return;
+            if (room == null || friend == null || wasJustInvited(friend)) return;
+            invitedAt.put(friend.uid, SystemClock.elapsedRealtime());
             Leaderboard.friendInvite(getContext(), friend, room, GameView.this::post, (status, error) -> {
-                if (error != null) invitedUids.remove(friend.uid);
+                if (error != null) invitedAt.remove(friend.uid);
                 showNote(error != null ? error : friend.name + " was invited");
             });
         }
@@ -16404,7 +17454,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             currentTwist = Leaderboard.matchTwist(room.mode, currentSeed);
             currentView = Leaderboard.matchView(room.mode, currentSeed);
             myTeam = 0;
-            placeText = Leaderboard.matchMap(room.map, currentSeed, hasOldPlayers());
+            placeText = Leaderboard.matchMap(room.map, currentSeed, mapsEveryoneHas());
             sceneSeed = currentSeed;
             sceneClock = 14.0;
             if (roundMap() != null && !roundMap().isEmpty()) {
@@ -16703,7 +17753,6 @@ class GameView extends View implements Choreographer.FrameCallback {
             hasEnded = true;
             inRound = false;
             isFinished = false;
-            soundPlayer.stopWeatherSounds();
             isPaused = false;
             resetGame();
             gameState = GameState.HOME;
@@ -16762,14 +17811,17 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (phase == HUB) {
                 mailSec += deltaSec;
                 crewSec += deltaSec;
-                if (!isOffline && !crewBusy && !checkingInbox && friendToRemove == null) {
+                if (!isOffline && !crewBusy && !isMailPending() && friendToRemove == null) {
                     if (currentTab == 1 && crewSec > 20f) {
                         crewSec = 0f;
                         loadFriends();
-                    } else if (mailSec > 8f) {
+                    } else if (mailSec > 6f) {
                         checkMail();
                     }
                 }
+            } else if (phase == LOBBY || phase == DONE) {
+                mailSec += deltaSec;
+                if (mailSec > 12f && !isOffline && !isMailPending() && Leaderboard.hasFriends(prefs)) checkMail();
             }
             if (phase == LOBBY) {
                 stepLobby(deltaSec);
@@ -16778,34 +17830,53 @@ class GameView extends View implements Choreographer.FrameCallback {
             } else if (phase == DONE) {
                 doneAge += deltaSec;
                 for (RivalBird rival : standings) rival.bubbleSec = Math.min(9f, rival.bubbleSec + deltaSec);
+                if (connection != null && doneAge > 2f) connection.rest();
                 if (connection != null && doneAge > 14f) closeConnection();
             }
         }
 
+        private boolean isMailPending() {
+            return checkingInbox && SystemClock.elapsedRealtime() - mailAskedAt < MAIL_ANSWER_MS;
+        }
+
         private void watchInvites(float deltaSec) {
-            boolean calmHome = gameState == GameState.HOME && !boardOpen && !coinOpen && !nameOverlayOpen
+            boolean calm = (gameState == GameState.HOME || gameState == GameState.PANEL_SLIDING) && !nameOverlayOpen
                     && !welcome.isOpen() && !unlocks.isOpen() && inviteWaiting() && !Leaderboard.name(prefs).isEmpty();
             mailSec += deltaSec;
-            if (!calmHome) {
+            if (!calm) {
                 homeAge = 0f;
                 return;
             }
-            if (homeAge == 0f) homeSince = Leaderboard.serverNow();
+            if (homeAge == 0f) {
+                homeSince = Leaderboard.serverNow();
+                remindOfInvite();
+            }
             homeAge += deltaSec;
-            if (homeAge < 0.6f || checkingInbox || isOffline
-                    || mailSec < (homeAge < 180f ? 10f : homeAge < 900f ? 25f : 60f)
-                            && (homeAge > 0.7f || mailSec < 5f)) {
+            boolean hasFriends = Leaderboard.hasFriends(prefs);
+            float wait = homeAge < 0.7f ? hasFriends ? 6f : 45f
+                    : hasFriends ? homeAge < 180f ? 10f : homeAge < 900f ? 20f : 60f
+                    : homeAge < 300f ? 45f
+                    : 150f;
+            if (homeAge < 0.6f || isMailPending() || isOffline || mailSec < Math.min(300f, wait * (1 << mailTrouble))) {
                 return;
             }
             checkMail();
         }
 
+        private void remindOfInvite() {
+            if (openInvites() > 0) inviteCard.show(friends.invites.get(0));
+        }
+
         private void checkMail() {
             mailSec = 0f;
             checkingInbox = true;
-            Leaderboard.checkInbox(getContext(), GameView.this::post, (fresh, error) -> {
+            mailAskedAt = SystemClock.elapsedRealtime();
+            boolean loadsFriends = !checkedForFriends && !Leaderboard.hasFriends(prefs);
+            Leaderboard.Callback<Leaderboard.FriendLists> answer = (fresh, error) -> {
                 checkingInbox = false;
+                mailTrouble = fresh == null ? Math.min(3, mailTrouble + 1) : 0;
                 if (fresh == null) return;
+                checkedForFriends = true;
                 if (friends == null) {
                     friends = fresh;
                     sentWhole = false;
@@ -16820,32 +17891,38 @@ class GameView extends View implements Choreographer.FrameCallback {
                     friends.invites.clear();
                     friends.invites.addAll(fresh.invites);
                 }
-                boolean home = phase == OFF && gameState == GameState.HOME;
-                for (Leaderboard.Invite invite : friends.invites) {
-                    if (!notifiedInvites.add("i" + invite.uid + invite.code) || !home
-                            || !Leaderboard.isShared(prefs, SettingsActivity.PREF_TELL_INVITES)) {
-                        continue;
-                    }
-                    showToast(invite.name + " INVITED YOU", "Tap here to join their match", false);
-                    soundPlayer.playExtra(Sounds.JOIN, 0.7f);
-                    vibrate(Haptics.CONFIRM);
-                    break;
-                }
-                for (Leaderboard.Friend friend : friends.requests) {
-                    if (!notifiedInvites.add("a" + friend.uid + friend.lastSeen) || !home
-                            || friend.lastSeen < homeSince - 2000L
-                            || !Leaderboard.isShared(prefs, SettingsActivity.PREF_TELL_REQUESTS)) {
-                        continue;
-                    }
-                    showToast("FRIEND REQUEST",
-                            (friend.handle.isEmpty() ? friend.name : "@" + friend.handle) + " wants to be friends",
-                            false);
-                    soundPlayer.playExtra(Sounds.MESSAGE, 0.6f);
-                    vibrate(Haptics.TICK);
-                    break;
-                }
+                announceInvites();
+                announceRequests();
                 invalidate();
-            });
+            };
+            if (loadsFriends) Leaderboard.loadFriendsNow(getContext(), GameView.this::post, answer);
+            else Leaderboard.checkInbox(getContext(), GameView.this::post, answer);
+        }
+
+        private void announceInvites() {
+            if (phase == FLY || !Leaderboard.isShared(prefs, SettingsActivity.PREF_TELL_INVITES)) return;
+            for (Leaderboard.Invite invite : friends.invites) {
+                if (Leaderboard.isAnswered(invite) || !notifiedInvites.add(invite.key())) continue;
+                if (phase == HUB && currentTab == 0) {
+                    vibrate(Haptics.CONFIRM);
+                    soundPlayer.playExtra(Sounds.JOIN, 0.7f);
+                } else {
+                    inviteCard.show(invite);
+                }
+                return;
+            }
+        }
+
+        private void announceRequests() {
+            if (phase != OFF || !Leaderboard.isShared(prefs, SettingsActivity.PREF_TELL_REQUESTS)) return;
+            for (Leaderboard.Friend friend : friends.requests) {
+                if (!notifiedInvites.add(friend.uid + friend.lastSeen) || friend.lastSeen < homeSince - 2000L) continue;
+                showToast("FRIEND REQUEST",
+                        (friend.handle.isEmpty() ? friend.name : "@" + friend.handle) + " wants to be friends", false);
+                soundPlayer.playExtra(Sounds.MESSAGE, 0.6f);
+                vibrate(Haptics.TICK);
+                return;
+            }
         }
 
         private long secondsToStart() {
@@ -16882,7 +17959,8 @@ class GameView extends View implements Choreographer.FrameCallback {
                 startFlight();
                 return;
             }
-            if (isPolling || pollSec < (lonely ? 3.4f : isOpen ? 2f : 1.4f)) return;
+            boolean longWait = lonely && !isOpen && SystemClock.elapsedRealtime() - lonelySince > 90000L;
+            if (isPolling || pollSec < (longWait ? 7f : lonely ? 3.4f : isOpen ? 2f : 1.4f)) return;
             pollSec = 0f;
             isPolling = true;
             int turn = pageTurn;
@@ -16906,6 +17984,11 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
 
         private void startFlight() {
+            if (Leaderboard.hasOldSeats(room)) {
+                showNote("Everyone needs the newest version to play");
+                pollSec = 0f;
+                return;
+            }
             isPolling = true;
             int turn = pageTurn;
             Leaderboard.roomStart(getContext(), room.code, GameView.this::post, (fresh, error) -> {
@@ -17260,11 +18343,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                     startPractice();
                     break;
                 case A_JOIN:
-                    if (friends != null && arg < friends.invites.size()) {
-                        Leaderboard.Invite invite = friends.invites.remove(arg);
-                        Leaderboard.inviteDone(getContext(), invite);
-                        joinWithCode(invite.code);
-                    }
+                    if (friends != null && arg < friends.invites.size()) acceptInvite(friends.invites.get(arg));
                     break;
                 case A_ADD:
                     if (boardHost != null) {
@@ -17315,7 +18394,6 @@ class GameView extends View implements Choreographer.FrameCallback {
                     break;
                 case A_MODE:
                     if (room != null) {
-                        if (hasOldPlayers()) showNote("Some games need everyone on V1.6.3 or newer");
                         room.mode = roomyMode(room.mode, arg);
                         slideAge[0] = 0f;
                         slideWay[0] = arg;
@@ -17473,8 +18551,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             boardScreen.drawText(canvas, "UNLOCK ONLINE MATCHES", left + 33f * u, top + 16f * u, 9.6f * u, BOARD_ORANGE,
                     Paint.Align.LEFT, right - left - 110f * u);
             boardScreen.drawText(canvas,
-                    poor ? "Daily challenges pay 75 coins or more" : "Pay once and keep it forever", left + 33f * u,
-                    top + 27f * u, 7.4f * u, INK, Paint.Align.LEFT, right - left - 110f * u);
+                    poor ? "Only " + Shop.ONLINE_PASS.price + " coins, and only once" : "Pay once and keep it forever",
+                    left + 33f * u, top + 27f * u, 7.4f * u, INK, Paint.Align.LEFT, right - left - 110f * u);
             drawKey(canvas, right - 70f * u, top + 8f * u, right - 8f * u, top + 29f * u,
                     poor ? "GET COINS" : Shop.ONLINE_PASS.price + " COINS", u * 0.95f, LEAF, WHITE, A_PASS, 0);
             canvas.restore();
@@ -18360,8 +19438,9 @@ class GameView extends View implements Choreographer.FrameCallback {
                     drawKey(canvas, right - 40f * u, kt, right - 8f * u, kb, "NO", u * 0.86f, WHITE, BOARD_DARK, A_NO,
                             i);
                 } else if (lobby) {
-                    boolean sent = invitedUids.contains(friend.uid);
-                    drawKey(canvas, right - 62f * u, kt, right - 8f * u, kb, sent ? "SENT" : "INVITE", u * 0.86f,
+                    boolean sent = wasJustInvited(friend);
+                    drawKey(canvas, right - 62f * u, kt, right - 8f * u, kb,
+                            sent ? "SENT" : invitedAt.containsKey(friend.uid) ? "AGAIN" : "INVITE", u * 0.86f,
                             sent ? 0xFFD8D0B0 : LEAF, sent ? PALE : WHITE, A_INVITE, i - asks);
                 } else {
                     boolean sure = friendToRemove == friend;
@@ -19485,6 +20564,116 @@ class GameView extends View implements Choreographer.FrameCallback {
     private static final String KEY_MATCH_WINS = "matchWins";
 
     final OnlineScreen online = new OnlineScreen();
+
+    private final class InviteCard {
+        private static final float STAY_SEC = 12f, LEAVE_SEC = 0.25f;
+        private static final int JOIN = 1, CLOSE = 2;
+        private final RectF box = new RectF();
+        private final RectF joinBox = new RectF();
+        private final RectF closeBox = new RectF();
+        private Leaderboard.Invite invite;
+        private float age;
+        private int pressed;
+        private boolean isHeld;
+
+        void show(Leaderboard.Invite next) {
+            invite = next;
+            age = 0f;
+            pressed = 0;
+            soundPlayer.playExtra(Sounds.JOIN, 0.7f);
+            vibrate(Haptics.CONFIRM);
+            talkBack.announceToast(next.name + " invited you", "Open Online to join");
+            invalidate();
+        }
+
+        boolean isShown() {
+            return invite != null && !filmMode && !welcome.isOpen() && !unlocks.isOpen() && !skinMaker.isOpen()
+                    && !nameOverlayOpen && online.allowsInviteCard();
+        }
+
+        void step(float deltaSec) {
+            if (invite == null) return;
+            if (isShown()) age += deltaSec;
+            boolean isOver = age >= STAY_SEC || !Leaderboard.isFresh(invite);
+            if (isOver || pressed == 0 && age < STAY_SEC - LEAVE_SEC && Leaderboard.isAnswered(invite)) invite = null;
+        }
+
+        private void leave() {
+            age = Math.max(age, STAY_SEC - LEAVE_SEC);
+        }
+
+        void draw(Canvas canvas) {
+            coinScreen.ensureBoardPaints();
+            float unit = boardScreen.boardUnitFor();
+            float pixel = pixelSize(unit);
+            float oldAlpha = boardAlpha;
+            float in = clamp01(Math.min(age / 0.3f, (STAY_SEC - age) / LEAVE_SEC));
+            in = 1f - (1f - in) * (1f - in) * (1f - in);
+            boardAlpha = in;
+            float space = screenWidth - safeInsetLeft - safeInsetRight;
+            float width = Math.min(space - 16f * unit, 250f * unit);
+            float height = 40f * unit;
+            float x = safeInsetLeft + (space - width) / 2f;
+            float y = systemBarTop + 8f * unit - (1f - in) * 22f * unit;
+            boolean onHome = gameState == GameState.HOME && !coinOpen && !boardOpen && !online.isOpen();
+            if (onHome) y += Math.max(0f, Math.max(coinButtonRect.bottom, versusRect.bottom) - systemBarTop);
+            box.set(x, y, x + width, y + height);
+            drawSoftShadow(canvas, x, y, x + width, y + height, 8f * unit, 0.6f);
+            float pulse = 0.5f + 0.5f * (float) Math.sin(age * 5f);
+            drawPixelRect(canvas, x - pixel, y - pixel, x + width + pixel, y + height + pixel, pixel,
+                    scaleAlpha(0xFF3F9BFF, (0.35f + 0.65f * pulse) * in));
+            drawPanel(canvas, x, y, x + width, y + height, unit);
+            plainBird = birdColorOf(invite.uid);
+            drawStyledBird(canvas, null, null, x + 20f * unit, y + 20f * unit + demoSway(age) * 2f * unit,
+                    Math.max(1f, Math.round(1.3f * unit)), demoWing(age), 0f, in, age);
+            plainBird = -1;
+            closeBox.set(x + width - 30f * unit, y + 8f * unit, x + width - 8f * unit, y + height - 9f * unit);
+            joinBox.set(closeBox.left - 56f * unit, closeBox.top, closeBox.left - 5f * unit, closeBox.bottom);
+            float left = x + 37f * unit, room = joinBox.left - left - 5f * unit;
+            boardScreen.drawText(canvas, invite.name, left, y + 18f * unit, 10f * unit, 0xFF543847, Paint.Align.LEFT,
+                    room);
+            boardScreen.drawText(canvas, "invited you to play", left, y + 29f * unit, 7.5f * unit, 0xFF8A7A5A,
+                    Paint.Align.LEFT, room);
+            drawPixelButton(canvas, joinBox.left, joinBox.top, joinBox.right, joinBox.bottom, "JOIN", unit * 1.25f,
+                    pressed == JOIN, false, 0xFF5DBB4A, Color.WHITE);
+            drawPixelButton(canvas, closeBox.left, closeBox.top, closeBox.right, closeBox.bottom, "X", unit * 1.25f,
+                    pressed == CLOSE, false, Color.WHITE, BOARD_DARK);
+            boardAlpha = oldAlpha;
+        }
+
+        private int buttonAt(float x, float y) {
+            return joinBox.contains(x, y) ? JOIN : closeBox.contains(x, y) ? CLOSE : 0;
+        }
+
+        boolean onTouch(MotionEvent event) {
+            int action = event.getActionMasked();
+            float x = event.getX(), y = event.getY();
+            if (action == MotionEvent.ACTION_DOWN) {
+                isHeld = isShown() && box.contains(x, y);
+                pressed = isHeld ? buttonAt(x, y) : 0;
+                if (pressed != 0) vibrate(Haptics.PRESS);
+                return isHeld;
+            }
+            if (!isHeld) return false;
+            if (action == MotionEvent.ACTION_MOVE && pressed != buttonAt(x, y)) pressed = 0;
+            if (action == MotionEvent.ACTION_CANCEL) pressed = 0;
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                int chosen = pressed;
+                pressed = 0;
+                isHeld = false;
+                Leaderboard.Invite answered = invite;
+                if (chosen != 0 && answered != null) {
+                    leave();
+                    vibrate(Haptics.BUTTON);
+                    if (chosen == JOIN) online.acceptInvite(answered);
+                    else online.declineInvite(answered);
+                }
+            }
+            return true;
+        }
+    }
+
+    private final InviteCard inviteCard = new InviteCard();
 
     interface PictureCallback {
         void onPicture(Bitmap picture);
@@ -20651,6 +21840,10 @@ class GameView extends View implements Choreographer.FrameCallback {
                     ? (float) (Math.abs(Math.sin(after * 7f)) * Math.exp(-after * 2.4f)) * 20f * unit
                     : 0f;
             float squash = after > 0f && after < 0.24f ? 1f - 0.2f * (float) Math.sin(after / 0.24f * Math.PI) : 1f;
+            if (current.kind == Shop.SKY) {
+                drawMapCard(canvas, x, y, burst, unit, wide);
+                birdY = y + demoSway(time) * 5f * unit;
+            }
             if (age > MEET - 0.25f) {
                 Shop.Item hat = current.kind == Shop.HAT ? after >= 0f ? current : null : wornHat;
                 if (current.kind == Shop.TRAIL && after >= 0f) {
@@ -20672,6 +21865,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                 }
                 return;
             }
+            if (current.kind == Shop.SKY) return;
             if (current.kind == Shop.TRAIL) {
                 float gather = overshoot(clamp01(burst / 0.55f), 1.9f) * (1f - glide * 0.6f);
                 float starX = x + (birdX - x) * glide;
@@ -20706,6 +21900,38 @@ class GameView extends View implements Choreographer.FrameCallback {
             canvas.restore();
         }
 
+        private void drawMapCard(Canvas canvas, float x, float y, float burst, float unit, boolean wide) {
+            Bitmap far = SkyArt.farIfReady(current.effect, SkyArt.PHASES / 4 + (int) (time * 0.5f) % 4);
+            Bitmap near = SkyArt.nearIfReady(current.effect);
+            float grow = Math.max(0.02f, overshoot(clamp01(burst / 0.55f), 1.5f));
+            float half = (wide ? 78f : 104f) * unit * grow;
+            float tall = (wide ? 42f : 68f) * unit * grow;
+            float middle = y - (wide ? 4f : 8f) * unit + (float) Math.sin(time * 1.8f) * 1.6f * unit;
+            float pixel = pixelSize(unit);
+            drawPixelRect(canvas, x - half - 3f * pixel, middle - tall - 3f * pixel, x + half + 3f * pixel,
+                    middle + tall + 3f * pixel, pixel, BOARD_DARK);
+            drawPixelRect(canvas, x - half - 2f * pixel, middle - tall - 2f * pixel, x + half + 2f * pixel,
+                    middle + tall + 2f * pixel, pixel, COIN_GOLD);
+            if (far == null) return;
+            canvas.save();
+            canvas.clipRect(x - half, middle - tall, x + half, middle + tall);
+            float wideShown = half * 2f;
+            float high = wideShown * SkyArt.TALL / SkyArt.WIDE;
+            float topY = middle + tall - high * 0.79f;
+            spriteTintFor(1f);
+            for (int layer = 0; layer < 2; layer++) {
+                Bitmap art = layer == 0 ? far : near;
+                if (art == null) continue;
+                float slide = (time * (layer == 0 ? 5f : 11f) * unit) % wideShown;
+                for (int k = 0; k < 2; k++) {
+                    boardShape.set(x - half - slide + k * wideShown, topY, x + half - slide + k * wideShown,
+                            topY + high);
+                    canvas.drawBitmap(art, null, boardShape, spritePaint);
+                }
+            }
+            canvas.restore();
+        }
+
         private void drawCaptions(Canvas canvas, float x, float top, float bottom, float high, float unit, float pixel,
                 boolean wide) {
             float since = age - TELL;
@@ -20715,7 +21941,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             boardAlpha = oldAlpha * clamp01(since * 6f);
             canvas.save();
             canvas.scale(popScale, popScale, x, top + 24f * unit);
-            boardScreen.drawRibbon(canvas, current.kind == Shop.TRAIL ? "NEW TRAIL UNLOCKED" : "NEW HAT UNLOCKED", x,
+            boardScreen.drawRibbon(canvas,
+                    "NEW " + (current.kind == Shop.SKY ? "MAP" : Shop.KIND_NAMES[current.kind]) + " UNLOCKED", x,
                     top + (wide ? 8f : 22f) * unit, 92f * unit, 25f * unit, 14.5f * unit, unit);
             canvas.restore();
             float y = top + high * (wide ? 0.64f : 0.625f);
@@ -20725,7 +21952,9 @@ class GameView extends View implements Choreographer.FrameCallback {
                     (wide ? 21f : 27f) * unit, 0xFFFFE27A, Paint.Align.CENTER, screenWidth - 30f * unit);
             late = clamp01((since - 0.42f) / 0.3f);
             boardAlpha = oldAlpha * late;
-            String number = "NUMBER " + placeNumber + " OF " + current.earnTarget;
+            Shop.Drop drop = Shop.dropOf(current.id);
+            int players = drop == null ? current.earnTarget : drop.players;
+            String number = "NUMBER " + placeNumber + " OF " + players;
             boardTextPaint.setTextSize(12f * unit);
             float half = boardTextPaint.measureText(number) / 2f + 11f * unit;
             float plate = y + (wide ? 8f : 12f) * unit;
@@ -20755,7 +21984,11 @@ class GameView extends View implements Choreographer.FrameCallback {
             late = clamp01((since - 0.65f) / 0.3f);
             boardAlpha = oldAlpha * late;
             float maxWidth = Math.min(screenWidth - 36f * unit, (wide ? 420f : 250f) * unit);
-            wrappedText(canvas, "Only " + current.earnTarget + " players get this one. Thanks for playing early!", x,
+            wrappedText(canvas,
+                    current.earned()
+                            ? "Only " + players + " players get this one. Thanks for playing early!"
+                            : "It costs " + current.priceLabel()
+                                    + " coins in the shop, but it's yours for free. Thanks for playing early!", x,
                     plate + (wide ? 28f : 33f) * unit, (wide ? 9.5f : 11f) * unit, (wide ? 12.5f : 15f) * unit,
                     0xFFFFF4E4, Paint.Align.CENTER, maxWidth);
             float ask = clamp01((age - ASK) / 0.3f);
@@ -20767,9 +22000,9 @@ class GameView extends View implements Choreographer.FrameCallback {
                 if (hasButtons) {
                     laterBox.set(x - span, low - height, x - 4f * unit, low);
                     wearBox.set(x + 4f * unit, low - height, x + span, low);
-                    drawButton(canvas, laterBox, "KEEP MINE", 2, Color.WHITE, BOARD_DARK, unit);
-                    drawButton(canvas, wearBox, current.kind == Shop.TRAIL ? "USE IT" : "WEAR IT", 1, COIN_GOLD,
+                    drawButton(canvas, laterBox, current.kind == Shop.SKY ? "NOT NOW" : "KEEP MINE", 2, Color.WHITE,
                             BOARD_DARK, unit);
+                    drawButton(canvas, wearBox, Shop.wearLabel(current), 1, COIN_GOLD, BOARD_DARK, unit);
                 } else {
                     wearBox.set(x - span * 0.7f, low - height, x + span * 0.7f, low);
                     drawButton(canvas, wearBox, "LET'S FLY", 1, COIN_GOLD, BOARD_DARK, unit);
@@ -21109,6 +22342,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
 
         private void openBoard() {
+            if (appOutdated && boardHost != null && boardHost.askUpdate(updateName, true)) return;
             resetBoardScroll();
             boardOffline = false;
             boardRetrySec = 0f;
@@ -21199,7 +22433,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                     : "Set " + days / 30L + " months ago";
             String how = boardCategory >= Leaderboard.MODES ? Challenges.TWIST_NAMES[boardCategory - Leaderboard.MODES]
                     : entry.classic ? "Classic physics"
-                    : "Default physics";
+                    : "Alternative physics";
             if (boardCategory == Leaderboard.WINS) how = "Online matches";
             boardCardLines[1] = entry.onTv ? how + ", on a TV" : how;
             boolean dated = boardCategory == Leaderboard.EVERYONE || boardCategory == Leaderboard.TV_ONLY;
@@ -21271,6 +22505,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             unlocks.update(step);
             updateConnection(step);
             online.update(step);
+            inviteCard.step(step);
             skinMaker.update(step);
             if (CustomSkins.hasMissing() && !filmMode && SystemClock.elapsedRealtime() - skinsAsked > 4000L) {
                 skinsAsked = SystemClock.elapsedRealtime();
@@ -21282,6 +22517,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                 }
             }
             if (nameReached) askNameLater();
+            showNewPlayerHint(step);
             if (handleWanted) askHandleLater();
             animateBoardStatus(glide);
             springTowards(keyboardSpring, Math.max(imeInset, keyboardCut), glide, 18f, 0.5f);
@@ -23715,7 +24951,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (!playingBoard()) {
                 vibrate(Haptics.REJECT);
                 boardNote = boardCategory == Leaderboard.CLASSIC_ONLY ? "Turn on Classic feel in Settings to play this"
-                        : currentFairMode == FAIR_CLASSIC ? "Turn off Classic feel in Settings to play this"
+                        : currentFairMode == FAIR_CLASSIC ? "Turn on Alternative feel in Settings to play this"
                         : "Your gameplay settings are changed. Reset them to play this";
                 return;
             }
@@ -24241,8 +25477,8 @@ class GameView extends View implements Choreographer.FrameCallback {
     private static final int[] INFO_ORDER = {4, 5, 0, 1, 2, 3};
     private static final String[] INFO_HEADS = {"DEVICE", "ANDROID", "LAST PLAYED", "PLAYING SINCE", "GAME VERSION NOW",
             "BEST MODE"};
-    private static final String[] STAT_HEADS = {"DEFAULT BEST", "CLASSIC BEST", "BEST THIS WEEK", "ROUNDS", "AVERAGE",
-            "PIPES PASSED", "FLAPS", "TIME FLYING", "MATCHES WON"};
+    private static final String[] STAT_HEADS = {"ALTERNATIVE BEST", "CLASSIC BEST", "BEST THIS WEEK", "ROUNDS",
+            "AVERAGE", "PIPES PASSED", "FLAPS", "TIME FLYING", "MATCHES WON"};
 
     private static String compactNumber(long count) {
         if (count < 10000L) return String.format(Locale.US, "%,d", count);
@@ -24423,6 +25659,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     }
 
     private void drawFrame(Canvas canvas) {
+        if (lookPaint == null) coinScreen.ensureBoardPaints();
         drawRandom.setSeed(Double.doubleToLongBits(clock) * 0x9E3779B97F4A7C15L);
         boolean covered = coinScreen.coinScreenCovers();
         boolean board = !covered && !coinOpen && boardScreen.leaderboardCovers();
@@ -24447,7 +25684,9 @@ class GameView extends View implements Choreographer.FrameCallback {
         online.draw(canvas);
         welcome.draw(canvas);
         unlocks.draw(canvas);
-        if (!filmMode && !welcome.isOpen() && !unlocks.isOpen() && !online.isOpen() && !skinMaker.isOpen()) {
+        if (inviteCard.isShown()) {
+            inviteCard.draw(canvas);
+        } else if (!filmMode && !welcome.isOpen() && !unlocks.isOpen() && !online.isOpen() && !skinMaker.isOpen()) {
             drawToast(canvas);
         }
 
@@ -24536,7 +25775,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             {HatArt.VOLCANO, 0xFFFF7A34, 44, 14, 85}, {HatArt.CRYSTAL, 0xFFB48CFF, 36, 10, 70},
             {HatArt.JELLY, 0xFF74E4F0, 38, 12, 70}, {HatArt.CABIN, 0xFFFFC46C, 34, 10, 60},
             {HatArt.TELEVISION, 0xFF9CD8FF, 38, 11, 65}, {HatArt.BOOMBOX, 0xFF7CF0C0, 30, 10, 45},
-            {HatArt.ROCKET, 0xFFFFA850, 26, 9, 50}, {HatArt.PLANET, 0xFFF0B8FF, 32, 12, 45}};
+            {HatArt.ROCKET, 0xFFFFA850, 26, 9, 50}, {HatArt.PLANET, 0xFFF0B8FF, 32, 12, 45},
+            {HatArt.WAVE, 0xFF6CE0FF, 38, 11, 60}};
     private static final int[][] TRAIL_LAMPS = {{Shop.TRAIL_FLAMES, 0xFFFF8A34, 95}, {Shop.TRAIL_COMET, 0, 90},
             {Shop.TRAIL_LIGHTNING, 0xFFA8D4FF, 80}, {Shop.TRAIL_GOLD_RIBBON, 0xFFFFD464, 55},
             {Shop.TRAIL_FIREFLIES, 0xFFD8F070, 60}, {Shop.TRAIL_CONSTELLATION, 0xFFB8CCFF, 50},
@@ -24732,7 +25972,12 @@ class GameView extends View implements Choreographer.FrameCallback {
             scene.dim = wornSky != null ? night * 0.25f : moon ? 0.35f + 0.65f * strength : 0.55f * (1f - strength);
             scene.blur = blurShown;
             lightNight = night;
-            if (wornSky == null && dayNightCycleOn()) {
+            if (skyHasDayCycle()) {
+                scene.plain = 1f;
+                scene.phase = 0;
+                scene.applySkyThroughTheDay(lightLook, Sky.dayProgress(Sky.dayShare(sceneClock)), lightSnow, flip < 0f);
+                lightNight = scene.night;
+            } else if (wornSky == null && dayNightCycleOn()) {
                 scene.nightArt = false;
                 scene.plainArt = unscaledBgDay;
                 scene.plainOther = unscaledBgNight;
@@ -24743,6 +25988,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                         skyLow, skyHigh);
                 scene.resetDayNightCycle();
             }
+            if (!skyHasDayCycle()) scene.peakGlow = 0f;
             lightDust += ((skyWeather == 0 && plannedWeather() == 0 ? 1f : 0f) - lightDust) * easedProgress;
             scene.dust *= lightDust;
             scene.hitX = scene.birdX;
@@ -24767,6 +26013,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             }
             if (hatLoose && wornHat != null && wornHat.effect == HatArt.ROCKET && crashAge < 98f) {
                 thrownHat.lightRocket(scene, zoom, baseX, alongY, baseY);
+            } else if (hatLoose && wornHat != null && wornHat.effect == HatArt.WAVE && crashAge < 98f) {
+                thrownHat.waveShow.light(scene, zoom, baseX, alongY, baseY);
             } else if (flying && wornHat != null) {
                 for (int[] lamp : HAT_LAMPS) {
                     if (lamp[0] != wornHat.effect) continue;
@@ -24834,6 +26082,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     private float lightPile;
 
     private boolean drawLit(Canvas canvas, boolean shaking) {
+        if (lookPaint == null) coinScreen.ensureBoardPaints();
         if (worldLight == null || !worldLight.usable()) return false;
         long seed = Double.doubleToLongBits(clock) * 0x9E3779B97F4A7C15L;
         if (!filmMode && blurShown >= 0.995f && worldLight.lit() && ++lightRest % (isPaused ? 4 : 2) != 0) {
@@ -24999,8 +26248,11 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private void drawWorld(Canvas canvas, boolean shaking) {
         drawBackground(canvas);
+        movePixelWeather();
         if (skyWeather > 0) weatherSystem.drawBack(canvas);
+        if (pixelWeather.isVisible()) pixelWeather.drawBack(canvas);
         drawActors(canvas, shaking);
+        if (pixelWeather.isVisible()) pixelWeather.drawFront(canvas);
         if (skyWeather > 0) drawWeatherFront(canvas);
         if (online.roundView() != Leaderboard.CLEAR) drawRoundView(canvas, online.roundView());
     }
@@ -25075,8 +26327,43 @@ class GameView extends View implements Choreographer.FrameCallback {
     private Bitmap viewMask;
     private int viewMaskKind;
 
+    private final PixelWeather pixelWeather = new PixelWeather();
+    private float pixelScroll, pixelGroundX;
+    private long pixelWeatherAt;
+
+    private void movePixelWeather() {
+        long now = filmMode ? frameNanos() / 1000L : lastFrameTimeNanos / 1000L;
+        float step = Math.min(0.1f, Math.max(0f, (now - pixelWeatherAt) / 1000000f));
+        boolean rested = pixelWeatherAt == 0L || Math.abs(now - pixelWeatherAt) > 600000L;
+        pixelWeatherAt = now;
+        float strip = groundBitmap.getWidth(), slid = pixelGroundX - groundX;
+        if (slid < -strip * 0.5f) slid += strip;
+        else if (slid > strip * 0.5f) slid -= strip;
+        pixelScroll = (pixelScroll + slid) % (strip * 400f);
+        pixelGroundX = groundX;
+        if (skyWeather == 0 && !pixelWeather.isVisible()) return;
+        if (isPaused) step = 0f;
+        if (wornSky != null) sceneLight.readSky();
+        float dark = wornSky != null ? clamp01((0.52f - skyBrightness) / 0.2f)
+                : dayNightCycleOn() ? (float) (1 - Math.cos(dayNightCycleProgress * 2 * Math.PI)) / 2f
+                : nightBackground ? 1f
+                : 0f;
+        pixelWeather.begin(step, screenWidth, screenHeight, groundTopY(), Math.max(0.5f, scale), pixelScroll,
+                skyWeather, weatherShare, weatherSystem.heavyRain, dark);
+        if (rested && filmMode) pixelWeather.settleAtOnce();
+        boolean pipesHidden = gameState == GameState.HOME
+                || (gameState == GameState.TRANSITION_TO_WAITING && isFadingOut);
+        for (int i = 0; i < pipes.size() && !pipesHidden; i++) {
+            Pipe pipe = pipes.get(i);
+            float wide = pipe.width * settingPipeWidth;
+            pixelWeather.addPipe(pipe, pipe.x + pipe.width / 2f - wide / 2f, wide, pipe.getBottomPipeY(pipeGap),
+                    pipe.getTopPipeY() + pipe.height);
+        }
+        boolean crashed = gameState == GameState.GAME_OVER || gameState == GameState.PANEL_SLIDING;
+        pixelWeather.moveBird(step, birdX, birdY, 11f * scale * Math.abs(settingBirdSize), crashed);
+    }
+
     private void drawWeatherFront(Canvas canvas) {
-        weatherSystem.drawFront(canvas);
         weatherSystem.drawLightingOverlay(canvas);
     }
 
@@ -25090,6 +26377,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         if (litTextColor) worldLight.steady(true);
         drawGround(canvas);
         if (litTextColor) worldLight.steady(false);
+        else if (pixelWeather.isVisible()) pixelWeather.drawOnWorld(canvas);
 
         for (int i = 0; i < smokeCount; i++) {
             SmokeParticle particle = smokeParticles[i];
@@ -25106,7 +26394,10 @@ class GameView extends View implements Choreographer.FrameCallback {
         if (litTextColor) worldLight.mark(true);
         online.drawBirds(canvas);
         drawBird(canvas);
-        if (hatLoose) thrownHat.drawRocketShow(canvas);
+        if (hatLoose) {
+            thrownHat.drawRocketShow(canvas);
+            thrownHat.waveShow.draw(canvas);
+        }
         if (litTextColor) worldLight.mark(false);
         wornEffects.drawWornCrash(canvas);
         if (settingShowHitboxes) drawHitboxes(canvas, !pipesHidden);
@@ -25216,8 +26507,73 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
     }
 
+    private boolean skyHasDayCycle() {
+        Sky sky = wornSky == null ? null : Sky.of(wornSky.effect);
+        return sky != null && sky.hasDayCycle;
+    }
+
+    private void drawSkyThroughTheDay(Canvas canvas) {
+        float share = Sky.dayShare(sceneClock), at = share * SkyArt.PHASES;
+        int phase = Math.min(SkyArt.PHASES - 1, (int) at);
+        int next = (phase + 1) % SkyArt.PHASES;
+        float blend = at - phase, tile = bgDayBitmap.getWidth();
+        for (int part = SkyArt.CYCLE_SKY; part <= SkyArt.CYCLE_LAND; part++) {
+            for (int side = 0; side < 2; side++) {
+                int alpha = side == 0 ? 255 : Math.round(255f * blend);
+                int shown = side == 0 ? phase : next;
+                Bitmap page = alpha < 2 ? null : SkyArt.cycleIfReady(wornSky.effect, shown, part);
+                if (page == null && alpha >= 2 && (side == 0 || filmMode)) {
+                    page = SkyArt.cyclePage(wornSky.effect, shown, part);
+                }
+                if (page == null) continue;
+                pixelPaint.setAlpha(alpha);
+                drawSkyTiles(canvas, page, tile, backgroundX);
+            }
+            pixelPaint.setAlpha(255);
+            if (part == SkyArt.CYCLE_SKY) drawSunAndMoon(canvas, Sky.dayProgress(share));
+        }
+        SkyArt.prepareCycle(wornSky.effect, (phase + 2) % SkyArt.PHASES);
+    }
+
+    private void drawSunAndMoon(Canvas canvas, float progress) {
+        LightScene.sunAndMoon(progress, skySpots);
+        float cell = screenHeight / (float) SkyArt.TALL;
+        for (int i = 0; i < 2; i++) {
+            float y = skySpots[i * 2 + 1];
+            if (y > 0.70f || (i == 0) != (progress < 0.33f || progress > 0.67f)) continue;
+            float low = i == 0 ? clamp01((y - 0.3f) / 0.32f) : 0f;
+            int color = i == 0 ? mixColor(0xFFFFF8DC, 0xFFFFB468, low) : 0xFFE8F0FF;
+            float x = skySpots[i * 2] * screenWidth, middle = y * screenHeight;
+            for (int ring = 3; ring >= 0; ring--) {
+                float radius = (i == 0 ? 11.5f + 2.5f * low : 8.5f) + ring * ring * (i == 0 ? 3.2f : 1.8f);
+                lookPaint.setShader(null);
+                lookPaint.setStyle(Paint.Style.FILL);
+                lookPaint.setColor(ring == 0
+                                ? color
+                                : color & 0xFFFFFF | (ring == 1 ? 0x46 : ring == 2 ? 0x28 : 0x18) << 24);
+                for (int row = (int) -radius; row <= radius; row++) {
+                    float half = Math.round(Math.sqrt(Math.max(0f, radius * radius - row * row)));
+                    canvas.drawRect(x - half * cell, middle + row * cell, x + half * cell, middle + (row + 1) * cell,
+                            lookPaint);
+                }
+            }
+        }
+    }
+
+    private Bitmap frontOfSky() {
+        return filmMode ? SkyArt.nearLayer(wornSky.effect) : SkyArt.nearIfReady(wornSky.effect);
+    }
+
     private boolean drawWornSky(Canvas canvas, int samples) {
-        Bitmap far = SkyArt.farLayer(wornSky.effect, SkyArt.phaseAt(wornSky.effect, pathClock));
+        if (skyHasDayCycle()) {
+            drawSkyThroughTheDay(canvas);
+            Bitmap front = frontOfSky();
+            if (front != null) drawSkyTiles(canvas, front, bgDayBitmap.getWidth(), backgroundX * 2f);
+            return true;
+        }
+        int phase = SkyArt.phaseAt(wornSky.effect, pathClock);
+        Bitmap far = filmMode ? null : SkyArt.farIfReady(wornSky.effect, phase);
+        if (far == null) far = SkyArt.farLayer(wornSky.effect, phase);
         if (far == null) return false;
         float tile = bgDayBitmap.getWidth();
         for (int sample = 0; sample < samples; sample++) {
@@ -25225,7 +26581,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             drawSkyTiles(canvas, far, tile, backgroundX + samplePosition(sample, samples) * backgroundBlurLength);
         }
         pixelPaint.setAlpha(255);
-        Bitmap near = SkyArt.nearLayer(wornSky.effect);
+        Bitmap near = frontOfSky();
         if (near != null) drawSkyTiles(canvas, near, tile, backgroundX * 2f);
         return true;
     }
@@ -25568,8 +26924,15 @@ class GameView extends View implements Choreographer.FrameCallback {
             PipeAndGroundArt.pipeArt(wornPipe.effect, false, phase);
         }
         if (wornSky != null) {
-            SkyArt.farLayer(wornSky.effect, warmedPhases % SkyArt.phaseCount(wornSky.effect));
-            SkyArt.nearLayer(wornSky.effect);
+            if (skyHasDayCycle()) {
+                if (warmedPhases < 3 && (worldLight == null || !worldLight.lit())) {
+                    int first = (int) (Sky.dayShare(sceneClock) * SkyArt.PHASES);
+                    SkyArt.prepareCycle(wornSky.effect, (first + warmedPhases) % SkyArt.PHASES);
+                }
+            } else {
+                SkyArt.farIfReady(wornSky.effect, warmedPhases % SkyArt.phaseCount(wornSky.effect));
+            }
+            SkyArt.nearIfReady(wornSky.effect);
         }
         if (wornLand != null) {
             PipeAndGroundArt.groundArt(wornLand.effect,
@@ -27131,6 +28494,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         private float hatMoveX, hatMoveY, hatSpin;
         private int hatBounces;
         private float hatFromX, hatFromY;
+        private final WaveShow waveShow = new WaveShow();
 
         private float hatRestHeight(float pixel) {
             return HatArt.restingHeight(wornHat.effect, settingUpsideDownEnabled == settingBirdSize < 0f) * pixel;
@@ -27146,6 +28510,10 @@ class GameView extends View implements Choreographer.FrameCallback {
             float down = settingUpsideDownEnabled ? -1f : 1f;
             if (hatLoose && wornHat.effect == HatArt.ROCKET) {
                 updateRocketHat(deltaSec, down);
+                return;
+            }
+            if (hatLoose && wornHat.effect == HatArt.WAVE) {
+                waveShow.moveHat(deltaSec);
                 return;
             }
             if (hatLoose) {
@@ -27202,6 +28570,328 @@ class GameView extends View implements Choreographer.FrameCallback {
             hatLoose = true;
             hatFromX = hatX;
             hatFromY = hatY;
+        }
+
+        final class WaveShow {
+            private static final float RISE_AT = 0.2f, BREAK_AT = 2.15f, REST_AT = 3.55f, DRY_AT = 5.4f,
+                    DOLPHIN_SEC = 1.05f;
+            private static final String DOLPHIN = ".....BB........|....BBBBBB.....|..BBBBBBBBBB...|.BBwBBBBBBBBB..|"
+                    + "BBBBbbbbBBBBBB.|.wwwwwwwbbb.BBB|...wBw......B.B|....B..........";
+
+            private float direction, floorY, down, pixel, waterTall;
+
+            private void measure() {
+                down = settingUpsideDownEnabled ? -1f : 1f;
+                pixel = birdPixelSize();
+                direction = hatFromX > screenWidth / 2f ? -1f : 1f;
+                floorY = settingUpsideDownEnabled ? systemBarTop : groundTopY();
+                waterTall = groundTopY() - systemBarTop;
+            }
+
+            private float crestX(float age) {
+                float t = clamp01((age - RISE_AT) / (BREAK_AT - RISE_AT));
+                float along = -0.34f + 1.08f * t * (1.22f - 0.22f * t);
+                return direction > 0f ? along * screenWidth : (1f - along) * screenWidth;
+            }
+
+            private float crestHeight(float age) {
+                float grown = smooth((age - RISE_AT) / 1.1f);
+                float broken = smooth((age - BREAK_AT) / 0.75f);
+                return waterTall * 0.78f * grown * (1f - broken);
+            }
+
+            private float smooth(float t) {
+                t = clamp01(t);
+                return t * t * (3f - 2f * t);
+            }
+
+            private float waterHeight(float x, float age) {
+                float ahead = (x - crestX(age)) * direction / screenWidth;
+                float shape = ahead > 0f
+                        ? (float) Math.exp(-Math.pow(ahead / 0.15f, 1.6))
+                        : (float) Math.exp(-Math.pow(-ahead / 0.55f, 2.2));
+                float flood = smooth((age - RISE_AT) / 0.9f)
+                        * (1f - smooth((age - REST_AT + 0.35f) / (DRY_AT - REST_AT)));
+                float ripple = (float) (Math.sin(x / pixel * 0.21f - age * 7f)
+                        + Math.sin(x / pixel * 0.083f + age * 4.2f));
+                return crestHeight(age) * shape + flood * (waterTall * 0.035f + ripple * 1.3f * pixel);
+            }
+
+            void moveHat(float deltaSec) {
+                measure();
+                float age = crashAge;
+                if (age >= RISE_AT && age - deltaSec < RISE_AT) soundPlayer.playExtra(Sounds.BIG_WAVE, 0.8f);
+                for (int i = 0; i < 3; i++) {
+                    float jump = jumpAt(i);
+                    if (age >= jump && age - deltaSec < jump) soundPlayer.playExtra(Sounds.DOLPHIN, 0.4f);
+                }
+                float rest = hatRestHeight(pixel) * down;
+                if (age < BREAK_AT) {
+                    placeOnWave(age, rest);
+                    return;
+                }
+                placeOnWave(BREAK_AT, rest);
+                float t = clamp01((age - BREAK_AT) / (REST_AT - BREAK_AT));
+                float floor = floorY - rest;
+                hatX += direction * screenWidth * 0.05f * t;
+                hatY += (floor - hatY) * t - waterTall * 0.42f * t * (1f - t) * down;
+                float turned = 1f - (1f - t) * (1f - t);
+                hatTurn = hatTurn * (1f - turned) + direction * 360f * turned * down;
+                float after = age - REST_AT;
+                if (after <= 0f) return;
+                hatTurn = after < 0.5f ? (float) Math.sin(after * 25f) * 9f * (1f - after * 2f) : 0f;
+                hatY -= Math.abs((float) Math.sin(Math.min(1f, after / 0.36f) * Math.PI)) * 5f * pixel * down;
+            }
+
+            private void placeOnWave(float age, float rest) {
+                float met = direction > 0f ? hatFromX / screenWidth : 1f - hatFromX / screenWidth;
+                float meetAt = RISE_AT + (BREAK_AT - RISE_AT) * clamp01((met + 0.34f) / 1.24f);
+                float caught = smooth((age - meetAt + 0.32f) / 0.5f);
+                float hop = clamp01(age / 0.45f);
+                float highest = floorY - rest - 4f * pixel * down;
+                float hopFrom = (hatFromY - highest) * down > 0f ? highest : hatFromY;
+                float airY = hatFromY + (hopFrom - hatFromY) * hop
+                        - (22f * (1f - (1f - hop) * (1f - hop)) + 1.5f * (float) Math.sin(age * 9f) * hop) * pixel
+                                * down;
+                float airTurn = birdRotationAtCrash() * (1f - hop);
+                float rideX = crestX(age) - direction * 5f * pixel;
+                float rideY = floorY - (waterHeight(rideX, age) - 1.5f * pixel) * down - rest;
+                hatX = hatFromX + (rideX - hatFromX) * caught;
+                hatY = airY + (rideY - airY) * caught;
+                float slope = (float) Math.sin(age * 5.5f) * 7f - 9f;
+                hatTurn = airTurn + (slope * direction * down - airTurn) * caught;
+            }
+
+            private float jumpAt(int i) {
+                return i == 0 ? 0.8f : i == 1 ? 1.16f : 1.62f;
+            }
+
+            void light(LightScene scene, float zoom, float baseX, float alongY, float baseY) {
+                measure();
+                float age = crashAge;
+                if (age < RISE_AT || age > DRY_AT) return;
+                float high = crestHeight(age) / Math.max(1f, waterTall * 0.78f);
+                if (high > 0.02f) {
+                    float x = crestX(age);
+                    float y = floorY - crestHeight(age) * 0.84f * down;
+                    scene.addLantern(x * zoom + baseX, y * alongY + baseY, 190f * pixel * zoom, 0.8f * high,
+                            0xFF5CD8FF);
+                    scene.addLantern((x - direction * 46f * pixel) * zoom + baseX,
+                            (floorY - crestHeight(age) * 0.35f * down) * alongY + baseY, 190f * pixel * zoom,
+                            0.5f * high, 0xFF3C9CFF);
+                }
+                float broken = age - BREAK_AT;
+                if (broken < 0f || broken > 1.5f) return;
+                float fade = (1f - broken / 1.5f) * (1f - broken / 1.5f);
+                scene.addLantern(crestX(BREAK_AT) * zoom + baseX, (floorY - waterTall * 0.4f * down) * alongY + baseY,
+                        260f * pixel * zoom, fade, 0xFFD4F6FF);
+            }
+
+            void draw(Canvas canvas) {
+                if (!hatLoose || wornHat == null || wornHat.effect != HatArt.WAVE || crashAge > DRY_AT + 0.6f) return;
+                measure();
+                float age = crashAge;
+                float oldAlpha = boardAlpha;
+                coinScreen.ensureBoardPaints();
+                boardAlpha = 1f;
+                lookPaint.setShader(null);
+                lookPaint.setStyle(Paint.Style.FILL);
+                drawRainbow(canvas, age - BREAK_AT - 0.15f);
+                for (int i = 0; i < 3; i++) drawDolphin(canvas, i, age);
+                drawWater(canvas, age);
+                drawCurl(canvas, age);
+                drawSpray(canvas, age);
+                drawSplash(canvas, age - BREAK_AT);
+                boardAlpha = oldAlpha;
+            }
+
+            private void drawWater(Canvas canvas, float age) {
+                float step = Math.max(3f, Math.round(2f * pixel));
+                int[] tones = {0xFFFFFFFF, 0xFFD8F8FF, 0xFF7CE0F8, 0xFF40B4EC, 0xFF2A84D4, 0xFF1F5CB0};
+                float[] depths = {0f, 1.7f, 3.6f, 10f, 24f, 46f, 999f};
+                for (float x = 0f; x < screenWidth; x += step) {
+                    float high = Math.round(waterHeight(x + step / 2f, age) / pixel) * pixel;
+                    if (high < pixel * 0.5f) continue;
+                    int column = Math.round(x / step);
+                    float wobble = (noise(column / 3, 71) - 0.5f) * 5f;
+                    float stretch = 1f + high / (80f * pixel);
+                    for (int i = 0; i < tones.length; i++) {
+                        float from = i < 3 ? depths[i] : (depths[i] + wobble) * stretch;
+                        float to = i < 2 ? depths[i + 1] : (depths[i + 1] + wobble) * stretch;
+                        float top = Math.min(high, Math.round(from * pixel));
+                        float bottom = Math.min(high, Math.round(to * pixel));
+                        if (bottom <= top) break;
+                        lookPaint.setColor(boardScreen.withBoardAlpha(scaleAlpha(tones[i], i < 2 ? 0.96f : 0.86f)));
+                        float a = floorY - (high - top) * down;
+                        float b = floorY - (high - bottom) * down;
+                        canvas.drawRect(x, Math.min(a, b), Math.min(screenWidth, x + step), Math.max(a, b), lookPaint);
+                    }
+                }
+                for (int k = 0; k < 70; k++) {
+                    float x = noise(k, 72) * screenWidth;
+                    float high = waterHeight(x, age);
+                    if (high < 12f * pixel) continue;
+                    float slide = (age * (0.5f + noise(k, 73) * 0.6f) + noise(k, 74)) % 1f;
+                    float deep = (5f + 85f * slide * slide) * pixel;
+                    if (deep > high - 2f * pixel) continue;
+                    wornEffects.drawBlock(canvas, x - direction * 10f * slide * pixel, floorY - (high - deep) * down,
+                            (2.6f - 1.4f * slide) * pixel, k % 3 == 0 ? 0xFFFFFFFF : 0xFFB4F0FF, 0.75f * (1f - slide));
+                }
+            }
+
+            private void drawCurl(Canvas canvas, float age) {
+                float high = crestHeight(age);
+                if (high < 14f * pixel) return;
+                float radius = Math.min(high * 0.24f, 24f * pixel);
+                float centerX = crestX(age) + direction * radius * 0.35f;
+                float centerY = floorY - (high - radius * 0.82f) * down;
+                float curled = 0.4f + 0.6f * smooth((age - RISE_AT - 0.5f) / 1.2f);
+                int bits = 34;
+                for (int ring = 6; ring >= 0; ring--) {
+                    for (int k = 0; k < bits * curled; k++) {
+                        double a = -2.25 + k * 3.9 / bits;
+                        float thin = 1f - 0.8f * k / bits;
+                        float reach = radius * (1f - 0.004f * k) - ring * 2.3f * pixel * thin;
+                        float x = centerX + direction * (float) Math.cos(a) * reach * 1.1f;
+                        float y = centerY + (float) Math.sin(a) * reach * down;
+                        float jitter = ring == 0 ? 0.8f + 0.5f * noise((int) (age * 18f) + k, 75) : 1f;
+                        int color = ring == 0 ? 0xFFFFFFFF
+                                : ring == 1 ? 0xFFD0F6FF
+                                : ring < 4 ? 0xFF74DCF6
+                                : 0xFF3CACE8;
+                        wornEffects.drawBlock(canvas, x, y, Math.max(1.3f, 4f * thin) * pixel * jitter, color, 0.97f);
+                    }
+                }
+            }
+
+            private void drawSpray(Canvas canvas, float age) {
+                for (int k = 0; k < 64; k++) {
+                    float born = RISE_AT + 0.3f + k * (BREAK_AT - RISE_AT - 0.3f) / 64f;
+                    float old = age - born;
+                    if (old < 0f || old > 0.85f) continue;
+                    float high = crestHeight(born);
+                    float throwX = direction * (6f + 46f * noise(k, 76)) * pixel * old;
+                    float lift = (34f + 52f * noise(k, 77)) * pixel * old - 95f * pixel * old * old;
+                    wornEffects.drawBlock(canvas,
+                            crestX(born) + throwX + (noise(k, 78) - 0.7f) * 14f * pixel * direction,
+                            floorY - (high + lift) * down, (2.4f - 1.5f * old) * pixel,
+                            k % 2 == 0 ? 0xFFFFFFFF : 0xFFA8ECFF, 1f - old / 0.85f);
+                }
+            }
+
+            private void drawSplash(Canvas canvas, float age) {
+                if (age < 0f || age > 2.2f) return;
+                float x = crestX(BREAK_AT);
+                for (int k = 0; k < 34; k++) {
+                    float puff = clamp01(age / 0.95f);
+                    float a = (float) Math.PI * noise(k, 81);
+                    float reach = (16f + 80f * noise(k, 82)) * pixel * (1f - (1f - puff) * (1f - puff));
+                    wornEffects.drawBlock(canvas, x + (float) Math.cos(a) * reach * 1.5f,
+                            floorY - (float) Math.sin(a) * reach * 0.75f * down,
+                            (4f + 6f * noise(k, 83)) * pixel * (0.6f + 0.6f * puff),
+                            k % 3 == 0 ? 0xFFBCF0FF : 0xFFFFFFFF, 0.62f * (1f - puff));
+                }
+                for (int k = 0; k < 110; k++) {
+                    float late = k % 5 * 0.045f, old = age - late;
+                    if (old < 0f) continue;
+                    float side = (noise(k, 84) - 0.42f) * direction;
+                    float speed = (150f + 230f * noise(k, 85)) * (1f - Math.abs(side) * 0.5f);
+                    float high = (speed * old - 165f * old * old) * pixel;
+                    if (high < 0f) {
+                        float ring = old - speed / 165f;
+                        if (k % 3 == 0 && ring < 0.35f) {
+                            float at = x + side * 210f * pixel * (speed / 165f);
+                            float wide = (2f + 14f * ring) * pixel;
+                            wornEffects.drawBlock(canvas, at - wide, floorY - pixel * down, pixel * 1.4f, 0xFFFFFFFF,
+                                    1f - ring / 0.35f);
+                            wornEffects.drawBlock(canvas, at + wide, floorY - pixel * down, pixel * 1.4f, 0xFFFFFFFF,
+                                    1f - ring / 0.35f);
+                        }
+                        continue;
+                    }
+                    for (int tail = 0; tail < 3; tail++) {
+                        float then = Math.max(0f, old - tail * 0.035f);
+                        wornEffects.drawBlock(canvas, x + side * 210f * pixel * then,
+                                floorY - (speed * then - 165f * then * then) * pixel * down,
+                                (2.7f - tail * 0.7f) * pixel,
+                                tail == 0 ? 0xFFFFFFFF : k % 2 == 0 ? 0xFF7CE0F8 : 0xFF4CC0F0, 0.95f - tail * 0.28f);
+                    }
+                }
+            }
+
+            private void drawRainbow(Canvas canvas, float age) {
+                if (age < 0f || age > 3.3f) return;
+                float shown = smooth(age / 0.9f);
+                float alpha = 0.62f * (1f - smooth((age - 2.2f) / 1.1f));
+                float centerX = screenWidth / 2f;
+                float radius = Math.min(screenWidth * 0.49f, waterTall * 0.93f);
+                float tall = Math.min(2.4f, waterTall * 0.93f / radius);
+                int[] tones = {0xFFFF5A5A, 0xFFFFA23C, 0xFFFFE45A, 0xFF62D860, 0xFF4CB4FF, 0xFFA078F0};
+                float thick = 2.6f * pixel;
+                int bits = Math.max(30, Math.min(150, (int) (radius * (1f + tall) * 1.6f / (thick * 0.9f))));
+                for (int k = 0; k < bits * shown; k++) {
+                    double a = Math.PI * (k + 0.5) / bits;
+                    float x = -direction * (float) Math.cos(a);
+                    float y = (float) Math.sin(a);
+                    float edge = Math.min(1f, Math.min(k, bits - k) / 9f + 0.15f);
+                    float glint = Math.abs(k - bits * age * 0.62f) < 2.5f ? 1.45f : 1f;
+                    for (int band = 0; band < tones.length; band++) {
+                        float reach = radius - band * thick;
+                        wornEffects.drawBlock(canvas, centerX + x * reach, floorY - y * reach * tall * down,
+                                thick * 1.15f, tones[band], alpha * edge * glint);
+                    }
+                }
+            }
+
+            private void drawDolphin(Canvas canvas, int which, float age) {
+                float old = age - jumpAt(which);
+                if (old < -0.1f || old > DOLPHIN_SEC + 0.45f) return;
+                float t = old / DOLPHIN_SEC;
+                float start = crestX(jumpAt(which)) - direction * (0.34f - 0.09f * which) * screenWidth;
+                float length = (0.44f - 0.03f * which) * screenWidth;
+                float peak = waterTall * (0.44f + 0.06f * (which % 2));
+                float level = waterTall * (0.3f + 0.1f * which);
+                for (int end = 0; end < 2; end++) {
+                    float since = old - end * DOLPHIN_SEC;
+                    if (since < 0f || since > 0.45f) continue;
+                    for (int k = 0; k < 9; k++) {
+                        float out = (k - 4) * (9f + 4f * noise(k, 91 + which)) * pixel * since;
+                        float up = (level + (46f + 22f * noise(k, 94 + which)) * pixel * since
+                                - 150f * pixel * since * since);
+                        wornEffects.drawBlock(canvas, start + direction * length * end + out, floorY - up * down,
+                                2f * pixel, k % 2 == 0 ? 0xFFFFFFFF : 0xFF9CE8FF, 1f - since / 0.45f);
+                    }
+                }
+                if (t < 0f || t > 1f) return;
+                float x = start + direction * length * t;
+                float high = level + peak * 4f * t * (1f - t) - 6f * pixel;
+                float steep = (float) Math.toDegrees(Math.atan2(peak * 4f * (1f - 2f * t), length));
+                float dot = pixel * 1.5f;
+                canvas.save();
+                canvas.translate(x, floorY - high * down);
+                canvas.scale(-direction, down);
+                canvas.rotate(steep);
+                int row = 0, column = 0;
+                for (int i = 0; i < DOLPHIN.length(); i++) {
+                    char c = DOLPHIN.charAt(i);
+                    if (c == '|') {
+                        row++;
+                        column = 0;
+                        continue;
+                    }
+                    if (c != '.') {
+                        lookPaint.setColor(c == 'w' ? 0xFFF0FAFF
+                                        : c == 'b' ? 0xFF9CC8E8
+                                        : row < 2 ? 0xFF6C9CCC
+                                        : 0xFF4C7CB4);
+                        float left = (column - 7.5f) * dot;
+                        float top = (row - 4f) * dot;
+                        canvas.drawRect(left, top, left + dot + 0.5f, top + dot + 0.5f, lookPaint);
+                    }
+                    column++;
+                }
+                canvas.restore();
+            }
         }
 
         private float rocketPeak(float down) {
@@ -27821,7 +29511,6 @@ class GameView extends View implements Choreographer.FrameCallback {
             } else {
                 gameState = GameState.HOME;
             }
-            soundPlayer.updateWeatherSounds();
         }
     }
 
@@ -28065,7 +29754,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         private Bitmap homeKeyArt;
         private float homeKeyPixel;
         private final RectF homeKeySpot = new RectF();
-        private float overHomePress;
+        private float homePress;
 
         private void drawGameOverScreen(Canvas canvas) {
             float scaleCorrection = GameView.this.uiScaleCorrection;
@@ -28198,13 +29887,12 @@ class GameView extends View implements Choreographer.FrameCallback {
             }
             float width = homeKeyArt.getWidth(), height = homeKeyArt.getHeight();
             overHomeRect.set((int) x, (int) y, (int) (x + width), (int) (y + height));
-            overHomePress += ((pressedButtonRect == overHomeRect ? 1f : 0f) - overHomePress) * 0.35f;
             float swing = (float) Math.sin(gameOverSettingsAnimProgress * Math.PI / 2);
             canvas.save();
             canvas.scale(Math.max(0.01f, swing), Math.max(0.01f, swing), overHomeRect.exactCenterX(),
                     overHomeRect.exactCenterY());
             homeKeySpot.set(x, y, x + width, y + height);
-            drawButton(canvas, homeKeyArt, homeKeySpot, overHomePress * pixel * 1.5f, pixelPaint);
+            drawButton(canvas, homeKeyArt, homeKeySpot, homePress * pixel * 1.5f, pixelPaint);
             canvas.restore();
         }
 
@@ -28399,6 +30087,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         if (welcome.isOpen()) return welcome.onTouch(event);
         if (unlocks.isOpen()) return unlocks.onTouch(event);
         if (nameOverlayOpen) return true;
+        if (inviteCard.onTouch(event)) return true;
+        if (action == MotionEvent.ACTION_DOWN && tappedToast(touchX, touchY)) return true;
         if (online.onTouch(event)) return true;
         if (skinMaker.onTouch(event)) return true;
         if (coinOpen) {
@@ -29661,7 +31351,6 @@ class GameView extends View implements Choreographer.FrameCallback {
         if (gameState == GameState.PLAYING) roundRecorder.commitMark(MARK_RESUME);
         isPaused = false;
         trackPause();
-        soundPlayer.updateWeatherSounds();
         invalidate();
     }
 
@@ -29670,12 +31359,6 @@ class GameView extends View implements Choreographer.FrameCallback {
         keyButtonCode = KeyEvent.KEYCODE_UNKNOWN;
 
         if (gameState == GameState.HOME) {
-            if (toastOpens() && toastAge < TOAST_SEC - 0.4f && toastRect.contains(x, y)) {
-                toastAge = TOAST_SEC - 0.4f;
-                vibrate(Haptics.BUTTON);
-                online.openScreen();
-                return;
-            }
             if (playButtonRect.contains(x, y)) pressedButtonRect = playButtonRect;
             else if (scoreButtonRect.contains(x, y)) pressedButtonRect = scoreButtonRect;
             else if (rateButtonRect.contains(x, y)) pressedButtonRect = rateButtonRect;
@@ -29761,7 +31444,6 @@ class GameView extends View implements Choreographer.FrameCallback {
             roundWorstFrame = 0f;
             roundSlowFrameLimit = 1.5f / targetFrameRate();
             rememberAssists();
-            soundPlayer.updateWeatherSounds();
             if (playerFlaps) {
                 if (replayLive) roundRecorder.recordEvent(REPLAY_FLAP);
                 flap();
@@ -29793,7 +31475,6 @@ class GameView extends View implements Choreographer.FrameCallback {
         flapAltKeyHeld = false;
         padKeyHeld = false;
         refreshHeld();
-        soundPlayer.stopWeatherSounds();
         invalidate();
     }
 
@@ -29915,8 +31596,9 @@ class GameView extends View implements Choreographer.FrameCallback {
     final class SoundPlayer {
         private static final int soundThunder = 6;
 
-        private float rainLevel, rainGoal, stormLevel, stormGoal;
-        private int weatherPlace = -1;
+        private static final float RAIN_STARTS_SEC = 7f, RAIN_ENDS_SEC = 5.5f;
+
+        private float rainFade, stormFade, roundLoudness = 0.4f, soundOpen;
         private final int[] rawVoices = new int[RAW_SOUNDS.length];
         private final AtomicIntegerArray extraVoices = new AtomicIntegerArray(Sounds.TOTAL);
         private long tickSoundAt;
@@ -29976,56 +31658,43 @@ class GameView extends View implements Choreographer.FrameCallback {
             }
         }
 
-        private void updateWeatherSounds() {
-            boolean inRound = (gameState == GameState.PLAYING && !isPaused) || gameState == GameState.WAITING;
-            boolean audible = settingSoundEnabled && (filmMode ? filmAudible || filmSink != null : hostResumed)
-                    && inRound;
-            if (filmMode && filmSink != null) {
-                float level = Math.max(0, Math.min(100, settingWeatherVolume)) / 100f;
-                filmSink.onLoop(R.raw.rain, audible && (skyWeather == WEATHER_RAIN || skyWeather == WEATHER_STORM),
-                        filmTime, level);
-                filmSink.onLoop(R.raw.storm_backtrack, audible && skyWeather == WEATHER_STORM, filmTime, level);
-                return;
-            }
-            boolean heard = settingSoundEnabled && (filmMode ? audible : hostResumed) && !isPaused;
-            float volume = Math.max(0, Math.min(100, settingWeatherVolume)) / 100f * (inRound ? 1f : 0.4f);
-            rainGoal = heard && (skyWeather == WEATHER_RAIN || skyWeather == WEATHER_STORM)
-                    ? volume * (skyWeather == WEATHER_STORM ? 1f : 0.85f)
-                    : 0f;
-            stormGoal = heard && skyWeather == WEATHER_STORM ? volume : 0f;
-            if (filmMode) {
-                rainLevel = rainGoal;
-                stormLevel = stormGoal;
-                applyWeatherLevels();
-            }
-        }
-
         private void fadeWeatherSounds(float deltaSec) {
-            int place = gameState == GameState.PLAYING || gameState == GameState.WAITING ? 1 : 0;
-            if (place != weatherPlace) {
-                weatherPlace = place;
-                updateWeatherSounds();
-            }
-            if (rainLevel == rainGoal && stormLevel == stormGoal) return;
-            rainLevel = moveToward(rainLevel, rainGoal, deltaSec * 1.6f);
-            stormLevel = moveToward(stormLevel, stormGoal, deltaSec * 1.6f);
-            applyWeatherLevels();
-        }
-
-        private void applyWeatherLevels() {
-            if (weatherSound != null) weatherSound.setLevels(rainLevel, stormLevel);
-        }
-
-        private void stopWeatherSounds() {
+            boolean ends = skyWeather != 0 && weatherChanging() && plannedWeather() != skyWeather;
+            boolean storm = skyWeather == WEATHER_STORM && !ends;
+            boolean rain = storm || skyWeather == WEATHER_RAIN && !ends;
+            rainFade = moveToward(rainFade, rain ? 1f : 0f, deltaSec / (rain ? RAIN_STARTS_SEC : RAIN_ENDS_SEC));
+            stormFade = moveToward(stormFade, storm ? 1f : 0f, deltaSec / (storm ? RAIN_STARTS_SEC : RAIN_ENDS_SEC));
+            boolean inRound = gameState == GameState.PLAYING || gameState == GameState.WAITING;
+            roundLoudness = moveToward(roundLoudness, inRound ? 1f : 0.4f, deltaSec * 0.7f);
+            boolean heard = settingSoundEnabled && !isPaused
+                    && (filmMode ? (filmAudible || filmSink != null) && !filmPlayer.filmEnding() : hostResumed);
+            soundOpen = moveToward(soundOpen, heard ? 1f : 0f, deltaSec * (heard ? 1.1f : 2.2f));
+            float loud = Math.max(0, Math.min(100, settingWeatherVolume)) / 100f * roundLoudness
+                    * easedLevel(soundOpen);
+            float rainLevel = loud * easedLevel(rainFade) * (0.85f + 0.15f * stormFade);
+            float stormLevel = loud * easedLevel(stormFade);
             if (filmMode && filmSink != null) {
-                filmSink.onLoop(R.raw.rain, false, filmTime, 0f);
-                filmSink.onLoop(R.raw.storm_backtrack, false, filmTime, 0f);
-                return;
+                filmSink.onLoop(R.raw.rain, filmTime, rainLevel);
+                filmSink.onLoop(R.raw.storm_backtrack, filmTime, stormLevel);
+            } else if (weatherSound != null) {
+                weatherSound.setLevels(rainLevel, stormLevel);
             }
-            rainGoal = stormGoal = 0f;
-            if (!filmMode && hostResumed && isRunning) return;
-            rainLevel = stormLevel = 0f;
-            applyWeatherLevels();
+        }
+
+        private float easedLevel(float share) {
+            return share * share * (1.6f - 0.6f * share);
+        }
+
+        private void restartWeatherFade() {
+            stormFade = skyWeather == WEATHER_STORM ? weatherShare : 0f;
+            rainFade = skyWeather == WEATHER_RAIN ? weatherShare : stormFade;
+            roundLoudness = 1f;
+            soundOpen = 0f;
+        }
+
+        private void cutWeatherSounds() {
+            soundOpen = 0f;
+            if (weatherSound != null) weatherSound.setLevels(0f, 0f);
         }
 
         private int rawResourceOf(int soundId) {
@@ -30153,7 +31822,6 @@ class GameView extends View implements Choreographer.FrameCallback {
             lastFrameTimeNanos = 0;
             stepAccumulator = 0f;
             fpsSince = 0L;
-            weatherPlace = -1;
             lightSince = SystemClock.uptimeMillis();
             choreographer().postFrameCallback(GameView.this);
         }
@@ -30190,8 +31858,6 @@ class GameView extends View implements Choreographer.FrameCallback {
                 birdY = homeBirdY();
                 transitionAlpha = 0;
                 isFadingOut = false;
-            } else {
-                soundPlayer.updateWeatherSounds();
             }
         }
         soundPlayer.startLoop();
@@ -30211,7 +31877,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         cancelButtonPress();
         soundPlayer.stopLoop();
         removeCallbacks(playDieSound);
-        soundPlayer.stopWeatherSounds();
+        soundPlayer.cutWeatherSounds();
     }
 
     @Override
@@ -30276,12 +31942,18 @@ class GameView extends View implements Choreographer.FrameCallback {
         return false;
     }
 
+    private static float heartbeatGap(int sent) {
+        return sent < 3 ? HEARTBEAT_SEC : sent < 6 ? 11f : 16f;
+    }
+
     private void countRoundTime(float deltaTime) {
         roundActiveSeconds += deltaTime;
         if (replayLive) {
             heartbeatTimer += deltaTime;
             if (sessionKind != 0 && roundActiveSeconds >= SESSION_AFTER_SEC) roundRecorder.beginSession();
-            if (heartbeatTimer >= HEARTBEAT_SEC) roundRecorder.commitMark(MARK_PLAY);
+            if (heartbeatTimer >= heartbeatGap(replayMarks)) {
+                roundRecorder.commitMark(MARK_PLAY);
+            }
         }
         checkSeals();
         roundFrames++;
@@ -30473,21 +32145,13 @@ class GameView extends View implements Choreographer.FrameCallback {
     }
 
     private static final class WeatherSystem {
-        private static final int PARTICLES_PER_LAYER = 150;
-        private static final int DEPTH_BANDS = 5;
-        private static final int BAND_SIZE = PARTICLES_PER_LAYER / DEPTH_BANDS;
-        private static final int STREAKS_PER_DROP_HEAVY = 3;
-        private static final float BOUNCE_DECAY_PER_FRAME = 0.90f;
+        private static final int OLD_DROP_BYTES = 300 * 36;
+        private static final int WITHOUT_DROPS = 0x100;
         private static final float LIGHTNING_DECAY_PER_SEC = 4.0f;
 
         private final Random random;
-        private final WeatherParticle[] frontParticles = new WeatherParticle[PARTICLES_PER_LAYER];
-        private final WeatherParticle[] backParticles = new WeatherParticle[PARTICLES_PER_LAYER];
-        private final float[] rainLines = new float[BAND_SIZE * STREAKS_PER_DROP_HEAVY * 4];
         private final List<LightningBolt> bolts = new ArrayList<>();
 
-        private final Paint rainPaint = new Paint();
-        private final Paint snowPaint = new Paint();
         private final LightningPaints paints = new LightningPaints();
         private final Paint stormVignettePaint = new Paint();
         private final Paint snowVignettePaint = new Paint();
@@ -30503,20 +32167,6 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         WeatherSystem(Random random) {
             this.random = random;
-            for (int i = 0; i < PARTICLES_PER_LAYER; i++) {
-                int band = i / BAND_SIZE;
-                float bandWidth = 0.5f / DEPTH_BANDS;
-                frontParticles[i] = new WeatherParticle(1.0f + (band + random.nextFloat()) * bandWidth,
-                        1.0f + (band + 0.5f) * bandWidth);
-                backParticles[i] = new WeatherParticle(0.5f + (band + random.nextFloat()) * bandWidth,
-                        0.5f + (band + 0.5f) * bandWidth);
-            }
-
-            rainPaint.setColor(Color.WHITE);
-            rainPaint.setAntiAlias(true);
-            snowPaint.setColor(Color.WHITE);
-            snowPaint.setAntiAlias(true);
-
             flashTintPaint.setColor(0xFFD6E0FF);
             flashTintPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.ADD));
         }
@@ -30528,12 +32178,6 @@ class GameView extends View implements Choreographer.FrameCallback {
 
             paints.unit = REFERENCE_SCALE * fx;
 
-            for (int i = 0; i < PARTICLES_PER_LAYER; i++) {
-                frontParticles[i].respawn(width, height, weatherType, fx, random);
-                frontParticles[i].y = random.nextFloat() * height;
-                backParticles[i].respawn(width, height, weatherType, fx, random);
-                backParticles[i].y = random.nextFloat() * height;
-            }
             bolts.clear();
 
             float radius = Math.max(1f, (float) Math.hypot(width, height) / 2f * 1.09f);
@@ -30552,13 +32196,9 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
 
         void save(DataOutputStream out) throws IOException {
-            out.writeInt(weatherType);
+            out.writeInt(weatherType | WITHOUT_DROPS);
             out.writeBoolean(heavyRain);
             out.writeFloat(lightningIntensity);
-            for (int i = 0; i < PARTICLES_PER_LAYER; i++) {
-                frontParticles[i].save(out);
-                backParticles[i].save(out);
-            }
         }
 
         void load(DataInputStream in) throws IOException {
@@ -30566,21 +32206,21 @@ class GameView extends View implements Choreographer.FrameCallback {
             boolean heavy = in.readBoolean();
             float intensity = in.readFloat();
             bolts.clear();
-            if (type != weatherType) return;
+            if ((type & WITHOUT_DROPS) == 0) {
+                int left = OLD_DROP_BYTES;
+                while (left > 0) {
+                    int skipped = in.skipBytes(left);
+                    if (skipped <= 0) return;
+                    left -= skipped;
+                }
+            }
+            if ((type & ~WITHOUT_DROPS) != weatherType) return;
             heavyRain = heavy;
             lightningIntensity = intensity;
-            for (int i = 0; i < PARTICLES_PER_LAYER; i++) {
-                frontParticles[i].load(in);
-                backParticles[i].load(in);
-            }
         }
 
         void setWeatherType(int type) {
             weatherType = type;
-            for (int i = 0; i < PARTICLES_PER_LAYER; i++) {
-                frontParticles[i].respawn(width, height, type, effectScale, random);
-                backParticles[i].respawn(width, height, type, effectScale, random);
-            }
         }
 
         private void addLightning() {
@@ -30620,16 +32260,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             addLightning();
         }
 
-        void update(float deltaTime, float windSpeed, Rect birdRect) {
-            float bounceDecay = (float) Math.pow(BOUNCE_DECAY_PER_FRAME, deltaTime * TARGET_FPS);
-            float backWind = windSpeed * 0.5f;
-            for (int i = 0; i < PARTICLES_PER_LAYER; i++) {
-                frontParticles[i].update(deltaTime, width, height, weatherType, windSpeed, birdRect, heavyRain,
-                        bounceDecay, effectScale, random);
-                backParticles[i].update(deltaTime, width, height, weatherType, backWind, birdRect, heavyRain,
-                        bounceDecay, effectScale, random);
-            }
-
+        void update(float deltaTime) {
             for (int i = bolts.size() - 1; i >= 0; i--) {
                 LightningBolt bolt = bolts.get(i);
                 bolt.update(deltaTime);
@@ -30663,56 +32294,12 @@ class GameView extends View implements Choreographer.FrameCallback {
             for (int i = 0; i < bolts.size(); i++) {
                 if (!bolts.get(i).isAimed) bolts.get(i).draw(canvas, paints, width, height);
             }
-            drawLayer(canvas, backParticles);
-        }
-
-        void drawFront(Canvas canvas) {
-            drawLayer(canvas, frontParticles);
-        }
-
-        private void drawLayer(Canvas canvas, WeatherParticle[] particles) {
-            if (weatherType == WEATHER_SNOW) {
-                for (int i = 0; i < PARTICLES_PER_LAYER; i++) {
-                    WeatherParticle p = particles[i];
-                    snowPaint.setAlpha((int) (visibility * Math.min(255, (int) (180 * p.z))));
-                    canvas.drawCircle(p.x, p.y, p.size, snowPaint);
-                }
-                return;
-            }
-
-            float riseFactor = heavyRain ? 1.5f : 1.0f;
-            for (int band = 0; band < DEPTH_BANDS; band++) {
-                int first = band * BAND_SIZE;
-                int count = 0;
-                for (int i = first; i < first + BAND_SIZE; i++) {
-                    WeatherParticle p = particles[i];
-                    float run = -20f * p.z * effectScale;
-                    float rise = p.length * riseFactor;
-                    count = addRainStreak(count, p.x, p.y, run, rise);
-                    if (heavyRain) {
-                        count = addRainStreak(count, p.x + 50 * effectScale, p.y + 50 * effectScale, run, rise);
-                        count = addRainStreak(count, p.x - 30 * effectScale, p.y - 70 * effectScale, run, rise);
-                    }
-                }
-                float bandDepth = particles[first].bandDepth;
-                rainPaint.setAlpha((int) (visibility * Math.min(255, (int) (160 * bandDepth))));
-                rainPaint.setStrokeWidth(2.5f * bandDepth * effectScale);
-                canvas.drawLines(rainLines, 0, count, rainPaint);
-            }
-        }
-
-        private int addRainStreak(int count, float x, float y, float run, float rise) {
-            rainLines[count] = x;
-            rainLines[count + 1] = y;
-            rainLines[count + 2] = x + run;
-            rainLines[count + 3] = y + rise;
-            return count + 4;
         }
 
         void drawLightingOverlay(Canvas canvas) {
             float overscan = Math.max(width, height) * 0.25f;
             stormVignettePaint.setAlpha((int) (255 * visibility));
-            snowVignettePaint.setAlpha((int) (255 * visibility));
+            snowVignettePaint.setAlpha((int) (140 * visibility));
             if (weatherType == WEATHER_STORM) {
                 canvas.drawRect(-overscan, -overscan, width + overscan, height + overscan, stormVignettePaint);
             } else if (weatherType == WEATHER_SNOW) {
@@ -30987,93 +32574,6 @@ class GameView extends View implements Choreographer.FrameCallback {
             return hitsGround > 0 ? hitsGround : height;
         }
     }
-
-    private static final class WeatherParticle {
-        float z;
-        final float bandDepth;
-        float x, y;
-        float ySpeed, size, length;
-        float offset;
-        float bounceX = 0, bounceY = 0;
-
-        WeatherParticle(float z, float bandDepth) {
-            this.z = z;
-            this.bandDepth = bandDepth;
-        }
-
-        void save(DataOutputStream out) throws IOException {
-            out.writeFloat(z);
-            out.writeFloat(x);
-            out.writeFloat(y);
-            out.writeFloat(ySpeed);
-            out.writeFloat(size);
-            out.writeFloat(length);
-            out.writeFloat(offset);
-            out.writeFloat(bounceX);
-            out.writeFloat(bounceY);
-        }
-
-        void load(DataInputStream in) throws IOException {
-            z = in.readFloat();
-            x = in.readFloat();
-            y = in.readFloat();
-            ySpeed = in.readFloat();
-            size = in.readFloat();
-            length = in.readFloat();
-            offset = in.readFloat();
-            bounceX = in.readFloat();
-            bounceY = in.readFloat();
-        }
-
-        void respawn(int screenWidth, int screenHeight, int weatherType, float fx, Random random) {
-            x = random.nextFloat() * screenWidth;
-            y = (-50 - random.nextFloat() * 50) * fx;
-            bounceX = 0;
-            bounceY = 0;
-            offset = random.nextFloat() * 100f;
-
-            if (weatherType == WEATHER_SNOW) {
-                size = (2f + random.nextFloat() * 4f) * z * fx;
-                ySpeed = (30f + random.nextFloat() * 40f) * z * fx;
-            } else {
-                size = (2.0f + random.nextFloat()) * z * fx;
-                length = (30f + random.nextFloat() * 40f) * z * fx;
-                ySpeed = (700f + random.nextFloat() * 300f) * z * fx;
-            }
-        }
-
-        void update(float deltaTime, int screenWidth, int screenHeight, int weatherType, float windSpeed, Rect birdRect,
-                boolean heavy, float bounceDecay, float fx, Random random) {
-            float speedMult = heavy ? 2.5f : 1.0f;
-            y += ySpeed * speedMult * deltaTime;
-            x += bounceX * deltaTime;
-            y += bounceY * deltaTime;
-            bounceX *= bounceDecay;
-            bounceY *= bounceDecay;
-
-            if (weatherType == WEATHER_SNOW) {
-                float drift = (float) Math.sin(y / fx * 0.01f + offset) * 50f * z * fx;
-                x += (windSpeed * 0.1f * z + drift) * deltaTime;
-                if (birdRect.contains((int) x, (int) y)) {
-                    float dx = x - birdRect.centerX();
-                    float dy = y - birdRect.centerY();
-                    float dist = (float) Math.sqrt(dx * dx + dy * dy);
-                    if (dist < 1) dist = 1;
-                    bounceX = (dx / dist) * 200f * fx;
-                    bounceY = -Math.abs(ySpeed) * 0.8f;
-                    x += (dx / dist) * 5f * fx;
-                    y += (dy / dist) * 5f * fx;
-                }
-            } else {
-                x -= windSpeed * z * deltaTime;
-            }
-
-            float sideMargin = 100 * fx;
-            if (y > screenHeight + length || x < -sideMargin || x > screenWidth + sideMargin) {
-                respawn(screenWidth, screenHeight, weatherType, fx, random);
-            }
-        }
-    }
 }
 
 final class Sounds {
@@ -31084,8 +32584,8 @@ final class Sounds {
             CONFETTI = 27, SPLASH = 28, BUBBLES = 29, TWINKLE = 30, BOOM = 31, WARP = 32, RUSTLE = 33, POPS = 34,
             GLASS = 35, WHOOM = 36, ZAP = 37, BLIPS = 38, WIND = 39, FREEZE = 40, SPLAT = 41, FEATHERS = 42, PUFF = 43,
             TINK = 44, SPARK = 45, DING = 46, BLOOP = 47, POP = 48, JET = 49, CRACKLE = 50, DRIP = 51, BLIP = 52,
-            NOTE = 53, PAINT = 58, THUD = 59, SAVE = 60, SWIRL = 61, SNOWFALL = 62;
-    static final int TOTAL = 63;
+            NOTE = 53, PAINT = 58, THUD = 59, SAVE = 60, SWIRL = 61, SNOWFALL = 62, BIG_WAVE = 63, DOLPHIN = 64;
+    static final int TOTAL = 65;
     private static final String[] RECIPES = {
         "t 620 500 0 .05 .5;n 2600 900 0 .018 .25",
         "s 1250 1150 0 .025 .28",
@@ -31165,7 +32665,11 @@ final class Sounds {
         "t 587 587 0 .08 .42;t 740 740 .08 .08 .42;t 880 880 .16 .26 .46",
         "s 500 1300 0 .14 .26;s 700 1700 .06 .16 .2",
         "b 1568 1568 0 1.1 .26;b 1318 1318 .2 1.1 .24;b 1046 1046 .42 1.2 .24;b 1760 "
-                + "1760 .7 1.2 .18;b 1318 1318 .95 1.4 .18;b 2093 2093 1.2 1.3 .1"
+                + "1760 .7 1.2 .18;b 1318 1318 .95 1.4 .18;b 2093 2093 1.2 1.3 .1",
+        "n 240 700 0 .7 .3;n 380 1300 .35 .9 .45;n 700 2600 .8 1.1 .5;t "
+                + "70 110 .5 1.1 .35;n 3600 1500 1.55 1.6 .5;n 900 260 1.6 1.7 "
+                + ".5;t 120 46 1.55 .7 .5;n 6500 4200 1.7 1.5 .16",
+        "s 1900 2900 0 .09 .26;s 2700 2100 .1 .1 .26;s 2300 3300 .22 .12 .24;n 1800 700 .3 .25 .2"
     };
     private static final int[] CRASHES = {FEATHERS, CONFETTI, COINS, OUT, SPLAT, TWINKLE, FIREWORK, BOOM, BUBBLES, WARP,
             COINS, SPLASH, RUSTLE, POPS, GLASS, WHOOM, ZAP, BLIPS, BLOOP, TWINKLE, WIND, FREEZE, SPLAT};
@@ -31405,7 +32909,7 @@ final class WeatherSoundPlayer implements Runnable {
     private static final float[] LOOP_SEC = {20f, 20f};
     private static final float[] RUMBLE_BELOW_HZ = {170f, 70f};
     private static final float[] LOUDNESS = {1.3f, 1f};
-    private static final float FADE_SEC = 2f, SKIPPED_SEC = 0.15f;
+    private static final float FADE_SEC = 2f, SKIPPED_SEC = 0.15f, RISE_PER_BLOCK = 0.012f, FALL_PER_BLOCK = 0.06f;
     private static final int RATE = 44100, BLOCK = 1024;
 
     private final Context context;
@@ -31416,6 +32920,8 @@ final class WeatherSoundPlayer implements Runnable {
     private float rain, storm;
     private boolean released;
     private Thread thread;
+    private int restarts;
+    private long startedAt, stoppedAt;
 
     WeatherSoundPlayer(Context context) {
         this.context = context.getApplicationContext() == null ? context : context.getApplicationContext();
@@ -31431,6 +32937,10 @@ final class WeatherSoundPlayer implements Runnable {
             this.storm = storm;
             if (released || thread == null && rain <= 0f && storm <= 0f) return;
             if (thread == null) {
+                long now = SystemClock.elapsedRealtime();
+                if (restarts > 8 || restarts > 0 && now - stoppedAt < 1500L * restarts) return;
+                restarts++;
+                startedAt = now;
                 thread = new Thread(this, "Weather sounds");
                 thread.start();
             }
@@ -31458,8 +32968,16 @@ final class WeatherSoundPlayer implements Runnable {
         } catch (RuntimeException ignored) {
         } finally {
             if (track != null) track.release();
-            for (MediaPlayer player : plainPlayers) {
-                if (player != null) player.release();
+            for (int i = 0; i < plainPlayers.length; i++) {
+                if (plainPlayers[i] == null) continue;
+                plainPlayers[i].release();
+                plainPlayers[i] = null;
+                isLoaded[i] = false;
+            }
+            synchronized (lock) {
+                thread = null;
+                stoppedAt = SystemClock.elapsedRealtime();
+                if (stoppedAt - startedAt > 20000L) restarts = 0;
             }
         }
     }
@@ -31499,6 +33017,7 @@ final class WeatherSoundPlayer implements Runnable {
             }
             for (int i = 0; i < 2; i++) {
                 if (wanted[i] > 0f && !isLoaded[i]) load(i);
+                wanted[i] = Math.max(shown[i] - FALL_PER_BLOCK, Math.min(shown[i] + RISE_PER_BLOCK, wanted[i]));
             }
             Arrays.fill(block, (short) 0);
             for (int i = 0; i < 2; i++) {
@@ -33161,6 +34680,40 @@ final class Challenges {
         return values;
     }
 
+    private static final Set<String> SCALED_IN_MATCHES = new HashSet<>(Arrays.asList(SettingsActivity.PREF_GAME_SPEED,
+                    SettingsActivity.PREF_GRAVITY, SettingsActivity.PREF_JUMP_STRENGTH, SettingsActivity.PREF_PIPE_GAP,
+                    SettingsActivity.PREF_PIPE_SPACING));
+
+    private static Object[][] matchTwistKeys(int twist) {
+        Map<String, ?> classic = SettingsActivity.classicRuleValues();
+        List<Object[]> keys = new ArrayList<>();
+        for (Object[] key : twistKeys(twist)) {
+            var name = (String) key[0];
+            Object value = key[1];
+            if (SCALED_IN_MATCHES.contains(name)) value = (Float) value * (Float) classic.get(name);
+            keys.add(new Object[] {name, value, key[2]});
+            if (name.equals(SettingsActivity.PREF_PIPE_MOVE_TIER_1_SCORE)) {
+                keys.add(new Object[] {SettingsActivity.PREF_MOVING_PIPES_ENABLED, true, true});
+            }
+        }
+        return keys.toArray(new Object[0][]);
+    }
+
+    static Map<String, Object> matchSettingsFor(int twist) {
+        Map<String, Object> values = new TreeMap<>();
+        for (Object[] key : matchTwistKeys(twist)) values.put((String) key[0], key[1]);
+        if (twist == STORM) values.put(SettingsActivity.PREF_SCREEN_SHAKE_ENABLED, true);
+        return values;
+    }
+
+    static int matchModeOf(int twist, Map<String, ?> prefs) {
+        if (twist > CLASSIC && twist < TWISTS.length) {
+            int mode = modeWithKeys(matchTwistKeys(twist), prefs);
+            if (mode != SettingsActivity.FAIR_NONE) return mode;
+        }
+        return modeOf(twist, prefs);
+    }
+
     static int modeOf(int twist, Map<String, ?> prefs) {
         if (twist == ANY) return SettingsActivity.fairPlayMode(prefs);
         if (twist == CLASSIC) {
@@ -33169,11 +34722,15 @@ final class Challenges {
                     : SettingsActivity.FAIR_NONE;
         }
         if (twist < 0 || twist >= TWISTS.length) return SettingsActivity.FAIR_NONE;
+        return modeWithKeys(TWISTS[twist], prefs);
+    }
+
+    private static int modeWithKeys(Object[][] twistKeys, Map<String, ?> prefs) {
         Map<String, Object> remaining = new TreeMap<>();
         for (var entry : prefs.entrySet()) {
             if (entry.getKey() != null) remaining.put(entry.getKey(), entry.getValue());
         }
-        for (Object[] key : TWISTS[twist]) {
+        for (Object[] key : twistKeys) {
             var name = (String) key[0];
             Object value = prefs.containsKey(name) ? prefs.get(name) : key[2];
             if (!SettingsActivity.samePref(value, key[1])) return SettingsActivity.FAIR_NONE;
@@ -33183,7 +34740,7 @@ final class Challenges {
         if (mode != SettingsActivity.FAIR_NONE) return mode;
         Map<String, ?> classic = SettingsActivity.classicRuleValues();
         boolean eased = false;
-        for (Object[] key : TWISTS[twist]) {
+        for (Object[] key : twistKeys) {
             var name = (String) key[0];
             if (!classic.containsKey(name)) continue;
             remaining.put(name, classic.get(name));
@@ -33212,9 +34769,11 @@ final class Challenges {
     }
 
     static int matchTwistOf(Map<String, ?> prefs) {
-        int known = twistOf(prefs);
-        if (known >= 0) return known;
-        for (int twist = TWIST_NAMES.length; twist < TWISTS.length; twist++) {
+        if (SettingsActivity.fairPlayMode(prefs) != SettingsActivity.FAIR_NONE) return ANY;
+        for (int twist = STORM; twist < TWISTS.length; twist++) {
+            if (modeWithKeys(matchTwistKeys(twist), prefs) != SettingsActivity.FAIR_NONE) return twist;
+        }
+        for (int twist = STORM; twist < TWISTS.length; twist++) {
             if (modeOf(twist, prefs) != SettingsActivity.FAIR_NONE) return twist;
         }
         return -1;
@@ -33298,7 +34857,9 @@ final class Shop {
     static final Drop[] DROPS = {
         new Drop("h_comet", "COMET161", 50, 161),
         new Drop("h_rocket", "ROCKET162", 75, 162),
-        new Drop("t_nova", "NOVA163", 1000, 163)
+        new Drop("t_nova", "NOVA163", 1000, 163),
+        new Drop("k_cloudtop", "CLOUD164", 20, 164),
+        new Drop("h_wave", "WAVE164", 100, 164)
     };
     static final Item ONLINE_PASS = new Item("x_online", "Online matches", 20, 0xFF3F9BFF, 0, 0);
     static final int VIP_PRICE = 20000;
@@ -33940,6 +35501,7 @@ final class Shop {
         new Item("h_first", "First flight cap", 0, 0xFFE8A062, 0, HatArt.FIRST_FLIGHT, EARN_FIRST, 100),
         new Item("h_comet", "Comet captain", 0, 0xFF6A4AC0, 0, HatArt.COMET, EARN_FIRST, 50),
         new Item("h_rocket", "Rocket ace", 0, 0xFFFF5046, 0, HatArt.ROCKET, EARN_FIRST, 75),
+        new Item("h_wave", "Wave rider", 0, 0xFF38B4E8, 0, HatArt.WAVE, EARN_FIRST, 100),
         new Item("h_bear", "Bear ears", 4500, 0xFFE8A062, 0, HatArt.BEAR_EARS),
         new Item("h_cone", "Traffic cone", 5000, 0xFFFF9A2A, 0, HatArt.TRAFFIC_CONE),
         new Item("h_sunflower", "Sunflower", 6500, 0xFFFCE36A, 0, HatArt.SUNFLOWER),
@@ -34177,7 +35739,26 @@ final class Shop {
         new Item("p_aurora", "Aurora", 39000, 0xFF50F0B0, 0, 80),
         new Item("p_jellyfish", "Jellyfish glow", 34000, 0xFFFF8CD8, 0, 81),
         new Item("p_beacon", "Lighthouse", 31000, 0xFFE04848, 0, 82),
-        new Item("p_station", "Space station", 37000, 0xFFE4E8F0, 0, 83)
+        new Item("p_station", "Space station", 37000, 0xFFE4E8F0, 0, 83),
+        new Item("p_alpine", "Mountain stone", 12500, 0xFFA8A4B4, 0, 84),
+        new Item("p_robot", "Robot sentry", 38000, 0xFF56606C, 0, 85),
+        new Item("p_core", "Power core", 42000, 0xFF5CFFD0, 0, 86),
+        new Item("p_wreck", "Rusted wreck", 16500, 0xFFB0704C, 0, 87),
+        new Item("p_skyline", "Glass tower", 26000, 0xFF98A8D0, 0, 88),
+        new Item("p_sunken", "Sunken stone", 14500, 0xFF5C9CA8, 0, 89),
+        new Item("p_mangrove", "Mangrove roots", 15500, 0xFF8C6C54, 0, 90),
+        new Item("p_lantern", "Woven lantern", 18500, 0xFF94345C, 0, 91),
+        new Item("p_glacier", "Glacier ice", 27500, 0xFFA8E4F4, 0, 92),
+        new Item("p_overgrown", "Overgrown concrete", 13500, 0xFF8CA880, 0, 93),
+        new Item("p_salt", "Salt crystal", 19500, 0xFFFFD0D8, 0, 94),
+        new Item("p_mast", "Ship mast", 17500, 0xFF946C4C, 0, 95),
+        new Item("p_storm", "Thundercloud", 36000, 0xFF7C64B4, 0, 96),
+        new Item("p_eclipse", "Eclipse", 40000, 0xFFE87C4C, 0, 97),
+        new Item("p_hedge", "Flower hedge", 12500, 0xFF6CBC5C, 0, 98),
+        new Item("p_willow", "Willow", 16000, 0xFFB4D470, 0, 99),
+        new Item("p_chalk", "Chalk cliff", 17000, 0xFFECECE0, 0, 100),
+        new Item("p_boathouse", "Boathouse", 18000, 0xFFD04C3C, 0, 101),
+        new Item("p_apple", "Apple tree", 14000, 0xFFE8403C, 0, 102)
     };
 
     private static final Item[] GROUNDS = {
@@ -34232,7 +35813,25 @@ final class Shop {
         new Item("l_quay", "Canal quay", 19000, 0xFFDCB4A0, 0, 48),
         new Item("l_floes", "Ice floes", 18500, 0xFFD4ECFC, 0, 49),
         new Item("l_cogs", "Cogwheels", 28000, 0xFFE0A854, 0, 50),
-        new Item("l_deck", "Station deck", 26500, 0xFF50E0FF, 0, 51)
+        new Item("l_deck", "Station deck", 26500, 0xFF50E0FF, 0, 51),
+        new Item("l_alpine", "Alpine meadow", 8500, 0xFF7CB878, 0, 52),
+        new Item("l_scrap", "Scrapyard", 21000, 0xFF8C7468, 0, 53),
+        new Item("l_factory", "Factory floor", 24000, 0xFFE0A030, 0, 54),
+        new Item("l_terrace", "Rooftop garden", 19000, 0xFFA4B0D4, 0, 55),
+        new Item("l_seafloor", "Sea floor", 12000, 0xFF4C94A4, 0, 56),
+        new Item("l_marsh", "Marsh roots", 9500, 0xFF5C8454, 0, 57),
+        new Item("l_dunes", "Moonlit dunes", 11500, 0xFF8C6CA4, 0, 58),
+        new Item("l_glacier", "Glacier", 16500, 0xFF8CD0E8, 0, 59),
+        new Item("l_wildgrass", "Wild street", 10500, 0xFF84CC60, 0, 60),
+        new Item("l_mirror", "Mirror salt", 18000, 0xFFFFC8D0, 0, 61),
+        new Item("l_driftwood", "Driftwood", 9000, 0xFF9C7858, 0, 62),
+        new Item("l_stormcloud", "Storm cloud", 22500, 0xFF7C64AC, 0, 63),
+        new Item("l_duskgrass", "Dusk meadow", 14000, 0xFFE8946C, 0, 64),
+        new Item("l_park", "Park path", 9000, 0xFFE0C898, 0, 65),
+        new Item("l_lilies", "Water lilies", 13000, 0xFF64B0B4, 0, 66),
+        new Item("l_poppy", "Poppy field", 12000, 0xFFF04C3C, 0, 67),
+        new Item("l_shore", "Pebble shore", 10500, 0xFF7C8CA4, 0, 68),
+        new Item("l_orchard", "Orchard grass", 11000, 0xFFB0D460, 0, 69)
     };
 
     private static final Item[] SCORES = {
@@ -34352,7 +35951,26 @@ final class Shop {
         new Item("k_orbit", "In orbit", 30000, 0xFF0C2450, 0, SkyArt.ORBIT),
         new Item("k_jellies", "Jellyfish sea", 27000, 0xFF0C6494, 0, SkyArt.JELLYFISH_SEA),
         new Item("k_meteors", "Meteor canyon", 26000, 0xFF402860, 0, SkyArt.METEOR_CANYON),
-        new Item("k_honey", "Honey meadow", 19000, 0xFFDCF0F0, 0, SkyArt.HONEY_MEADOW)
+        new Item("k_honey", "Honey meadow", 19000, 0xFFDCF0F0, 0, SkyArt.HONEY_MEADOW),
+        new Item("k_alpenglow", "Mountain sunset", 46000, 0xFFF8746C, 0, SkyArt.MOUNTAIN_SUNSET),
+        new Item("k_robots", "Robot ruins", 34000, 0xFF8C5040, 0, SkyArt.ROBOT_RUINS),
+        new Item("k_works", "Machine works", 31000, 0xFF1A4448, 0, SkyArt.MACHINE_WORKS),
+        new Item("k_giant", "Sleeping giant", 27000, 0xFFC0DCC8, 0, SkyArt.SLEEPING_GIANT),
+        new Item("k_cloudtop", "Cloudtop city", 48000, 0xFFE8A0B4, 0, SkyArt.CLOUDTOP_CITY),
+        new Item("k_sunken", "Sunken city", 33000, 0xFF2488B4, 0, SkyArt.SUNKEN_CITY),
+        new Item("k_mangrove", "Misty mangroves", 22000, 0xFFA8CCAC, 0, SkyArt.MISTY_MANGROVES),
+        new Item("k_oasis", "Starlit oasis", 36000, 0xFF40408C, 0, SkyArt.STARLIT_OASIS),
+        new Item("k_icecave", "Ice cavern", 39000, 0xFF7CC8DC, 0, SkyArt.ICE_CAVERN),
+        new Item("k_overgrown", "Overgrown city", 29000, 0xFF94D4DC, 0, SkyArt.OVERGROWN_CITY),
+        new Item("k_mirror", "Mirror flats", 31000, 0xFFD0A8D0, 0, SkyArt.MIRROR_FLATS),
+        new Item("k_shipwreck", "Shipwreck cove", 26000, 0xFF94B0AC, 0, SkyArt.SHIPWRECK_COVE),
+        new Item("k_thunder", "Thunderheads", 44000, 0xFF704488, 0, SkyArt.THUNDERHEADS),
+        new Item("k_eclipse", "Solar eclipse", 50000, 0xFF1C2450, 0, SkyArt.SOLAR_ECLIPSE),
+        new Item("k_park", "City park", 18000, 0xFF7CD4D4, 0, SkyArt.CITY_PARK),
+        new Item("k_willow", "Willow lake", 28000, 0xFFB4DCB0, 0, SkyArt.WILLOW_LAKE),
+        new Item("k_poppy", "Poppy cliffs", 30000, 0xFF80C8EC, 0, SkyArt.POPPY_CLIFFS),
+        new Item("k_fjord", "Quiet fjord", 34000, 0xFF7488BC, 0, SkyArt.QUIET_FJORD),
+        new Item("k_orchard", "Apple orchard", 25000, 0xFFF0C878, 0, SkyArt.APPLE_ORCHARD)
     };
 
     static final Item[] ITEMS = allShelves(NAMES, BANNERS, GLOWS, MOTIONS, BADGES, SKINS, HATS, TRAILS, CRASHES, FLAPS,
@@ -34484,6 +36102,10 @@ final class Shop {
 
     static boolean isNewestDrop(Item item) {
         return item.id.equals(DROPS[DROPS.length - 1].itemId);
+    }
+
+    static String wearLabel(Item item) {
+        return item.kind == TRAIL || item.kind == SKY ? "USE IT" : "WEAR IT";
     }
 
     private Shop() {
@@ -36474,6 +38096,7 @@ final class HatArt {
     static final int BALLOON = 81;
     static final int SNAIL = 82;
     static final int KETTLE = 83;
+    static final int WAVE = 84;
     static final int FRAMES = 32;
     static final int STANCES = 5;
     private static final float RATE = 11f;
@@ -36911,12 +38534,26 @@ final class HatArt {
             "oooTTTTTtto..",
             "..otTTTttto..",
             "...ooooooo..."
+        },
+        {
+            ".....ooooo....",
+            "...oowwwwwoo..",
+            "..owwccswwwwo.",
+            ".owwcssoowwwwo",
+            ".owcssSo.oowwo",
+            "owcssbSo...oo.",
+            "owssbbSo......",
+            "ocsbbBSSo.....",
+            "ocsbbBBSSo.oo.",
+            "osbbBBBBSSowwo",
+            "obbBBwBBBwSwco",
+            ".oooooooooooo."
         }
     };
     static final int[][] MORE_AT = {{4, -5}, {4, -7}, {4, -8}, {3, -9}, {4, -11}, {4, -10}, {4, -7}, {4, -7}, {4, -8},
             {3, -5}, {2, -4}, {2, -2}, {3, -7}, {3, -10}, {4, -10}, {4, -9}, {4, -7}, {4, -5}, {3, -3}, {3, -5},
             {3, -6}, {3, -5}, {2, -7}, {4, -9}, {4, -8}, {4, -6}, {4, -10}, {3, -6}, {3, -8}, {4, -8}, {2, -9},
-            {1, -13}, {2, -6}, {3, -6}, {3, -9}, {3, -13}, {3, -8}, {3, -7}};
+            {1, -13}, {2, -6}, {3, -6}, {3, -9}, {3, -13}, {3, -8}, {3, -7}, {3, -10}};
     private static final int[][] MOVES = {{SHADES, SHINE}, {RED_CAP, SHINE}, {BEANIE, SWAY, 4, 9}, {BOW, SWAY, 0, 6, 4},
             {FLOWER, SWAY, 0, 22, 5}, {HEADPHONES, EXTRA}, {SPROUT, SWAY, 0, 14, 3}, {CHEF_HAT, SWAY, 3, 8},
             {GRADUATION_CAP, EXTRA}, {ANTENNAE, SWAY, 0, 16, 2}, {CAT_EARS, EARS}, {CAPTAIN_HAT, SHINE},
@@ -36932,7 +38569,7 @@ final class HatArt {
             {RAINBOW, EXTRA}, {JELLY, EXTRA | LEAN}, {ICE, EXTRA | SHINE}, {CRYSTAL, SHINE | EXTRA},
             {PALM, SWAY | EXTRA, 4, 16, 5}, {TOASTER, EXTRA}, {BASKET, SWAY, 5, 11, 4}, {CLOCK, EXTRA},
             {COMET, EXTRA | LEAN}, {ROCKET, EXTRA | LEAN}, {WHALE, EXTRA}, {PLANET, EXTRA}, {SAILBOAT, EXTRA},
-            {BALLOON, EXTRA}, {SNAIL, SHINE}, {KETTLE, EXTRA}};
+            {BALLOON, EXTRA}, {SNAIL, SHINE}, {KETTLE, EXTRA}, {WAVE, EXTRA}};
     private static final int[][] PADS = {{HEADPHONES, 0, 0, 0, 0}, {CHEF_HAT, 0, 0, 0, 0}, {TEACUP, 0, 5, 0, 0},
             {PANCAKES, 0, 4, 0, 0}, {POPCORN, 1, 5, 1, 0}, {RAIN_CLOUD, 0, 0, 0, 1}, {GRADUATION_CAP, 1, 0, 1, 2},
             {FIRST_FLIGHT, 11, 1, 1, 3}, {MINER, 0, 2, 9, 2}, {HIVE, 4, 3, 4, 0}, {CABIN, 3, 7, 0, 0},
@@ -36940,7 +38577,7 @@ final class HatArt {
             {FEATHER, 7, 6, 0, 0}, {BANDANA, 8, 1, 0, 2}, {LIGHTHOUSE, 9, 1, 9, 0}, {WINDMILL, 3, 5, 3, 0},
             {VOLCANO, 3, 7, 3, 0}, {SHOWER, 2, 6, 2, 0}, {JELLY, 1, 1, 1, 6}, {ICE, 1, 2, 1, 0}, {CRYSTAL, 2, 5, 2, 0},
             {TOASTER, 0, 6, 0, 0}, {CLOCK, 1, 2, 1, 0}, {COMET, 9, 4, 4, 2}, {ROCKET, 6, 1, 0, 1}, {WHALE, 0, 7, 0, 0},
-            {PLANET, 3, 1, 3, 1}, {KETTLE, 1, 5, 3, 0}, {SAILBOAT, 1, 0, 1, 0}, {CROWN, 0, 0, 0, 0},
+            {PLANET, 3, 1, 3, 1}, {KETTLE, 1, 5, 3, 0}, {WAVE, 1, 2, 2, 0}, {SAILBOAT, 1, 0, 1, 0}, {CROWN, 0, 0, 0, 0},
             {TIARA, 0, 0, 0, 0}, {FROG_HAT, 0, 0, 0, 0}};
     private static final int[] STILL = {0, 0, 0, 0};
     private static final int[] TIGHT = {0, 0, 0, 0, 0};
@@ -37065,6 +38702,10 @@ final class HatArt {
 
     static boolean staysOn(int hat) {
         return hat < SkinArt.HAT_SNUG.length ? SkinArt.HAT_SNUG[hat] : hat == RACER || hat == BANDANA;
+    }
+
+    static boolean hasShow(int hat) {
+        return hat == ROCKET || hat == WAVE;
     }
 
     static boolean isFloating(int hat) {
@@ -37414,6 +39055,22 @@ final class HatArt {
             case BALLOON:
                 animateBalloon(frame, loop);
                 break;
+            case WAVE: {
+                int bob = Math.sin(turn * 2.0) > 0.0 ? 1 : 0;
+                for (int i = 0; i < 6; i++) {
+                    setPixel(8 + i, 8 - (i + 1) / 2 + bob, i == 0 || i == 5 ? 'o' : i == 3 ? 'w' : i < 3 ? 'y' : 'r');
+                    if (i > 0 && i < 5) setPixel(8 + i, 9 - (i + 1) / 2 + bob, 'o');
+                }
+                for (int i = 0; i < 4; i++) {
+                    float top = (frame / (float) FRAMES * 2f + i * 0.25f) % 1f;
+                    int x = 13 - Math.round(top * 1.4f) + i % 2;
+                    int y = 4 + Math.round(top * top * 6f);
+                    setPixelBehind(x, y, i % 2 == 0 ? 0xFFFFFFFF : 0xFF9CE8FF);
+                    setPixelBehind(3 + i * 2 - Math.round(top * 3f),
+                            Math.round(-2f * top * (2f - top)) + (i == 0 ? 1 : 0), 0xFFD8F8FF);
+                }
+                break;
+            }
             case KETTLE:
                 animateKettle(frame);
                 break;
@@ -38061,7 +39718,9 @@ final class PipeAndGroundArt {
             GIRAFFE = 49, ZEBRA = 50, RIND = 51, OPAL = 52, GEARS = 53, SWIRL = 54, FISHSKIN = 55, SPROUTS = 56,
             TOADSTOOL = 57, STRATA = 58, REEF = 59, FOLIAGE = 60, SPRINGS = 61, FLORAL = 62, FOLDS = 63, IGLOO = 64,
             TULIPS = 65, ROOF_TILES = 66, RIVETS = 67, PUFFS = 68, FACADE = 69, AURORA = 70, JELLY = 71, BEACON = 72,
-            STATION = 73;
+            STATION = 73, ALPINE = 74, ROBOT = 75, CORE = 76, WRECK = 77, SKYLINE = 78, SUNKEN = 79, MANGROVE = 80,
+            RUG = 81, GLACIER = 82, OVERGROWN = 83, SALT = 84, MAST = 85, STORM_CLOUD = 86, CORONA = 87, HEDGE = 88,
+            WILLOW = 89, CHALK = 90, BOATHOUSE = 91, APPLE = 92;
     private static final int[][] PIPES = {{PLAIN, 0xFF4A9CF0, 0, 0}, {PLAIN, 0xFFE8504A, 0, 0},
             {PLAIN, 0xFFA068E0, 0, 0}, {PLAIN, 0xFFF584B4, 0, 0}, {PLAIN, 0xFFF59A3C, 0, 0}, {PLAIN, 0xFF4A5078, 0, 0},
             {PLAIN, 0xFFDCE4EE, 0, 0}, {STEEL, 0xFF96A2B4, 0xFFE4ECF6, 0xFF5C6678}, {BRICK, 0xFFC4603C, 0xFFE8C8A8, 0},
@@ -38100,13 +39759,25 @@ final class PipeAndGroundArt {
             {RIVETS, 0xFFB87C50, 0xFF7C4C38, 0xFFF4CC94}, {PUFFS, 0xFF84C864, 0xFFFFFFFF, 0xFFFFE05C},
             {FACADE, 0xFFF0A070, 0xFFB04C48, 0xFF4C9484}, {AURORA, 0xFF102848, 0xFF50F0B0, 0xFF9C70F0},
             {JELLY, 0xFF2C4CA8, 0xFFFF8CD8, 0xFFB0F4FF}, {BEACON, 0xFFF8F8F4, 0xFFE04848, 0xFFFFEC90},
-            {STATION, 0xFFE4E8F0, 0xFF2C60B8, 0xFFFF6048}};
+            {STATION, 0xFFE4E8F0, 0xFF2C60B8, 0xFFFF6048}, {ALPINE, 0xFFA8A4B4, 0xFF7C788C, 0xFFF8FCFF},
+            {ROBOT, 0xFF56606C, 0xFF343C48, 0xFFFF5A3C}, {CORE, 0xFF405864, 0xFF5CFFD0, 0xFFE0FFF4},
+            {WRECK, 0xFFA8704C, 0xFF70483C, 0xFF6CA050}, {SKYLINE, 0xFF98A8D0, 0xFF34406C, 0xFFFFDC90},
+            {SUNKEN, 0xFF5C9CA8, 0xFF244C6C, 0xFFFF8C94}, {MANGROVE, 0xFF8C6C54, 0xFF4C3C38, 0xFF6CA864},
+            {RUG, 0xFF94345C, 0xFFE8803C, 0xFF3C5CA0}, {GLACIER, 0xFFA8E4F4, 0xFF3C84B8, 0xFFF0FFFF},
+            {OVERGROWN, 0xFFA8ACA0, 0xFF788480, 0xFF6CB458}, {SALT, 0xFFFFE8E8, 0xFFB08CC8, 0xFFFFC4D0},
+            {MAST, 0xFF946C4C, 0xFF5C4038, 0xFFD8B474}, {STORM_CLOUD, 0xFF54448C, 0xFF241E4C, 0xFF9474B4},
+            {CORONA, 0xFF141834, 0xFFE87C4C, 0xFFFFD8A0}, {HEDGE, 0xFF84CC68, 0xFF3C8C4C, 0xFFFF9CB4},
+            {WILLOW, 0xFFB4D470, 0xFF5C9C54, 0xFF7C6454}, {CHALK, 0xFFFFFFF4, 0xFFC4CCD4, 0xFFF04C3C},
+            {BOATHOUSE, 0xFFD04C3C, 0xFFA8382F, 0xFF3C6CA0}, {APPLE, 0xFF9C6C4C, 0xFF6C4838, 0xFFE8403C}};
     private static final int SPECKLE = 1, PLANKS = 2, BRICKS = 3, WATER = 4, MAGMA = 5, FLOWERS = 6, STARRY = 7,
             ROAD = 8, RIPPLE = 9, GRID = 10, SPECTRUM = 11, GILDED = 12, ICING = 13, CARPET = 14, RAILS = 15,
             PIANO = 16, POND = 17, PITCH = 18, RINK = 19, GEMS = 20, COMB = 21, MOSAIC = 22, CONVEYOR = 23, DANCE = 24,
             KOI = 25, CHIP = 26, LEAFY = 27, CHECKED = 28, PUZZLE = 29, RAKED = 30, STAGE = 31, FOSSIL = 32,
             CLOUDY = 33, BUBBLES = 34, BULBS = 35, SHELLS = 36, TERRACES = 37, TRIANGLES = 38, FLOWERBED = 39,
-            ROOF = 40, CORAL = 41, TOADSTOOLS = 42, QUAY = 43, FLOES = 44, COGS = 45, DECK = 46;
+            ROOF = 40, CORAL = 41, TOADSTOOLS = 42, QUAY = 43, FLOES = 44, COGS = 45, DECK = 46, SCRAP = 47,
+            FACTORY = 48, ROCKY = 49, TERRACE = 50, SEAFLOOR = 51, MARSH = 52, DUNES = 53, GLACIAL = 54, WILD = 55,
+            MIRROR = 56, DRIFTWOOD = 57, THUNDER_FLOOR = 58, DUSK = 59, PARKWAY = 60, LILIES = 61, POPPY = 62,
+            SHORE = 63, ORCHARD = 64;
     private static final int[][] LANDS = {
         {SPECKLE, 0xFFFFD87A, 0xFFE8923C, 0xFFF5B04A, 0xFF9A4E22, 0xFFA86A3C, 0xFFD8A878, 0xFFC08A5C},
         {SPECKLE, 0xFFFFFFFF, 0xFFDCEEFA, 0xFFF4FBFF, 0xFF8CB4D4, 0xFFA8C8E0, 0xFFD4E6F2, 0xFFFFFFFF},
@@ -38159,7 +39830,25 @@ final class PipeAndGroundArt {
         {QUAY, 0xFFFFECD8, 0xFFC89C88, 0xFFDCB4A0, 0xFF6C4C5C, 0xFF34305C, 0xFF44487C, 0xFFFFC890},
         {FLOES, 0xFFFFFFFF, 0xFFD4ECFC, 0xFFF4FCFF, 0xFF7CB0D8, 0xFF2C78A8, 0xFF3C94C0, 0xFFF0FAFF},
         {COGS, 0xFFFFE4A8, 0xFFB87C48, 0xFFD89C5C, 0xFF5C3C34, 0xFF38242C, 0xFF4C3438, 0xFFE0A854},
-        {DECK, 0xFFFFFFFF, 0xFFB4BCCC, 0xFFD4DCE8, 0xFF4C5468, 0xFF3C4458, 0xFF7C869C, 0xFF50E0FF}
+        {DECK, 0xFFFFFFFF, 0xFFB4BCCC, 0xFFD4DCE8, 0xFF4C5468, 0xFF3C4458, 0xFF7C869C, 0xFF50E0FF},
+        {ROCKY, 0xFFC8ECA8, 0xFF5C9C64, 0xFF7CB878, 0xFF34604C, 0xFF7C6C74, 0xFFA8949C, 0xFFB48CF0},
+        {SCRAP, 0xFFB08C74, 0xFF5C4C50, 0xFF74605C, 0xFF241C24, 0xFF2C242C, 0xFF443840, 0xFFFF5A3C},
+        {FACTORY, 0xFFFFE08C, 0xFF2A2830, 0xFFE8A830, 0xFF14181E, 0xFF1C262E, 0xFF344450, 0xFF5CFFD0},
+        {TERRACE, 0xFFF4F8FF, 0xFF8C9CC8, 0xFFB4C0E4, 0xFF4C5880, 0xFF5C6890, 0xFFA4B0D4, 0xFFFFB0C8},
+        {SEAFLOOR, 0xFFB4F0DC, 0xFF4CA4A8, 0xFF74C4B8, 0xFF1C5470, 0xFF2C6C88, 0xFF4C94A4, 0xFFFFC05C},
+        {MARSH, 0xFFC4DC9C, 0xFF5C8454, 0xFF7CA468, 0xFF2C4438, 0xFF3C4C3C, 0xFF54644C, 0xFFFFF0A0},
+        {DUNES, 0xFFF0C8C8, 0xFF8C6CA4, 0xFFA888B8, 0xFF3C3064, 0xFF54447C, 0xFF7C6498, 0xFFFFE0B0},
+        {GLACIAL, 0xFFFFFFFF, 0xFF8CD0E8, 0xFFBCECF8, 0xFF2C6CA0, 0xFF3C84B8, 0xFF7CC4E0, 0xFFFFFFFF},
+        {WILD, 0xFFD4F08C, 0xFF5CA850, 0xFF84CC60, 0xFF34603C, 0xFF5C5C44, 0xFF7C7058, 0xFFFFE070},
+        {MIRROR, 0xFFFFFFFF, 0xFFFFC8D0, 0xFFFFE4DC, 0xFF9C7CB4, 0xFFC898C0, 0xFF9C90D0, 0xFFFFFFFF},
+        {DRIFTWOOD, 0xFFF0DCB0, 0xFFB89468, 0xFFD0B080, 0xFF4C3834, 0xFF6C5044, 0xFF9C7858, 0xFFC8A868},
+        {THUNDER_FLOOR, 0xFFD8B8E8, 0xFF5C4C94, 0xFF7C64AC, 0xFF1C1844, 0xFF2C2458, 0xFF54448C, 0xFFE0D8FF},
+        {DUSK, 0xFFE8946C, 0xFF4C3858, 0xFF6C4C68, 0xFF1C1630, 0xFF2C2240, 0xFF34284C, 0xFFFFA060},
+        {PARKWAY, 0xFFD8F498, 0xFF6CB858, 0xFF94D46C, 0xFF6C8C50, 0xFFB89C70, 0xFFE0C898, 0xFFFFE05C},
+        {LILIES, 0xFFE0F8E0, 0xFF6CB4AC, 0xFF94D0C0, 0xFF3C747C, 0xFF4C9498, 0xFF64B0B4, 0xFFFF9CBC},
+        {POPPY, 0xFFE0F48C, 0xFF6CB454, 0xFF94D068, 0xFF3C7C40, 0xFF5CA44C, 0xFF7CC05C, 0xFFF04C3C},
+        {SHORE, 0xFFC8E090, 0xFF5C9858, 0xFF88BC6C, 0xFF3C4C64, 0xFF54687C, 0xFF7C8CA4, 0xFFDCE8F4},
+        {ORCHARD, 0xFFECF08C, 0xFF84B44C, 0xFFB0D460, 0xFF6C5034, 0xFF8C6440, 0xFFC09454, 0xFFE8403C}
     };
     private static final int FLAT = 0, FADE = 1, STRIPE = 2, WHEEL = 3, GLEAM = 4, TUBE = 5, SPOTTY = 6, MOLTEN = 7,
             COSMOS = 8, FROSTED = 9, FILL = 10, SPLIT = 11, BOARD = 12, SHEEN = 13, RISE = 14, CELLS = 15;
@@ -38210,7 +39899,10 @@ final class PipeAndGroundArt {
         return pattern >= CIRCUIT && pattern <= RAINBOW || pattern == AQUA || pattern == LAMP || pattern == CRYSTAL
                         || pattern >= BOBA && pattern != STUDS && pattern != DOMINO && pattern != BIRCH
                                 && pattern != CORN && pattern != WICKER && pattern < ROPE || pattern == OPAL
-                        || pattern >= GEARS && pattern <= SPROUTS || pattern >= FACADE
+                        || pattern >= GEARS && pattern <= SPROUTS
+                        || pattern >= FACADE && pattern != ALPINE && pattern != WRECK && pattern != SKYLINE
+                                && pattern != MANGROVE && pattern != OVERGROWN && pattern != HEDGE && pattern != CHALK
+                                && pattern != APPLE
                 ? (int) (time * 8f) % PHASES
                 : 0;
     }
@@ -38220,7 +39912,9 @@ final class PipeAndGroundArt {
         return pattern == WATER || pattern == MAGMA || pattern == SPECTRUM || pattern == GILDED || pattern == STARRY
                         || pattern == POND || pattern == GEMS || pattern == CONVEYOR || pattern == DANCE
                         || pattern == KOI || pattern == CHIP || pattern == STAGE || pattern == CLOUDY
-                        || pattern >= BUBBLES && pattern <= SHELLS || pattern >= QUAY
+                        || pattern >= BUBBLES && pattern <= SHELLS
+                        || pattern >= QUAY && pattern != ROCKY && pattern != TERRACE && pattern != WILD
+                                && pattern != DRIFTWOOD && pattern != PARKWAY && pattern != POPPY && pattern != ORCHARD
                 ? (int) (time * 6f) % PHASES
                 : 0;
     }
@@ -38247,6 +39941,27 @@ final class PipeAndGroundArt {
             }
         }
         return next - near < 1.15 ? -1 : cell;
+    }
+
+    private static int wrappedCell(int x, int y, int size, int across, int salt) {
+        double near = 1e9, next = 1e9;
+        int cell = 0;
+        for (int j = Math.floorDiv(y, size) - 1; j <= Math.floorDiv(y, size) + 1; j++) {
+            for (int i = Math.floorDiv(x, size) - 1; i <= Math.floorDiv(x, size) + 1; i++) {
+                int column = Math.floorMod(i, across);
+                double dx = x - i * size - SkinArt.noise(column, j + 9, salt) * size / 100.0;
+                double dy = y - j * size - SkinArt.noise(column, j + 9, salt + 1) * size / 100.0;
+                double far = Math.sqrt(dx * dx + dy * dy);
+                if (far < near) {
+                    next = near;
+                    near = far;
+                    cell = SkinArt.noise(column, j + 9, salt + 2);
+                } else if (far < next) {
+                    next = far;
+                }
+            }
+        }
+        return next - near < 1.1 ? -1 : cell;
     }
 
     private static int honeycombCell(int x, int y, int width, int height) {
@@ -39108,6 +40823,464 @@ final class PipeAndGroundArt {
                 }
                 break;
             }
+            case HEDGE: {
+                int leaf = SkinArt.noise(x / 2, y / 2, 1401);
+                int fine = SkinArt.noise(x, y, 1402);
+                if (lip) {
+                    color = y < 2 ? 0xFFC8F08C : leaf < 34 ? a : leaf > 76 ? b : 0xFF6CBC5C;
+                    if (y > 3 && y < 9 && (x + 3) % 7 < 2 && y % 5 < 3) color = c;
+                    break;
+                }
+                int v = (y - 12) % 40;
+                if (v < 3) {
+                    color = v == 0 ? 0xFFB8EC84 : 0xFF3C7C48;
+                    break;
+                }
+                color = leaf < 30 ? a : leaf > 74 ? b : 0xFF5CAC58;
+                if (fine < 10) color = 0xFFB4E47C;
+                for (int i = 0; i < 3; i++) {
+                    int flowerX = 4 + SkinArt.noise(i, (y - 12) / 40, 1403) % 18;
+                    int flowerY = 8 + i * 11;
+                    int far = Math.abs(x - flowerX) + Math.abs(v - flowerY);
+                    if (far == 0) return 0xFFFFE05C;
+                    if (far == 1) return i % 2 == 0 ? 0xFFFFFFFF : c;
+                }
+                break;
+            }
+            case WILLOW: {
+                if (lip) {
+                    color = y < 3 ? 0xFFE0F0A0 : (x + y) % 5 == 0 ? c : (x + y) % 5 < 3 ? a : 0xFF8CBC5C;
+                    break;
+                }
+                double sway = Math.sin(y * 0.09 + phase * Math.PI / 4.0) * 1.6;
+                int strand = Math.floorMod((int) Math.round(x + sway), 26);
+                int tone = SkinArt.noise(strand, 1, 1404);
+                int part = SkinArt.noise(strand / 2, (y + tone) / 26, 1405);
+                if (part < 24) color = (x + y / 3) % 6 == 0 ? 0xFF5C4C44 : c;
+                else if (tone < 36) color = (y + tone) % 5 < 3 ? a : 0xFFD8EC94;
+                else color = (y + tone) % 5 < 3 ? tone > 72 ? b : 0xFF88BC5C : a;
+                break;
+            }
+            case CHALK: {
+                if (lip) {
+                    color = y < 2 ? 0xFFD8F088 : y < 5 + SkinArt.noise(x / 2, 1, 1406) % 4 ? 0xFF84C45C : a;
+                    if (y > 0 && y < 6 && x % 8 > 1 && x % 8 < 5) {
+                        color = y == 3 && x % 8 == 3 ? 0xFF3C1C28 : y == 1 ? 0xFFFF7C5C : c;
+                    }
+                    break;
+                }
+                double flute = Math.sin(x * 0.9) + 0.6 * Math.sin(x * 2.1 + y * 0.05)
+                        + (SkinArt.noise(x / 2, y / 5, 1407) - 50) / 70.0;
+                color = flute > 1.3 ? b : flute > 0.55 ? 0xFFE4E8E4 : a;
+                int seam = Math.floorMod(y + (int) Math.round(Math.sin(x * 0.5) * 1.5), 29);
+                if (seam < 2 && SkinArt.noise(x / 3, y / 29, 1408) < 66) color = seam == 0 ? 0xFF6C7488 : 0xFF9CA4B4;
+                int tuft = (y - 12) / 52;
+                int v = (y - 12) % 52 - 30;
+                int side = tuft % 2 == 0 ? x : 25 - x;
+                if (v >= -1 && v < 4 && side < 8 - v * 2) return v == -1 ? 0xFFB8E070 : 0xFF6CB050;
+                if (v == -3 && side > 1 && side < 5 || v == -4 && side == 3) return c;
+                break;
+            }
+            case BOATHOUSE: {
+                if (lip) {
+                    color = y < 2 || y > 9 ? 0xFFFFFFFF : (x + y / 3) % 7 == 0 ? 0xFF3C3C50 : 0xFF54546C;
+                    break;
+                }
+                int v = (y - 12) % 58;
+                if (v < 2) {
+                    color = 0xFFFFFFFF;
+                    break;
+                }
+                if (v > 13 && v < 37 && x > 6 && x < 19) {
+                    if (v < 16 || v > 34 || x < 9 || x > 16 || v == 25 || x == 12) return 0xFFFFFFFF;
+                    return v > 31 ? c : (x + v) % 9 < 2 ? 0xFFFFF8DC : 0xFFFFD080;
+                }
+                if (v > 36 && v < 41 && x > 5 && x < 20) {
+                    return v == 40 ? 0xFF6C4438 : v == 37 ? (x % 3 == 0 ? 0xFFFFE05C : 0xFFFF9CB4) : 0xFF5CA458;
+                }
+                color = x % 5 == 0 ? b
+                        : SkinArt.noise(x / 5, y / 9, 1409) < 30 ? SkinArt.mixColors(a, 0xFFFFFFFF, 0.12f)
+                        : a;
+                break;
+            }
+            case APPLE: {
+                int bark = SkinArt.noise(x / 2, y / 6, 1410);
+                if (lip) {
+                    int leaf = SkinArt.noise(x / 2, y / 2, 1411);
+                    color = y < 2 ? 0xFFD0EC78 : leaf < 34 ? 0xFFA4D860 : leaf > 78 ? 0xFF4C8C48 : 0xFF74B450;
+                    if (y > 3 && y < 8 && (x + 2) % 9 < 3) color = y == 4 && (x + 2) % 9 == 0 ? 0xFFFFB090 : c;
+                    break;
+                }
+                color = x % 6 == (y / 9 + 2) % 6 ? b
+                        : bark < 26 ? SkinArt.mixColors(a, 0xFFFFE0B0, 0.24f)
+                        : bark > 80 ? b
+                        : a;
+                int part = (y - 12) / 34;
+                int v = (y - 12) % 34;
+                int side = part % 2 == 0 ? x : 25 - x;
+                double far = Math.hypot(side - 5, (v - 15) * 0.9);
+                double leafEdge = 8 + SkinArt.noise(side / 2, v / 2 + part * 9, 1412) % 4;
+                if (far < leafEdge) {
+                    int leaf = SkinArt.noise(x / 2, y / 2, 1413);
+                    color = leaf < 34 ? 0xFFA4D860 : leaf > 76 ? 0xFF4C8C48 : 0xFF74B450;
+                    int apple = part % 3 == 1 ? 0xFFFFC83C : c;
+                    if (Math.abs(side - 7) < 2 && Math.abs(v - 18) < 2) {
+                        return side == 6 && v == 17 ? 0xFFFFC0A0 : apple;
+                    }
+                    if (Math.abs(side - 2) < 2 && Math.abs(v - 11) < 2) {
+                        return side == 1 && v == 10 ? 0xFFFFC0A0 : apple;
+                    }
+                }
+                break;
+            }
+            case SKYLINE: {
+                if (lip) {
+                    color = y < 5 ? SkinArt.noise(x / 2, 1, 1201) < 58 ? 0xFF6CB878 : 0xFF3C8468
+                            : y < 7 ? 0xFFE4ECFC
+                            : a;
+                    break;
+                }
+                int v = (y - 12) % 9;
+                int floor = (y - 12) / 9;
+                int u = (x + 1) % 6;
+                int pane = (x + 1) / 6;
+                if (floor % 7 == 6) {
+                    color = v == 0 || v == 8 ? 0xFFDCE4F8 : v > 2 && v < 7 && x % 5 != 0 ? 0xFF6CB878 : a;
+                    break;
+                }
+                if (v == 0 || u == 0) {
+                    color = v == 0 ? SkinArt.mixColors(a, 0xFFFFFFFF, 0.3f) : a;
+                    break;
+                }
+                int roll = SkinArt.noise(pane, floor, 1202);
+                if (roll < 44) return v > 5 && roll % 3 == 0 ? 0xFFE8A85C : v == 1 ? 0xFFFFF4CC : c;
+                color = (x + y) % 11 < 3 ? SkinArt.mixColors(b, 0xFFB0D0FF, 0.55f) : b;
+                break;
+            }
+            case SUNKEN: {
+                if (lip) {
+                    color = y > 8 ? b : SkinArt.noise(x / 2, y / 2, 1203) < 26 ? 0xFF4CA880 : a;
+                    break;
+                }
+                int row = (y - 12) / 13, v = (y - 12) % 13;
+                boolean seam = v == 0 || (x + row % 2 * 7) % 14 == 0;
+                color = seam
+                        ? b
+                        : SkinArt.mixColors(a, 0xFF1C4C70, SkinArt.noise((x + row % 2 * 7) / 14, row, 1204) / 260f);
+                if (v == 1 && !seam) color = SkinArt.mixColors(color, 0xFFE0FFF0, 0.35f);
+                int part = (y - 12) / 44, deep = (y - 12) % 44;
+                int coralX = part % 2 == 0 ? 8 : 18;
+                int side = Math.abs(x - coralX), up = 26 - deep;
+                if (up >= 0 && up < 11
+                        && (side == 0 || side == 2 && up < 8 && up > 1 || side == 4 && up < 6 && up > 3
+                                || up == 2 && side < 4)) {
+                    return up > 8 || side == 4 && up == 5 ? 0xFFFFE0D8
+                            : part % 3 == 0 ? c
+                            : part % 3 == 1 ? 0xFFFFC05C
+                            : 0xFFC08CE8;
+                }
+                double weed = (part % 2 == 0 ? 18 : 8) + Math.sin(y * 0.2 + phase * Math.PI / 4.0) * 1.8;
+                if (deep < 34 && Math.abs(x - weed) < 1.0) color = 0xFF2C7C68;
+                else if (deep < 34 && y % 5 < 2 && Math.abs(x - weed) < 3.2) color = 0xFF5CC08C;
+                break;
+            }
+            case MANGROVE: {
+                double first = 12.5 + Math.sin(y * 0.075) * 7.0;
+                double second = 12.5 - Math.sin(y * 0.075 + 0.5) * 7.0;
+                double third = 12.5 + Math.sin(y * 0.05 + 2.2) * 8.5;
+                double near = Math.abs(x - first);
+                double next = Math.abs(x - second);
+                double last = Math.abs(x - third);
+                if (lip) {
+                    color = y < 4 + SkinArt.noise(x / 2, 1, 1205) % 4 ? SkinArt.noise(x, y, 1206) < 34 ? 0xFFB4DC7C : c
+                            : (x + y / 3) % 5 == 0 ? b
+                            : a;
+                    break;
+                }
+                if (near < 3.6) {
+                    color = near < 1.2 ? SkinArt.mixColors(a, 0xFFFFE8C0, 0.34f) : near > 2.8 ? 0xFF2C2C2C : a;
+                } else if (next < 3.2) {
+                    color = next < 1.0 ? SkinArt.mixColors(a, 0xFFFFE8C0, 0.2f)
+                            : next > 2.4 ? 0xFF2C2C2C
+                            : SkinArt.mixColors(a, b, 0.4f);
+                } else if (last < 2.4) {
+                    color = b;
+                } else {
+                    color = SkinArt.noise(x / 2, y / 3, 1207) < 20 ? 0xFF2C4C40 : 0xFF1C302C;
+                }
+                if (near < 3.6 && SkinArt.noise(x / 2, y / 3, 1208) < 24) color = c;
+                int part = (y - 12) / 52, v = (y - 12) % 52 - 24;
+                int cap = part % 2 == 0 ? 6 : 19;
+                if (v <= 0 && v > -4 && Math.abs(x - cap) < 4 + v / 2 + 1) {
+                    return v == -3 || (x + part) % 4 == 0 ? 0xFFFFF0D8 : 0xFFF0905C;
+                }
+                if (v > 0 && v < 4 && Math.abs(x - cap) < 1) return 0xFFF0E0C8;
+                break;
+            }
+            case RUG: {
+                if (lip) {
+                    color = y < 3 || y > 8 ? c : (x + (y - 3) / 2) % 4 < 2 ? b : 0xFFF4E4C8;
+                    break;
+                }
+                int v = (y - 12) % 56;
+                if (v < 3 || v > 25 && v < 29) {
+                    color = v == 1 || v == 27 ? c : 0xFF2C1C3C;
+                } else if (v < 26) {
+                    int off = Math.abs(x - 13) + Math.abs(v - 14);
+                    color = off < 3 ? 0xFFFFF0C8
+                            : off < 5 ? b
+                            : off < 8 ? 0xFFF4E4C8
+                            : off < 10 ? c
+                            : (x + v) % 4 == 0 ? SkinArt.mixColors(a, 0xFFFFFFFF, 0.22f)
+                            : a;
+                } else {
+                    int zig = Math.abs((x + 2) % 8 - 4);
+                    int band = (v - 29 + zig) / 4;
+                    color = band % 4 == 0 ? b : band % 4 == 1 ? 0xFFF4E4C8 : band % 4 == 2 ? c : a;
+                }
+                int lamp = (y - 12) % 112 - 84, side = Math.abs(x - 13);
+                if (lamp > -7 && lamp < 7) {
+                    int wide = lamp < -4 ? 1 : lamp < 4 ? 4 - Math.abs(lamp) / 3 : 2;
+                    if (side <= wide) {
+                        boolean strong = (phase + y / 112 * 3) % 8 < 5;
+                        return lamp < -3 || lamp > 4 || side == wide ? 0xFF5C3C2C : strong ? 0xFFFFF4B8 : 0xFFFFD070;
+                    }
+                    if (side < wide + 3) color = SkinArt.mixColors(color, 0xFFFFC860, 0.4f);
+                }
+                break;
+            }
+            case GLACIER: {
+                int cell = voronoiCell(x, lip ? y : y + 5, 8, 11, 1209);
+                color = cell < 0 ? c : SkinArt.mixColors(b, a, cell / 100f);
+                if (lip) {
+                    if (y < 4) color = 0xFFF8FFFF;
+                    break;
+                }
+                int bubble = SkinArt.noise(x, y, 1210);
+                if (bubble < 3) color = 0xFFE8FFFF;
+                if (cell > 62 && wrap(x * 2 + y - phase * 12, 96) < 7) return 0xFFFFFFFF;
+                if (cell >= 0 && cell < 16) {
+                    color = SkinArt.mixColors(color, 0xFF8CFFE0,
+                            0.35f + 0.25f * (float) Math.sin(phase * Math.PI / 4.0 + cell));
+                }
+                break;
+            }
+            case OVERGROWN: {
+                if (lip) {
+                    color = y < 5 + SkinArt.noise(x / 2, 3, 1211) % 3
+                            ? SkinArt.noise(x, y, 1212) < 36 ? 0xFFB4E474 : c
+                            : a;
+                    break;
+                }
+                int v = (y - 12) % 38, part = (y - 12) / 38;
+                int grain = SkinArt.noise(x / 2, y / 2, 1213);
+                color = grain < 16 ? b : grain > 88 ? 0xFFD8D8C8 : a;
+                if (v == 0) color = 0xFF5C6868;
+                else if (v == 1) color = 0xFFDCDCCC;
+                int hole = part % 2 == 0 ? 17 : 8;
+                double gap = Math.hypot(x - hole, (v - 19) * 0.7) + SkinArt.noise(x, y, 1214) / 70.0;
+                if (gap < 5.0) color = gap > 4.0 ? 0xFF5C6868 : (x + part) % 3 == 0 ? 0xFFB4643C : 0xFF2C383C;
+                for (int k = 0; k < 2; k++) {
+                    double vine = 13 + (k == 0 ? -5.5 : 6.0) + Math.sin(y * 0.09 + k * 2.1) * 3.6;
+                    int leaf = (int) Math.floor(y / 6.0);
+                    double tip = vine + (leaf % 2 == 0 ? 2.4 : -2.4);
+                    if (Math.abs(x - tip) + Math.abs(y % 6 - 2.5) < 2.4) color = (x + y) % 3 == 0 ? 0xFFB4E474 : c;
+                    else if (Math.abs(x - vine) < 0.8) color = 0xFF3C7440;
+                }
+                if (v == 30 && Math.abs(x - (part % 2 == 0 ? 7 : 19)) < 2) return 0xFFFFFFFF;
+                if (v == 31 && Math.abs(x - (part % 2 == 0 ? 7 : 19)) < 1) return 0xFFFFD84C;
+                break;
+            }
+            case SALT: {
+                if (lip) {
+                    color = y < 4 ? 0xFFFFFFFF : (x * 3 + y * 2) % 13 < 4 ? c : a;
+                    break;
+                }
+                int part = Math.floorDiv(y + Math.abs(x - 13) * 3 / 4, 17);
+                int v = Math.floorMod(y + Math.abs(x - 13) * 3 / 4, 17);
+                float down = v / 17f;
+                color = SkinArt.mixColors(part % 3 == 0 ? a : part % 3 == 1 ? c : 0xFFFFD8C0, b, down * down);
+                if (v == 0) color = 0xFFFFFFFF;
+                if (x == 13) color = SkinArt.mixColors(color, 0xFFFFFFFF, 0.4f);
+                if (wrap(x + y * 2 - phase * 18, 144) < 8) color = SkinArt.mixColors(color, 0xFFFFFFFF, 0.6f);
+                break;
+            }
+            case MAST: {
+                if (lip) {
+                    color = y < 3 || y > 8 ? 0xFFC89C54 : (x + phase / 8) % 6 == 3 && y > 4 && y < 7 ? 0xFF5C4030 : b;
+                    break;
+                }
+                int v = (y - 12) % 64;
+                color = (x + SkinArt.noise(x / 2, y / 24, 1215) % 2) % 6 == 0 ? b
+                        : SkinArt.noise(x / 2, y / 5, 1216) < 18 ? SkinArt.mixColors(a, 0xFFFFE0B0, 0.35f)
+                        : a;
+                if (v < 13) {
+                    color = (x + v * 2) % 6 < 2 ? 0xFF94703C : v % 4 == 0 ? 0xFF7C5C34 : c;
+                } else if (v > 25 && v < 46) {
+                    int wave = (int) Math.round(Math.sin(v * 0.45 + phase * Math.PI / 4.0) * 1.5);
+                    if (x > 4 + wave && x < 18 + wave - (v > 41 ? (v - 41) * 2 : 0)) {
+                        color = v % 7 < 3 ? 0xFFF4E8D0 : 0xFFC85C54;
+                    }
+                } else if (v == 55 && (x == 7 || x == 19)) {
+                    return 0xFFF0D8A0;
+                }
+                break;
+            }
+            case STORM_CLOUD: {
+                double roll = Math.sin(x * 0.42 + y * 0.09) + Math.sin(x * 0.21 - y * 0.16 + 1.4)
+                        + 0.6 * Math.sin(y * 0.31 + x * 0.1);
+                color = roll > 1.0 ? c : roll > 0.1 ? a : SkinArt.mixColors(a, b, 0.75f);
+                if (lip) {
+                    if (y < 4) color = SkinArt.mixColors(c, 0xFFFFFFFF, 0.35f);
+                    break;
+                }
+                int part = (y - 12) / 85, v = (y - 12) % 85;
+                int beat = (phase + part * 3) % 8;
+                double fromX = 13 + 6.5 * Math.sin(v / 8 * 2.4 + part);
+                double toX = 13 + 6.5 * Math.sin((v / 8 + 1) * 2.4 + part);
+                double fork = fromX + (toX - fromX) * (v % 8) / 8.0;
+                double off = Math.abs(x - fork);
+                if (beat < 3) {
+                    if (off < 1.2) return 0xFFFFFFFF;
+                    if (off < 2.5) return beat == 1 ? 0xFFE0D8FF : 0xFFB0A0FF;
+                    if (off < 6) color = SkinArt.mixColors(color, 0xFFC0B4FF, beat == 1 ? 0.5f : 0.28f);
+                } else if (off < 0.8) {
+                    color = SkinArt.mixColors(color, 0xFFB0A0FF, 0.35f);
+                }
+                break;
+            }
+            case CORONA: {
+                if (lip) {
+                    color = y == 5 || y == 6 ? (x + phase * 2) % 16 < 5 ? 0xFFFFFFFF : c
+                            : y < 4 ? SkinArt.mixColors(a, 0xFFFFC890, 0.4f)
+                            : a;
+                    break;
+                }
+                int part = (y - 12) / 46, v = (y - 12) % 46 - 23;
+                double far = Math.hypot(x - 12.5, v);
+                double turn = Math.atan2(v, x - 12.5);
+                double beam = 1 + 0.22 * Math.sin(turn * 6 + part + phase * Math.PI / 4.0)
+                        + 0.14 * Math.sin(turn * 11 - part);
+                if (far < 6.2) return 0xFF05060F;
+                if (far < 7.4) {
+                    return Math.abs(turn + 0.9) < 0.35 && (phase + part * 2) % 8 < 5 ? 0xFFFFFFFF : 0xFFFFE8C8;
+                }
+                double shine = Math.exp(-(far - 7.4) / (3.6 * beam));
+                color = SkinArt.mixColors(y / 46 % 2 == 0 ? a : SkinArt.mixColors(a, b, 0.12f),
+                        shine > 0.45 ? 0xFFFFDCB0 : b, (float) (Math.floor(shine * 7) / 7));
+                if (far > 14 && SkinArt.noise(x, y, 1217) < 5) {
+                    return SkinArt.noise(y, x, 1218) < 50 ? 0xFFFFFFFF : 0xFF8CA0E8;
+                }
+                break;
+            }
+            case ALPINE: {
+                if (lip) {
+                    int drip = 5 + SkinArt.noise(x / 2, 1, 951) % 4;
+                    color = y < drip ? c : y == drip ? 0xFFC4D4EC : a;
+                    break;
+                }
+                int row = y / 9;
+                int shift = row % 3 * 4 + SkinArt.noise(row, 2, 952) % 3;
+                boolean seam = y % 9 == 0 || (x + shift) % 11 == 0;
+                int tone = SkinArt.noise((x + shift) / 11, row, 953);
+                color = seam ? b : SkinArt.mixColors(a, tone > 60 ? 0xFFD8CCCC : 0xFF6C6884, tone % 40 / 100f);
+                if (y % 9 == 1 && tone > 55) color = c;
+                int patch = y / 27;
+                int flower = 6 + SkinArt.noise(patch, 3, 954) % 13;
+                int u = x - flower, v = y % 27 - 14;
+                if (v == 3 && Math.abs(u) < 4 || v == 2 && Math.abs(u) < 2) color = 0xFF5C9C64;
+                if (Math.abs(u) + Math.abs(v) == 1) return patch % 2 == 0 ? 0xFFB48CF0 : 0xFFFF9CB8;
+                if (u == 0 && v == 0) return 0xFFFFE45C;
+                break;
+            }
+            case ROBOT: {
+                if (lip) {
+                    if (y < 3 || y > 8) {
+                        color = x % 6 == 3 ? 0xFF98A4B0 : a;
+                        break;
+                    }
+                    int gaze = phase < 4 ? phase : 7 - phase;
+                    int far = Math.abs(x - 6 - gaze * 4);
+                    if (y < 5 || y > 6) return 0xFF120C10;
+                    return far < 2 ? 0xFFFFF0D8 : far < 4 ? c : far < 7 ? 0xFF9C2C20 : 0xFF3C1418;
+                }
+                int v = (y - 12) % 48;
+                if (v > 30 && v < 38) {
+                    color = (x + v) % 8 < 4 ? 0xFFE8A83C : 0xFF241C24;
+                    break;
+                }
+                if (v == 30 || v == 38 || v == 0) {
+                    color = b;
+                } else if (v == 1 || v == 39) {
+                    color = 0xFF8C98A4;
+                } else if (v > 5 && v < 25 && x > 6 && x < 19) {
+                    if (x == 7 || x == 18 || v == 6 || v == 24) {
+                        color = b;
+                    } else {
+                        int cable = x - 8;
+                        double bend = Math.sin(v * 0.45 + cable / 3) * 1.1;
+                        int strand = (int) Math.floor((cable + bend + 1) / 3.0);
+                        color = (cable + (int) Math.round(bend) + 30) % 3 == 0 ? 0xFF14101A
+                                : strand == 0 ? 0xFFB04838
+                                : strand == 1 ? 0xFF3C8CA0
+                                : strand == 2 ? 0xFFC89C3C
+                                : 0xFF5C6470;
+                        if (strand == 1 && wrap(v - phase * 3, 24) < 2) return 0xFFB0F4FF;
+                    }
+                } else if ((x == 4 || x == 21) && (v == 4 || v == 26 || v == 43)) {
+                    color = 0xFFB0BCC8;
+                }
+                if (v == 43 && x > 10 && x < 15) return phase % 4 < 2 ? c : 0xFF5C1C1C;
+                break;
+            }
+            case CORE: {
+                if (lip) {
+                    color = y == 5 || y == 6 ? (x + phase * 2) % 8 < 4 ? b : 0xFF1C5450 : y < 4 ? 0xFF88A8B4 : a;
+                    break;
+                }
+                int v = (y - 12) % 40;
+                if (v < 6) {
+                    color = v == 0 || v == 5 ? 0xFF283844 : x % 5 == 2 && v == 3 ? 0xFFC0D4DC : 0xFF5C7884;
+                    break;
+                }
+                if (x < 5 || x > 20) break;
+                if (x == 5 || x == 20) return 0xFF16262E;
+                double wave = 12.5 + Math.sin(y * 0.32 + phase * Math.PI / 4.0) * 3.6;
+                double other = 12.5 - Math.sin(y * 0.32 + phase * Math.PI / 4.0) * 3.6;
+                double near = Math.min(Math.abs(x - wave), Math.abs(x - other));
+                if (near < 0.9) return c;
+                if (near < 2.0) return b;
+                if (x == 7) return 0xFF4C8C90;
+                return SkinArt.mixColors(0xFF0C2A30, b, near < 3.4 ? 0.36f : 0.12f);
+            }
+            case WRECK: {
+                int v = lip ? y : (y - 12) % 34, plate = (y - 12) / 34;
+                int stain = SkinArt.noise(x / 3, y / 4, 961);
+                color = stain < 26 ? b : stain > 82 ? 0xFFC89060 : a;
+                if (lip) {
+                    if (y < 4 + SkinArt.noise(x / 2, 2, 962) % 3) {
+                        color = SkinArt.noise(x, y, 963) < 40 ? 0xFF4C8040 : c;
+                    }
+                    break;
+                }
+                if (v == 0) color = 0xFF4C3430;
+                else if (v == 1) color = 0xFFD8A478;
+                else if ((x == 4 || x == 21) && (v == 5 || v == 28)) color = 0xFFE0B890;
+                int holeX = plate % 2 == 0 ? 9 : 17;
+                double hole = Math.hypot(x - holeX, (v - 17) * 0.8) + SkinArt.noise(x, y, 964) / 90.0;
+                if (hole < 5.2) {
+                    color = hole > 4.2 ? 0xFF4C3430
+                            : (x - holeX + v / 5 + 20) % 4 == 0 ? 0xFF3C8CA0
+                            : (x - holeX + v / 7 + 21) % 5 == 0 ? 0xFFB04838
+                            : 0xFF1C161C;
+                }
+                double vine = 13 + 8 * Math.sin(y * 0.06 + 1.2);
+                if (Math.abs(x - vine) < 1.0) color = 0xFF4C8040;
+                int leaf = y / 7;
+                double at = 13 + 8 * Math.sin((leaf * 7 + 3) * 0.06 + 1.2) + (leaf % 2 == 0 ? 2.2 : -2.2);
+                if (Math.abs(x - at) + Math.abs(y % 7 - 3) < 2.2) color = (x + y) % 3 == 0 ? 0xFF8CC060 : c;
+                break;
+            }
             case STATION: {
                 if (lip) {
                     if (y == 6) return (x + phase) % 8 < 2 ? c : 0xFF5C6478;
@@ -39221,7 +41394,7 @@ final class PipeAndGroundArt {
                 return SkinArt.mixColors(SkinArt.rainbow((x + y) / 42f - phase / 8f), 0xFFFFFFFF, first ? 0f : 0.3f);
             }
             if (pattern == GILDED && ((x + y - phase * 21) % 168 + 168) % 168 < 6) return 0xFFFFFFFF;
-            if (pattern == FLOWERS && y > 2 && y < 6) {
+            if ((pattern == FLOWERS || pattern == ROCKY || pattern == WILD || pattern == POPPY) && y > 2 && y < 6) {
                 int u = x % 28 - 6, v = y - 4;
                 if (u == 0 && v == 0) return 0xFFFFE45C;
                 if (Math.abs(u) + Math.abs(v) == 1) return x / 28 % 2 == 0 ? style[7] : 0xFFFFFFFF;
@@ -39744,6 +41917,268 @@ final class PipeAndGroundArt {
                 }
                 return deep % 12 == 0 ? style[5] : dirt;
             }
+            case SCRAP: {
+                int n = SkinArt.noise(x / 2, deep / 2, 971);
+                for (int i = 0; i < 7; i++) {
+                    int centerX = i * 24 + SkinArt.noise(i, 1, 972) % 9 + 6;
+                    int centerY = 9 + SkinArt.noise(i, 2, 972) % 17;
+                    int u = wrap(x - centerX + 84, 168) - 84, v = deep - centerY;
+                    if (i % 3 == 0) {
+                        double far = Math.sqrt(u * u + v * v);
+                        double turn = Math.atan2(v, u);
+                        if (far < 6.5 + (Math.sin(turn * 8) > 0 ? 1.6 : 0) && far > 2.2) {
+                            return u + v < -3 ? 0xFFB89880 : u + v > 4 ? 0xFF4C3C40 : 0xFF846860;
+                        }
+                    } else if (i % 3 == 1) {
+                        if (Math.abs(u) < 7 && Math.abs(v) < 5) {
+                            if (v > -2 && v < 1 && Math.abs(u) < 5) {
+                                return Math.abs(u) > 1 && Math.abs(u) < 4 && (phase + i) % 8 < 5 ? accent : 0xFF120C10;
+                            }
+                            return u == -6 || v == -4 ? 0xFF8C98A4 : u > 4 ? 0xFF343C48 : 0xFF56606C;
+                        }
+                    } else if (Math.abs(v - Math.round(Math.sin(u * 0.4) * 2)) < 1 && Math.abs(u) < 11) {
+                        return i % 2 == 0 ? 0xFFB04838 : 0xFF3C8CA0;
+                    }
+                }
+                return n < 14 ? style[4] : n > 88 ? 0xFF74605C : n > 82 ? 0xFF8C5C48 : dirt;
+            }
+            case PARKWAY: {
+                if (deep < 9) {
+                    if (deep > 1 && (x + deep / 4 * 5) % 14 < 2 && deep % 4 < 2) {
+                        return x % 28 < 14 ? 0xFFFFFFFF : accent;
+                    }
+                    return SkinArt.noise(x / 2, deep / 2, 1421) < 36 ? 0xFF9CDC74 : 0xFF7CC860;
+                }
+                if (deep == 9 || deep == 10) return deep == 9 ? 0xFFF4E8C8 : 0xFFA88C68;
+                int u = wrap(x + (deep - 11) / 7 % 2 * 6, 12);
+                int v = (deep - 11) % 7;
+                if (u == 0 || v == 0) return 0xFFB89C70;
+                int stone = SkinArt.noise(wrap(x + (deep - 11) / 7 % 2 * 6, 168) / 12, (deep - 11) / 7, 1422);
+                return v == 1 ? 0xFFFFF4D4 : stone < 34 ? 0xFFE8D0A0 : stone > 74 ? 0xFFD4B888 : dirt;
+            }
+            case LILIES: {
+                for (int i = 0; i < 9; i++) {
+                    int centerX = i * 19 + SkinArt.noise(i, 1, 1423) % 7 + 4;
+                    int centerY = 5 + SkinArt.noise(i, 2, 1423) % 34;
+                    int u = wrap(x - centerX + 84, 168) - 84, v = deep - centerY;
+                    double far = Math.hypot(u, v * 1.7);
+                    if (i % 3 != 2 && far < 3.4 && v < 2) {
+                        return far < 1.3 ? 0xFFFFE070 : v < 0 ? 0xFFFFE4EC : i % 3 == 0 ? accent : 0xFFFFFFFF;
+                    }
+                    if (far < 8 && !(u > 1 && Math.abs(v) < u / 4)) {
+                        return far > 6.8 ? 0xFF3C7C5C : v < -1 ? 0xFF9CD078 : 0xFF6CB064;
+                    }
+                }
+                double ripple = Math.sin(x * Math.PI / 14.0 + deep * 0.5 + phase * Math.PI / 4.0)
+                        + Math.sin(x * Math.PI / 21.0 - deep * 0.7);
+                return ripple > 1.45 ? 0xFFD8F4EC : ripple < -1.3 ? 0xFF4C9498 : dirt;
+            }
+            case POPPY: {
+                int tone = SkinArt.noise(x / 2, deep / 2, 1424);
+                int color = tone < 32 ? 0xFF9CD068 : tone > 80 ? 0xFF4C9848 : dirt;
+                for (int i = 0; i < 21; i++) {
+                    int centerX = i * 8 + SkinArt.noise(i, 1, 1425) % 5;
+                    int centerY = 5 + SkinArt.noise(i, 2, 1425) % 36;
+                    int u = wrap(x - centerX + 84, 168) - 84, v = deep - centerY;
+                    if (i % 5 == 4) {
+                        if (Math.abs(u) + Math.abs(v) < 2) return u == 0 && v == 0 ? 0xFFFFE05C : 0xFFFFFFFF;
+                        continue;
+                    }
+                    if (u == 0 && v == 0) return 0xFF3C1C28;
+                    if (Math.abs(u) < 3 && v > -3 && v < 2 && Math.abs(u) + Math.abs(v) < 4) {
+                        return v == -2 ? 0xFFFF8060 : accent;
+                    }
+                    if (u == 0 && v > 0 && v < 5) color = 0xFF3C8444;
+                }
+                return color;
+            }
+            case SHORE: {
+                int cell = wrappedCell(x, deep, 12, 14, 1426);
+                if (cell < 0) return 0xFF3C5470;
+                int color = cell < 30 ? 0xFF8C9CB4 : cell < 62 ? 0xFF74849C : cell < 84 ? 0xFFA8B4C4 : 0xFFB09C94;
+                if (deep < 4) return SkinArt.noise(x / 2, deep, 1427) < 40 ? 0xFFA4D078 : 0xFF6CA860;
+                boolean wet = Math.sin(x * Math.PI / 42.0 + phase * Math.PI / 4.0) * 3 + deep > 34;
+                return wet ? SkinArt.mixColors(color, 0xFF2C6CA0, 0.45f)
+                        : cell % 7 == 0 && (x + deep) % 5 == 0 ? 0xFFDCE8F4
+                        : color;
+            }
+            case ORCHARD: {
+                for (int i = 0; i < 8; i++) {
+                    int centerX = i * 21 + SkinArt.noise(i, 1, 1428) % 10;
+                    int centerY = 7 + SkinArt.noise(i, 2, 1428) % 32;
+                    int u = wrap(x - centerX + 84, 168) - 84, v = deep - centerY;
+                    double far = Math.hypot(u, v);
+                    if (far < 3.4) {
+                        return u == -1 && v == -1 ? 0xFFFFD0B0
+                                : i % 3 == 2 ? 0xFFFFCC44
+                                : u + v > 2 ? 0xFFB02C30
+                                : accent;
+                    }
+                    if (v == -4 && u >= 0 && u < 3) return u == 0 ? 0xFF6C4838 : 0xFF6CB04C;
+                }
+                if (deep < 6 + SkinArt.noise(x / 2, 1, 1429) % 4) {
+                    return SkinArt.noise(x, deep, 1430) < 38 ? 0xFFB8DC68 : 0xFF84B84C;
+                }
+                int tone = SkinArt.noise(x / 3, deep / 3, 1431);
+                return tone < 14 ? 0xFFD8A858 : tone < 30 ? 0xFFA87848 : tone > 90 ? 0xFF7CA848 : dirt;
+            }
+            case TERRACE: {
+                int u = x % 42, v = deep % 21;
+                if (v == 0 || u == 0) return 0xFF4C5880;
+                if (v == 1 || u == 1) return 0xFFC8D4F0;
+                if (x / 42 % 2 == deep / 21 % 2) {
+                    if (u < 5 || u > 38 || v < 4 || v > 17) return 0xFF8894BC;
+                    int leaf = SkinArt.noise(u / 2, v / 2, 1231 + x / 42);
+                    return leaf < 34 ? 0xFF3C8468 : leaf < 74 ? 0xFF5CB078 : leaf > 94 ? accent : 0xFF8CD48C;
+                }
+                return u > 18 && u < 25 && v > 8 && v < 13 ? 0xFFFFDC90 : dirt;
+            }
+            case SEAFLOOR: {
+                for (int i = 0; i < 8; i++) {
+                    int centerX = i * 21 + SkinArt.noise(i, 1, 1232) % 9 + 5;
+                    int centerY = 8 + SkinArt.noise(i, 2, 1232) % 28;
+                    int u = wrap(x - centerX + 84, 168) - 84, v = deep - centerY;
+                    if (i % 3 == 0 && Math.abs(u) < 8 && Math.abs(v) < 5) {
+                        return v == -4 || u == -7 ? 0xFFA0D8D0
+                                : v == 4 || u == 7 ? 0xFF1C4C6C
+                                : u % 5 == 0 ? 0xFF2C6C84
+                                : 0xFF4C8C98;
+                    }
+                    double far = Math.hypot(u, v * 1.2);
+                    if (i % 3 == 1 && far < 4.5) {
+                        return far < 1.4 ? 0xFFFFF0E0
+                                : (int) (Math.atan2(v, u) * 5 + 20) % 2 == 0 ? 0xFFFFB4B0
+                                : 0xFFF08C94;
+                    }
+                    if (i % 3 == 2 && far < 2.6) return u + v < -1 ? 0xFFFFFFFF : 0xFFE0F0F8;
+                }
+                double light = Math.sin(x * Math.PI / 21.0 + deep * 0.3 + phase * Math.PI / 4.0)
+                        + Math.sin(x * Math.PI / 14.0 - deep * 0.45);
+                return light > 1.5 ? 0xFF7CC8C8 : SkinArt.noise(x / 2, deep, 1233) < 12 ? 0xFF5CA0AC : dirt;
+            }
+            case MARSH: {
+                double root = Math.sin(x * Math.PI / 28.0 + deep * 0.22) * 5 + Math.sin(x * Math.PI / 12.0) * 2;
+                int at = wrap((int) Math.round(deep + root), 15);
+                if (at < 2 && deep > 2) return at == 0 ? 0xFF8C6C50 : 0xFF5C4438;
+                for (int i = 0; i < 5; i++) {
+                    int u = Math.abs(wrap(x - i * 34 - 12 + 84, 168) - 84);
+                    int v = Math.abs(deep - 10 - i % 3 * 11);
+                    if (u < 12 - v * 3 && v < 4) return (x + phase * 2) % 12 < 3 && v < 2 ? 0xFFE8F4D8 : 0xFF6CA0A0;
+                }
+                return SkinArt.noise(x / 2, deep / 2, 1234) < 24 ? 0xFF3C4C3C
+                        : SkinArt.noise(x, deep, 1235) < 1 ? accent
+                        : dirt;
+            }
+            case DUNES: {
+                double wave = deep + 3.0 * Math.sin(x * Math.PI / 42.0) + 1.6 * Math.sin(x * Math.PI / 21.0 + 1);
+                int at = wrap((int) Math.round(wave), 9);
+                int color = SkinArt.mixColors(dirt, 0xFF2C2450, deep / 90f);
+                if (at == 0) return SkinArt.mixColors(color, 0xFFFFD8D8, 0.42f);
+                if (at > 5) return SkinArt.mixColors(color, 0xFF241C48, 0.24f);
+                return SkinArt.noise(x, deep, 1236) < 3 ? (x + phase) % 8 < 4 ? 0xFFFFFFFF : accent : color;
+            }
+            case GLACIAL: {
+                int cell = wrappedCell(x, deep, 14, 12, 1237);
+                if (cell < 0) return 0xFFD8FCFF;
+                int color = SkinArt.mixColors(0xFF1C5488, dirt, cell / 100f);
+                if (SkinArt.noise(x, deep, 1238) < 3) return 0xFFE8FFFF;
+                return cell > 70 && wrap(x + deep - phase * 21, 168) < 6 ? 0xFFFFFFFF : color;
+            }
+            case WILD: {
+                if (deep < 5 + SkinArt.noise(x / 2, 1, 1239) % 5) {
+                    return SkinArt.noise(x, deep, 1240) < 40 ? 0xFF8CCC5C : 0xFF4C9448;
+                }
+                int u = wrap(x + deep / 14 * 13, 28), v = deep % 14;
+                boolean paved = SkinArt.noise(wrap(x + deep / 14 * 13, 168) / 28, deep / 14, 1241) < 56;
+                if (paved && u > 1 && u < 26 && v > 1 && v < 12) {
+                    return v == 2 || u == 2 ? 0xFFC8CCC0 : (u * 3 + v * 7) % 41 < 2 ? 0xFF6C7874 : 0xFF98A098;
+                }
+                int bloom = SkinArt.noise(x / 3, deep / 3, 1242);
+                return bloom < 5 ? accent : SkinArt.noise(x / 2, deep / 2, 1243) < 26 ? 0xFF4C9448 : dirt;
+            }
+            case MIRROR: {
+                double shine = Math.sin(x * Math.PI / 42.0 + phase * Math.PI / 4.0) * 0.5 + 0.5;
+                int color = SkinArt.mixColors(SkinArt.mixColors(0xFFFFC8B8, dirt, Math.min(1f, deep / 24f)), 0xFF4C5CA8,
+                        Math.max(0f, deep - 20) / 40f);
+                int row = deep / 12;
+                int u = wrap(x + row % 2 * 14, 28);
+                int v = deep % 12;
+                int zig = Math.abs(u - 14);
+                if (v == Math.max(0, zig - 9) || u == 0 && v > 4) return 0xFFFFF4F0;
+                if (wrap(x * 2 + deep * 3 - phase * 42, 336) < 12) return SkinArt.mixColors(color, 0xFFFFFFFF, 0.55f);
+                return (deep + x / 5) % 9 == 0 ? SkinArt.mixColors(color, 0xFFFFFFFF, (float) shine * 0.35f) : color;
+            }
+            case DRIFTWOOD: {
+                int row = deep / 9, v = deep % 9, u = wrap(x + row * 31, 84);
+                if (v == 0) return 0xFF3C2C2C;
+                if (u == 0) return 0xFF4C3834;
+                if ((u == 3 || u == 80) && v == 4) return 0xFFD8C8A8;
+                int grain = SkinArt.noise(u / 6, row * 3 + v / 3, 1244);
+                int color = v == 1 ? 0xFFC8A884 : grain < 26 ? 0xFF7C5C48 : dirt;
+                if (SkinArt.noise(wrap(x + row * 31, 168) / 84, row, 1245) < 34 && u > 40 && u < 58) {
+                    int wrapX = (u - 40 + v) % 4;
+                    return wrapX < 1 ? 0xFF9C7C44 : accent;
+                }
+                return SkinArt.noise(x / 2, deep / 2, 1246) < 5 ? 0xFF5C9080 : color;
+            }
+            case THUNDER_FLOOR: {
+                int row = deep / 9;
+                double puff = Math.abs(Math.sin((x + row * 11) * Math.PI / 21.0)) * 5
+                        + Math.abs(Math.sin((x + row * 5) * Math.PI / 12.0)) * 2;
+                int v = deep % 9 + (int) Math.round(puff);
+                int front = v >= 9 ? row + 1 : row, inside = v >= 9 ? v - 9 : v;
+                int color = SkinArt.mixColors(dirt, 0xFF1C1844, Math.min(1f, front * 0.17f));
+                if (inside < 2) color = SkinArt.mixColors(color, 0xFFD8B8F0, 0.5f - front * 0.06f);
+                else if (inside > 5) color = SkinArt.mixColors(color, 0xFF1C1844, 0.32f);
+                int slot = phase < 4 ? 42 : 126, off = Math.abs(x - slot);
+                if (off >= 30 || phase % 4 > 1) return color;
+                double fromX = slot + 9 * Math.sin(deep / 7 * 2.1);
+                double toX = slot + 9 * Math.sin((deep / 7 + 1) * 2.1);
+                if (Math.abs(x - fromX - (toX - fromX) * (deep % 7) / 7.0) < 1.1 && deep < 36) return 0xFFFFFFFF;
+                return SkinArt.mixColors(color, 0xFFC8BCFF, (30 - off) / 30f * (phase % 4 == 0 ? 0.45f : 0.2f));
+            }
+            case DUSK: {
+                if (deep < 4 + SkinArt.noise(x / 2, 2, 1247) % 5) {
+                    return SkinArt.noise(x, deep, 1248) < 34 ? 0xFF7C5470 : 0xFF3C2C4C;
+                }
+                for (int i = 0; i < 7; i++) {
+                    int centerX = i * 24 + SkinArt.noise(i, 1, 1249) % 10 + 6;
+                    int centerY = 12 + SkinArt.noise(i, 2, 1249) % 24;
+                    int u = wrap(x - centerX + 84, 168) - 84, v = deep - centerY;
+                    double far = Math.hypot(u, v);
+                    boolean awake = (phase + i) % 8 < 5;
+                    if (far < 1.3) return awake ? 0xFFFFF8E0 : 0xFFFFD090;
+                    if (Math.min(Math.abs(u), Math.abs(v)) < 1 && far < 3.6) return awake ? 0xFFFFC888 : accent;
+                    if (far < 6.5) return SkinArt.mixColors(dirt, accent, (float) (6.5 - far) / 16f);
+                }
+                return SkinArt.noise(x / 2, deep / 2, 1250) < 18 ? 0xFF241C38 : dirt;
+            }
+            case ROCKY: {
+                int row = deep / 11;
+                int u = wrap(x + row * 9, 168) % 21;
+                int v = deep % 11;
+                int stone = wrap(x + row * 9, 168) / 21;
+                int tone = SkinArt.noise(stone, row, 981);
+                double far = Math.hypot((u - 10) / (8.4 + tone % 20 / 10.0), (v - 5) / 4.6);
+                if (far > 1) return SkinArt.noise(x, deep, 982) < 16 ? 0xFF8C7C68 : 0xFF6C5C5C;
+                int color = SkinArt.mixColors(dirt, tone > 50 ? 0xFFC8BCC0 : 0xFF847884, 0.55f);
+                return far > 0.8 && u + v > 15 ? SkinArt.mixColors(color, 0xFF3C3444, 0.35f)
+                        : u + v < 10 && far > 0.55 ? SkinArt.mixColors(color, 0xFFFFFFFF, 0.4f)
+                        : color;
+            }
+            case FACTORY: {
+                int u = x % 56, v = deep % 20;
+                if (deep > 17 && deep < 21) return (x - phase * 7 + 168) % 56 < 9 ? 0xFFFFFFFF : accent;
+                if (deep == 17 || deep == 21) return 0xFF0C141A;
+                if (u == 0) return 0xFF10181E;
+                if (u == 1) return 0xFF54687A;
+                if ((u == 5 || u == 51) && (v == 5 || v == 13)) return 0xFF88A0AC;
+                int plusX = u % 8, plusY = v % 8;
+                return plusX == 4 && plusY > 2 && plusY < 6 && (u / 8 + v / 8) % 2 == 0
+                                || plusY == 4 && plusX > 2 && plusX < 6 && (u / 8 + v / 8) % 2 == 1
+                        ? 0xFF54687A
+                        : dirt;
+            }
             case DECK: {
                 int u = x % 42, v = deep % 24;
                 if (u == 0 || v == 0) return 0xFF4C5468;
@@ -40198,6 +42633,153 @@ final class Sky {
                 .animated(8, 6)
                 .filledWith(SkyLife.POLLEN, 0xFFFFF0A0, 0xFFFFD040)
                 .matches("p_honey", "l_honey");
+        sky(SkyArt.MOUNTAIN_SUNSET)
+                .lightFrom(92, 110)
+                .throughTheDay()
+                .filledWith(SkyLife.BIRDS, 0xFF3C3450, 0xFF4C4060)
+                .matches("p_alpine", "l_alpine");
+        sky(SkyArt.ROBOT_RUINS).drawsSun(104, 118)
+                .animated(8, 4)
+                .noSnow()
+                .fewClouds()
+                .filledWith(SkyLife.DRONES, 0xFF5C5660, 0xFFFF5038)
+                .matches("p_robot", "l_scrap");
+        sky(SkyArt.MACHINE_WORKS)
+                .lightFrom(72, 92)
+                .animated(8, 6)
+                .noWeather()
+                .noClouds()
+                .filledWith(SkyLife.SPARKS, 0xFFFFF0B0, 0xFFFFA040)
+                .matches("p_core", "l_factory");
+        sky(SkyArt.CLOUDTOP_CITY)
+                .lightFrom(92, 110)
+                .throughTheDay()
+                .noWeather()
+                .fewClouds()
+                .filledWith(SkyLife.BIRDS, 0xFFE8ECFF, 0xFFC8D0EC)
+                .matches("p_skyline", "l_terrace");
+        sky(SkyArt.SUNKEN_CITY).lightFrom(46, 6)
+                .animated(8, 6)
+                .noWeather()
+                .noClouds()
+                .filledWith(SkyLife.BUBBLES, 0xFFE0FFF8, 0xFFFFFFFF)
+                .matches("p_sunken", "l_seafloor");
+        sky(SkyArt.MISTY_MANGROVES)
+                .drawsSun(83, 142)
+                .animated(8, 4)
+                .noSnow()
+                .fewClouds()
+                .filledWith(SkyLife.FIREFLIES, 0xFFFFF4B0, 0xFFD8F0A0)
+                .matches("p_mangrove", "l_marsh");
+        sky(SkyArt.STARLIT_OASIS)
+                .lightFrom(104, 30)
+                .animated(8, 5)
+                .noWeather()
+                .noClouds()
+                .filledWith(SkyLife.GLITTER, 0xFFFFFFFF, 0xFFA8B8FF)
+                .matches("p_lantern", "l_dunes");
+        sky(SkyArt.ICE_CAVERN).lightFrom(72, 120)
+                .animated(8, 5)
+                .noWeather()
+                .noClouds()
+                .filledWith(SkyLife.GLITTER, 0xFFF4FFFF, 0xFF8CE8FF)
+                .matches("p_glacier", "l_glacier");
+        sky(SkyArt.OVERGROWN_CITY)
+                .drawsSun(34, 60)
+                .animated(8, 5)
+                .noSnow()
+                .filledWith(SkyLife.POLLEN, 0xFFFFFCD8, 0xFFD8F0A0)
+                .matches("p_overgrown", "l_wildgrass");
+        sky(SkyArt.MIRROR_FLATS)
+                .drawsSun(84, 141)
+                .animated(8, 4)
+                .noWeather()
+                .noClouds()
+                .filledWith(SkyLife.PETALS, 0xFFFFE8F0, 0xFFFFC0D0)
+                .matches("p_salt", "l_mirror");
+        sky(SkyArt.SHIPWRECK_COVE)
+                .drawsSun(112, 128)
+                .animated(8, 5)
+                .noSnow()
+                .filledWith(SkyLife.BIRDS, 0xFFF8F4E8, 0xFFD0D4CC)
+                .matches("p_mast", "l_driftwood");
+        sky(SkyArt.THUNDERHEADS)
+                .lightFrom(72, 172)
+                .animated(8, 9, 18)
+                .noWeather()
+                .noClouds()
+                .filledWith(SkyLife.STARDUST, 0xFFE8E0FF, 0xFFB0A0FF)
+                .matches("p_storm", "l_stormcloud");
+        sky(SkyArt.SOLAR_ECLIPSE)
+                .drawsSun(72, 74)
+                .animated(8, 5)
+                .noWeather()
+                .noClouds()
+                .filledWith(SkyLife.FIREFLIES, 0xFFFFD8A0, 0xFFFFB070)
+                .matches("p_eclipse", "l_duskgrass");
+        sky(SkyArt.CITY_PARK).drawsSun(38, 66)
+                .animated(8, 5)
+                .filledWith(SkyLife.BIRDS, 0xFFFFFFFF, 0xFFE0F0EC)
+                .matches("p_hedge", "l_park");
+        sky(SkyArt.WILLOW_LAKE).drawsSun(104, 112)
+                .animated(8, 4)
+                .noSnow()
+                .fewClouds()
+                .filledWith(SkyLife.POLLEN, 0xFFFFFCE0, 0xFFFFD8E4)
+                .matches("p_willow", "l_lilies");
+        sky(SkyArt.POPPY_CLIFFS)
+                .drawsSun(30, 52)
+                .animated(8, 4)
+                .noSnow()
+                .filledWith(SkyLife.BUTTERFLIES, 0xFFFFFFFF, 0xFFFFE070)
+                .matches("p_chalk", "l_poppy");
+        sky(SkyArt.QUIET_FJORD).drawsSun(74, 126)
+                .animated(8, 5)
+                .fewClouds()
+                .filledWith(SkyLife.BIRDS, 0xFFF8F8FF, 0xFFD0D8EC)
+                .matches("p_boathouse", "l_shore");
+        sky(SkyArt.APPLE_ORCHARD)
+                .drawsSun(46, 116)
+                .animated(8, 4)
+                .noSnow()
+                .filledWith(SkyLife.POLLEN, 0xFFFFF4C0, 0xFFFFE8A0)
+                .matches("p_apple", "l_orchard");
+        sky(SkyArt.SLEEPING_GIANT)
+                .drawsSun(30, 44)
+                .animated(8, 2)
+                .filledWith(SkyLife.SEEDS, 0xFFFFFFFF, 0xFF9CB880)
+                .matches("p_wreck", "l_jungle");
+    }
+
+    static final float DAY_SEC = 150f;
+    private static final float[] DAY_PACE = {-0.10f, 0.192f, 0.222f, 0.245f, 0.285f, 0.345f, 0.50f, 0.745f, 0.90f,
+            1.192f, 1.222f};
+
+    boolean hasDayCycle;
+
+    private Sky throughTheDay() {
+        hasDayCycle = true;
+        phases = SkyArt.PHASES;
+        return this;
+    }
+
+    static float dayShare(double clock) {
+        return (float) (clock / DAY_SEC % 1.0);
+    }
+
+    static float dayProgress(float share) {
+        float at = Math.max(0f, Math.min(0.99999f, share)) * SkyArt.PHASES;
+        int i = (int) at;
+        float t = at - i;
+        float before = DAY_PACE[i];
+        float a = DAY_PACE[i + 1];
+        float b = DAY_PACE[i + 2];
+        float after = DAY_PACE[i + 3];
+        float in = (b - before) * 0.5f, out = (after - a) * 0.5f, step = b - a;
+        in = Math.min(in, step * 3f);
+        out = Math.min(out, step * 3f);
+        float value = a + step * t + (in - step) * t * (1f - t) * (1f - t) - (out - step) * t * t * (1f - t);
+        return value - (float) Math.floor(value);
     }
 
     float sunX, sunY;
@@ -40293,6 +42875,7 @@ final class Sky {
     }
 
     int phaseAt(float time) {
+        if (hasDayCycle) return (int) (time / 3f) % phases;
         int step = (int) (time * phasesPerSec) % (phases + pause);
         return step < 0 || step >= phases ? 0 : step;
     }
@@ -40301,7 +42884,7 @@ final class Sky {
 final class SkyLife {
     static final int GLITTER = 1, SAND = 2, SPORES = 3, SPRAY = 4, SEEDS = 5, LEAVES = 6, PETALS = 7, STARDUST = 8,
             STEAM = 9, BUTTERFLIES = 10, SPARKS = 11, PLANES = 12, EMBERS = 13, BIRDS = 14, BUBBLES = 15, METEORS = 16,
-            POLLEN = 17, FIREFLIES = 18;
+            POLLEN = 17, FIREFLIES = 18, DRONES = 19;
 
     private static final int CELL = 13, FRAMES = 4, SOFT_CELL = 24;
     private static final int GLOWS = 1, TWINKLES = 2, TURNS = 4, SOFT = 8;
@@ -40320,7 +42903,8 @@ final class SkyLife {
             {10, 0, 0f, -11f, 3f, 0.6f, 1.2f, 6f, 0.9f, 0}, {26, 10, -21f, -2f, 4f, 1.5f, 1.2f, 2f, 0.80f, 0},
             {9, 0, 0f, 0f, 0f, 0f, 1.8f, 0f, 1f, GLOWS},
             {28, 11, -3f, -6f, 6f, 0.9f, 1.5f, 3f, 0.95f, GLOWS | TWINKLES},
-            {22, 7, -1f, -2f, 11f, 0.8f, 1.5f, 2f, 1f, GLOWS | TWINKLES}};
+            {22, 7, -1f, -2f, 11f, 0.8f, 1.5f, 2f, 1f, GLOWS | TWINKLES},
+            {7, 2, 0f, -21f, 13f, 0.9f, 1.25f, 14f, 1f, GLOWS}};
 
     private static final String[][] SHAPES = {
         {},
@@ -40352,7 +42936,13 @@ final class SkyLife {
             "...........bb/.........bbb./.......bbbb../.....abbb..../...aaab....../.aaaa......../wwaa........./www........../ww..........."
         },
         {"a", "ab", ".a./aba/.a.", "ab"},
-        {".b./bab/.b.", ".b./bwb/.b.", "..b../.bab./bawab/.bab./..b..", ".b./bwb/.b."}
+        {".b./bab/.b.", ".b./bwb/.b.", "..b../.bab./bawab/.bab./..b..", ".b./bwb/.b."},
+        {
+            "ccccc.ccccc/..a.....a../.aaaaaaaaa./..aawbaaa../...aaaaa.../....a.a....",
+            ".ccc...ccc./..a.....a../.aaaaaaaaa./..aabbaaa../...aaaaa.../....a.a....",
+            "ccccc.ccccc/..a.....a../.aaaaaaaaa./..aawbaaa../...aaaaa.../....a.a....",
+            "..c.....c../..a.....a../.aaaaaaaaa./..aabbaaa../...aaaaa.../....a.a...."
+        }
     };
 
     private int kind, color, secondColor;
@@ -40430,6 +43020,7 @@ final class SkyLife {
         alpha *= Math.min(1f, (height - y) / (8f * pixel));
         if (alpha <= 0.02f) return;
         float size = pixel * habit[SIZE] * depth;
+        if (kind == DRONES) y = y * 0.55f + 0.06f * height;
         if ((flags & SOFT) != 0) {
             float grown = 1.6f - y / height;
             drawSoft(canvas, x, y, size * 9f * grown, alpha, paint);
@@ -40438,7 +43029,7 @@ final class SkyLife {
         if ((flags & GLOWS) != 0) drawSoft(canvas, x, y, size * 7f, alpha * 0.7f, glowPaint);
         int frame = (int) (clock * habit[FRAME_SPEED] * pace + id * 1.7f) % FRAMES;
         float turn = (flags & TURNS) == 0 ? 0f : 24f * (float) Math.sin(beat);
-        drawShape(canvas, x, y, size, frame, id % 2, alpha, turn);
+        drawShape(canvas, x, y, size, frame, kind == DRONES ? 0 : id % 2, alpha, turn);
     }
 
     private void drawMeteor(Canvas canvas, int id, float width, float height, float pixel) {
@@ -40620,7 +43211,26 @@ final class SkyArt {
     static final int JELLYFISH_SEA = 73;
     static final int METEOR_CANYON = 74;
     static final int HONEY_MEADOW = 75;
-    static final int COUNT = 76;
+    static final int MOUNTAIN_SUNSET = 76;
+    static final int ROBOT_RUINS = 77;
+    static final int MACHINE_WORKS = 78;
+    static final int SLEEPING_GIANT = 79;
+    static final int CLOUDTOP_CITY = 80;
+    static final int SUNKEN_CITY = 81;
+    static final int MISTY_MANGROVES = 82;
+    static final int STARLIT_OASIS = 83;
+    static final int ICE_CAVERN = 84;
+    static final int OVERGROWN_CITY = 85;
+    static final int MIRROR_FLATS = 86;
+    static final int SHIPWRECK_COVE = 87;
+    static final int THUNDERHEADS = 88;
+    static final int SOLAR_ECLIPSE = 89;
+    static final int CITY_PARK = 90;
+    static final int WILLOW_LAKE = 91;
+    static final int POPPY_CLIFFS = 92;
+    static final int QUIET_FJORD = 93;
+    static final int APPLE_ORCHARD = 94;
+    static final int COUNT = 95;
     private static final Bitmap[][] STRIPS = new Bitmap[COUNT][];
     private static final Bitmap[][] FAR = new Bitmap[COUNT][];
     private static final Bitmap[] NEAR = new Bitmap[COUNT];
@@ -40685,9 +43295,16 @@ final class SkyArt {
             }
             try {
                 int style = job % 1000 / PHASES, phase = job % PHASES;
-                if (job < 1000) farLayer(style, phase);
-                else if (job < 2000) nearLayer(style);
-                else horizonStrip(style, phase);
+                if (job >= 3000) {
+                    cyclePage(style, phase, CYCLE_SKY);
+                    cyclePage(style, phase, CYCLE_LAND);
+                } else if (job < 1000) {
+                    farLayer(style, phase);
+                } else if (job < 2000) {
+                    nearLayer(style);
+                } else {
+                    horizonStrip(style, phase);
+                }
             } catch (OutOfMemoryError | RuntimeException ignored) {
             }
             synchronized (ASKED) {
@@ -40751,6 +43368,12 @@ final class SkyArt {
             if (i != keep) release(i);
             STRIPS[i] = null;
         }
+        if (cycleStyle != keep) forgetCycle();
+    }
+
+    private static synchronized void forgetCycle() {
+        Arrays.fill(CYCLE_PAGES, null);
+        cycleStyle = -1;
     }
 
     static synchronized Bitmap farLayer(int style, int phase) {
@@ -40806,6 +43429,7 @@ final class SkyArt {
             layers = new int[LightScene.LAYERS][WIDE * TALL];
             pixels = layers[0];
             currentLayer = 0;
+            layeredStyle = style;
             paintFar(style, phase);
             currentLayer = 5;
             paintNear(style);
@@ -41248,8 +43872,15 @@ final class SkyArt {
         }
     }
 
+    private static int layeredStyle = -1;
+
+    private static boolean isSunSpot(int x, int y) {
+        Sky sky = Sky.of(layeredStyle);
+        return sky != null && sky.drawsSun && Math.abs(sky.sunX - x) < 4f && Math.abs(sky.sunY - y) < 4f;
+    }
+
     private static void glow(int centerX, int centerY, int radius, int color, float strength) {
-        if (currentLayer > 0) return;
+        if (currentLayer > 0 || layers != null && isSunSpot(centerX, centerY)) return;
         for (int y = -radius; y <= radius; y++) {
             for (int x = -radius; x <= radius; x++) {
                 float far = (float) Math.sqrt(x * x + y * y) / radius;
@@ -41941,20 +44572,27 @@ final class SkyArt {
         }
     }
 
+    private static final int[] DAY_PALM = {0xFF7C5038, 0xFFB07C50, 0xFF3C9C54, 0xFF2C7C48, 0xFF74CC64};
+    private static final int[] NIGHT_PALM = {0xFF3C2C48, 0xFF6C5068, 0xFF2C6C70, 0xFF1C4C5C, 0xFF6CB498};
+
     private static void drawPalm(int x, int base, int tall, int lean, int seed) {
+        drawPalm(x, base, tall, lean, DAY_PALM);
+    }
+
+    private static void drawPalm(int x, int base, int tall, int lean, int[] tones) {
         int topX = x, topY = base;
         for (int i = 0; i < tall; i++) {
             topX = x + (int) Math.round(lean * Math.pow(i / (double) tall, 1.7));
             topY = base - i;
-            fillBox(topX, topY, 2, 1, i % 4 == 0 ? 0xFF7C5038 : 0xFFB07C50);
+            fillBox(topX, topY, 2, 1, i % 4 == 0 ? tones[0] : tones[1]);
         }
         for (int k = 0; k < 7; k++) {
             double aim = Math.PI * (1.04 + k * 0.153);
             for (int i = 1; i < 15; i++) {
                 int px = topX + (int) Math.round(Math.cos(aim) * i);
                 int py = topY + (int) Math.round(Math.sin(aim) * i * 0.8 + i * i * 0.052);
-                fillBox(px, py, 1, 2 + (i < 9 ? 1 : 0), k % 2 == 0 ? 0xFF3C9C54 : 0xFF2C7C48);
-                setPixel(px, py, 0xFF74CC64);
+                fillBox(px, py, 1, 2 + (i < 9 ? 1 : 0), k % 2 == 0 ? tones[2] : tones[3]);
+                setPixel(px, py, tones[4]);
             }
         }
         fillBox(topX - 1, topY + 1, 2, 2, 0xFF8C5838);
@@ -42684,8 +45322,2337 @@ final class SkyArt {
         }
     }
 
+    private static void drawCableSag(int fromX, int fromY, int toX, int toY, int sag, int color) {
+        int steps = Math.max(1, Math.abs(toX - fromX));
+        for (int i = 0; i <= steps; i++) {
+            float t = i / (float) steps;
+            setPixel(fromX + Math.round((toX - fromX) * t),
+                    Math.round(fromY + (toY - fromY) * t + sag * 4f * t * (1f - t)), color);
+        }
+    }
+
+    private static void drawLimb(int fromX, int fromY, int toX, int toY, int thick, int light, int dark) {
+        int steps = Math.max(1, Math.max(Math.abs(toX - fromX), Math.abs(toY - fromY)));
+        for (int i = 0; i <= steps; i++) {
+            int x = fromX + Math.round((toX - fromX) * i / (float) steps);
+            int y = fromY + Math.round((toY - fromY) * i / (float) steps);
+            for (int k = 0; k < thick; k++) setPixel(x + k - thick / 2, y, k < Math.max(1, thick / 2) ? light : dark);
+        }
+    }
+
+    private static void drawBrokenTower(int x, int base, int wide, int tall, int seed, int wall, int edge, int hole,
+            int lamp, int phase) {
+        for (int i = 0; i < wide; i++) {
+            int bite = SkinArt.noise(i / 3, seed, 901) * tall / 420 + SkinArt.noise(i, seed, 902) % 3
+                    + (i > wide / 2 ? (i - wide / 2) * (seed % 3) / 2 : 0);
+            int top = base - tall + bite;
+            for (int y = top; y < base; y++) {
+                boolean rim = i == 0 || y < top + 1;
+                setPixel(x + i, y, rim ? edge : i > wide - 3 ? SkinArt.mixColors(wall, 0xFF08080C, 0.28f) : wall);
+            }
+            if (i % 4 == 1 && SkinArt.noise(i, seed, 903) < 55) {
+                for (int k = 1; k < 3 + SkinArt.noise(i, seed, 904) % 4; k++) setPixel(x + i, top - k, edge);
+            }
+        }
+        for (int row = 0; row < tall / 8; row++) {
+            for (int column = 0; column < (wide - 3) / 5; column++) {
+                int roll = SkinArt.noise(column + seed * 7, row, 905);
+                int left = x + 3 + column * 5, y = base - 7 - row * 8;
+                if (y < base - tall + tall / 4 + 3 || roll < 22) continue;
+                boolean lit = roll > 93 && (roll + phase + row) % 8 < 5;
+                fillBox(left, y, 3, 4, lit ? lamp : hole);
+            }
+        }
+    }
+
+    private static void drawMarchingRobot(int x, int base, int size, double stride, int body, int edge, int eye) {
+        int leg = size * 2 / 5;
+        int hip = base - leg - Math.abs((int) Math.round(Math.sin(stride) * 1.2));
+        int half = Math.max(2, size / 7);
+        for (int side = -1; side <= 1; side += 2) {
+            double swing = Math.sin(stride) * side;
+            int kneeX = x + (int) Math.round(swing * size * 0.12) + 1;
+            int kneeY = hip + leg / 2;
+            int footX = x + (int) Math.round(swing * size * 0.22);
+            int footY = base - (int) Math.round(Math.max(0, Math.cos(stride) * side) * size * 0.07);
+            drawLimb(x, hip, kneeX, kneeY, 2, body, body);
+            drawLimb(kneeX, kneeY, footX, footY, 2, body, body);
+            fillBox(footX - 1, footY, 4, 1, body);
+        }
+        int chest = hip - size * 7 / 20;
+        for (int y = chest; y < hip; y++) {
+            int wide = y < chest + size / 6 ? half + 1 : half;
+            for (int i = -wide; i <= wide; i++) setPixel(x + i, y, i == wide || y == chest ? edge : body);
+        }
+        for (int side = -1; side <= 1; side += 2) {
+            double swing = -Math.sin(stride) * side;
+            int hand = (int) Math.round(swing * size * 0.16);
+            drawLimb(x + side * (half + 1), chest + 1, x + side * (half + 1) + hand, hip + 1, 1, body, body);
+        }
+        int head = Math.max(3, size / 6);
+        fillBox(x - head / 2, chest - head - 1, head + 1, head, body);
+        fillBox(x - head / 2, chest - head - 1, head + 1, 1, edge);
+        fillBox(x - 1, chest - 1, 3, 1, body);
+        fillBox(x, chest - head / 2 - 1, head / 2 + 1, 1, eye);
+        setPixel(x - head / 2 + 1, chest - head - 2, edge);
+        setPixel(x - head / 2 + 1, chest - head - 3, edge);
+    }
+
+    private static void drawWalker(int x, int base, int phase, int body, int edge, int dark) {
+        int bob = (int) Math.round(Math.sin(phase * Math.PI / 4.0) * 1.4);
+        int hull = base - 92 + bob;
+        int[] feet = {-27, -8, 21, 33}, knees = {-22, -13, 17, 27};
+        for (int i = 0; i < 4; i++) {
+            int lift = Math.max(0, (int) Math.round(Math.sin(phase * Math.PI / 4.0 + i * Math.PI / 2.0) * 3.0));
+            int tone = i % 2 == 0 ? body : dark;
+            drawLimb(x + (i < 2 ? -8 : 8), hull + 17, x + knees[i], hull + 44, 4, i % 2 == 0 ? edge : body, tone);
+            drawLimb(x + knees[i], hull + 44, x + feet[i], base - lift, 3, i % 2 == 0 ? edge : body, tone);
+            drawDisc(x + knees[i], hull + 44, 3, tone);
+            fillBox(x + feet[i] - 4, base - lift - 2, 9, 3, tone);
+        }
+        for (int y = 0; y < 22; y++) {
+            int half = y < 4 ? 11 + y * 2 : y < 14 ? 19 : 19 - (y - 13) * 2;
+            for (int i = -half; i <= half; i++) {
+                setPixel(x + i, hull + y,
+                        y == 0 || i == -half ? edge : (i + 40) % 9 == 0 || y == 13 || i > half - 4 ? dark : body);
+            }
+        }
+        fillBox(x - 5, hull - 8, 12, 8, body);
+        fillBox(x - 5, hull - 8, 12, 1, edge);
+        fillBox(x + 9, hull - 17, 1, 17, dark);
+        fillBox(x + 12, hull - 11, 1, 12, dark);
+        setPixel(x + 9, hull - 18, phase % 4 < 2 ? 0xFFFF5A3C : dark);
+        fillBox(x - 17, hull + 7, 15, 4, 0xFF180C10);
+        int gaze = phase < 4 ? phase : 7 - phase;
+        fillBox(x - 16, hull + 8, 13, 2, 0xFF8C1C18);
+        fillBox(x - 16 + gaze * 3, hull + 8, 4, 2, 0xFFFF6A48);
+        setPixel(x - 15 + gaze * 3, hull + 8, 0xFFFFE8C8);
+    }
+
+    private static void drawScanBeam(int fromX, int fromY, int toX, int ground, int wide, int color) {
+        for (int y = fromY; y < ground; y++) {
+            float t = (y - fromY) / (float) (ground - fromY);
+            float middle = fromX + (toX - fromX) * t, half = 1f + wide * t;
+            for (int x = Math.round(middle - half); x <= Math.round(middle + half); x++) {
+                float inside = 1f - Math.abs(x - middle) / (half + 0.5f);
+                int step = ((x & 1) * 2 + (y & 1) * 3 & 3) * 25 + 12;
+                if (inside * (1.15f - t * 0.55f) * 100f > step) setPixel(x, y, color);
+            }
+        }
+    }
+
+    private static void paintRobotRuins(int phase) {
+        fillSky(0xFF171A28, 0xFF2A2A38, 0xFF4C3C40, 0xFF8C5040, 0xFFD87C48, 0xFFF0A860);
+        glow(104, 118, 54, 0xFFFFB070, 0.55f);
+        useLayer(1);
+        drawDisc(104, 118, 12, 0xFFFFC890);
+        for (int i = 0; i < 4; i++) {
+            int y = 1 + i * 3;
+            int half = (int) Math.round(Math.sqrt(Math.max(0, 144 - y * y)));
+            fillBox(104 - half, 118 + y, half * 2 + 1, 1, 0xFFE88C5C);
+        }
+        useLayer(2);
+        int far = 0xFF6C4844, farEdge = 0xFF9C6450, farHole = 0xFF8C5848;
+        for (int i = 0; i < 9; i++) {
+            int tall = 34 + SkinArt.noise(i, 1, 910) * 52 / 100;
+            drawBrokenTower(i * 16 + SkinArt.noise(i, 2, 910) % 5, 186, 10 + SkinArt.noise(i, 3, 910) % 6, tall, i, far,
+                    farEdge, farHole, 0xFFFFA05C, phase);
+        }
+        useLayer(3);
+        int sway = phase < 4 ? phase * 5 : (8 - phase) * 5;
+        drawScanBeam(46, 107, 2 + sway * 2, 190, 13, 0xFFE8583C);
+        drawWalker(56, 189, phase, 0xFF40343C, 0xFF7C5850, 0xFF2C242E);
+        drawBrokenTower(108, 190, 21, 78, 5, 0xFF443840, 0xFF80604F, 0xFF2A222A, 0xFFFF5A40, phase);
+        drawBrokenTower(134, 190, 16, 52, 7, 0xFF3C3038, 0xFF74564A, 0xFF261E26, 0xFFFF5A40, phase + 3);
+        fillBox(84, 154, 42, 4, 0xFF4C3C40);
+        fillBox(84, 154, 42, 1, 0xFF8C6858);
+        for (int i = 0; i < 7; i++) fillBox(83 - i, 154 + i, 2, 2, 0xFF4C3C40);
+        fillBox(98, 158, 5, 32, 0xFF3C3038);
+        drawCableSag(116, 116, 142, 142, 9, 0xFF241C24);
+        drawCableSag(142, 142, 178, 128, 12, 0xFF241C24);
+        useLayer(4);
+        for (int x = 0; x < WIDE; x++) {
+            int top = hillHeight(x, 187, 3, 4) + SkinArt.noise(x / 2, 3, 911) % 3;
+            for (int y = top; y < TALL; y++) setPixel(x, y, y < top + 1 ? 0xFF6C4C48 : 0xFF2C232B);
+        }
+        for (int i = 0; i < 4; i++) {
+            int x = wrap(i * 36 + 30 - phase * 9 / 2, WIDE);
+            drawMarchingRobot(x, 191, 27 + i % 2 * 3, -phase * Math.PI / 2.0 + i * Math.PI, 0xFF1C1820, 0xFF5C4448,
+                    phase % 8 == i * 2 ? 0xFFFFD0B0 : 0xFFFF4A34);
+        }
+        fillBox(0, 192, WIDE, TALL - 192, 0xFF241C24);
+    }
+
+    private static void drawFallenRobot(int x, int base) {
+        for (int y = -9; y <= 0; y++) {
+            int half = (int) Math.round(Math.sqrt(Math.max(0, 100 - y * y)) * 0.92);
+            for (int i = -half; i <= half; i++) {
+                setPixel(x + i, base + y,
+                        i < -half + 1 || y == -9 ? 0xFF8C98A4
+                                : i > half - 3 ? 0xFF343C48
+                                : SkinArt.noise((x + i) / 2, y + 20, 913) < 16 ? 0xFF7C4C3C
+                                : 0xFF56606C);
+            }
+        }
+        fillBox(x - 7, base - 5, 13, 3, 0xFF14141C);
+        fillBox(x - 6, base - 4, 3, 1, 0xFFFF5A3C);
+        fillBox(x + 2, base - 4, 3, 1, 0xFFFF5A3C);
+        fillBox(x + 6, base - 15, 1, 6, 0xFF56606C);
+        setPixel(x + 6, base - 16, 0xFFFF7A50);
+        drawCableSag(x + 9, base - 3, x + 19, base + 1, 3, 0xFFB04838);
+        drawCableSag(x + 9, base - 1, x + 16, base + 2, 2, 0xFF3C8CA0);
+    }
+
+    private static void paintRobotRuinsFront() {
+        for (int x = 0; x < WIDE; x++) {
+            int top = 197 - SkinArt.noise(x / 5, 1, 914) * 5 / 100 - SkinArt.noise(x / 2, 2, 914) % 2;
+            for (int y = top; y < TALL; y++) {
+                setPixel(x, y, y == top ? 0xFF6C5850 : SkinArt.noise(x / 3, y / 3, 915) < 24 ? 0xFF3C3238 : 0xFF1C161E);
+            }
+        }
+        drawFallenRobot(34, 198);
+        for (int i = 0; i < 3; i++) {
+            int x = 78 + i * 24;
+            for (int k = 0; k < 9 + i * 2; k++) fillBox(x + k, 197 - Math.min(k, 6 + i), 1, 6, 0xFF4C4048);
+            fillBox(x + 6, 197 - 6 - i, 4 + i * 2, 1, 0xFF8C7468);
+            drawLimb(x + 4, 195, x + 1 - i * 2, 184 - i * 2, 1, 0xFF7C5048, 0xFF7C5048);
+            drawLimb(x + 7, 193, x + 9 + i, 182, 1, 0xFF7C5048, 0xFF7C5048);
+        }
+    }
+
+    private static void drawUnfinishedRobot(int x, int top, boolean awake) {
+        fillBox(x + 2, top - 3, 1, 4, 0xFF6C8088);
+        setPixel(x + 2, top - 4, awake ? 0xFFFF5A3C : 0xFF9CB8C0);
+        fillBox(x - 4, top + 1, 9, 8, 0xFF4C6470);
+        fillBox(x - 4, top + 1, 9, 1, 0xFF9CB8C0);
+        fillBox(x + 4, top + 1, 1, 8, 0xFF2C3C48);
+        fillBox(x - 3, top + 4, 7, 2, 0xFF0C141C);
+        fillBox(x - 2, top + 4, 2, 1, awake ? 0xFFFF5A3C : 0xFF3C2428);
+        fillBox(x + 1, top + 4, 2, 1, awake ? 0xFFFF5A3C : 0xFF3C2428);
+        fillBox(x - 1, top + 9, 3, 2, 0xFF2C3C48);
+        fillBox(x - 6, top + 11, 13, 12, 0xFF405864);
+        fillBox(x - 6, top + 11, 13, 1, 0xFF88A8B4);
+        fillBox(x + 5, top + 11, 2, 12, 0xFF283844);
+        fillBox(x - 2, top + 15, 5, 4, 0xFF102028);
+        fillBox(x - 1, top + 16, 3, 2, awake ? 0xFF5CFFD0 : 0xFF1C4C48);
+        fillBox(x - 9, top + 12, 2, 14, 0xFF38505C);
+        fillBox(x + 8, top + 12, 2, 14, 0xFF2C404C);
+        fillBox(x - 4, top + 23, 3, 15, 0xFF38505C);
+        fillBox(x + 2, top + 23, 3, 15, 0xFF2C404C);
+        fillBox(x - 6, top + 37, 5, 2, 0xFF405864);
+        fillBox(x + 2, top + 37, 5, 2, 0xFF405864);
+    }
+
+    private static void paintMachineWorks(int phase) {
+        fillSky(0xFF060C14, 0xFF0A1822, 0xFF102A34, 0xFF1A4448, 0xFF286058);
+        glow(72, 92, 60, 0xFF50E0B8, 0.42f);
+        double turn = phase * Math.PI / 24.0;
+        for (int y = -40; y <= 40; y++) {
+            for (int x = -40; x <= 40; x++) {
+                double far = Math.sqrt(x * x + y * y);
+                if (far > 40) continue;
+                double blade = Math.sin((Math.atan2(y, x) + turn) * 6.0 + far * 0.03);
+                int color = far > 36 ? 0xFF16303A
+                        : far < 7 ? 0xFF1C3C44
+                        : blade > 0.05 ? 0xFF0C1E28
+                        : SkinArt.mixColors(0xFF8CFFE0, 0xFF1A5450, (float) Math.min(1.0, far / 44.0));
+                setPixel(72 + x, 92 + y, color);
+            }
+        }
+        useLayer(2);
+        for (int i = 0; i < 6; i++) {
+            int x = i * 24;
+            fillBox(x, 0, 5, 186, 0xFF12242E);
+            fillBox(x, 0, 1, 186, 0xFF2C4C54);
+            for (int y = 8; y < 180; y += 14) setPixel(x + 2, y, 0xFF3C6068);
+        }
+        for (int k = 0; k < 3; k++) {
+            int y = 22 + k * 11;
+            fillBox(0, y, WIDE, 4, k == 1 ? 0xFF24404A : 0xFF1A323C);
+            fillBox(0, y, WIDE, 1, 0xFF3C6470);
+            for (int x = 10 + k * 13; x < WIDE; x += 48) fillBox(x, y - 1, 4, 6, 0xFF4C6C74);
+            int puls = wrap(phase * 6 + k * 40, 48);
+            for (int x = puls; x < WIDE; x += 48) fillBox(x, y + 1, 5, 2, 0xFF5CFFD0);
+        }
+        useLayer(3);
+        fillBox(0, 119, WIDE, 7, 0xFF1C2E38);
+        fillBox(0, 119, WIDE, 2, 0xFF6C909C);
+        for (int x = 0; x < WIDE; x++) {
+            if (wrap(x + phase * 9 / 2, 9) < 2) fillBox(x, 121, 1, 4, 0xFF45606C);
+        }
+        fillBox(0, 125, WIDE, 1, 0xFF0C161C);
+        for (int i = 0; i < 4; i++) {
+            int x = wrap(i * 36 - phase * 9 / 2 + 10, WIDE);
+            drawUnfinishedRobot(x, 80, i == 1 || (phase + i * 3) % 8 == 0);
+        }
+        for (int i = 0; i < 3; i++) {
+            int x = 8 + i * 48;
+            int reach = (int) Math.round(Math.sin(phase * Math.PI / 4.0 + i * 2.1) * 5);
+            fillBox(x, 160, 12, 28, 0xFF3C4C54);
+            fillBox(x, 160, 12, 1, 0xFFF0B040);
+            drawLimb(x + 6, 160, x + 14, 148 + reach / 2, 4, 0xFFF0B040, 0xFFA8702C);
+            drawLimb(x + 14, 148 + reach / 2, x + 22 + reach, 136, 3, 0xFFF0B040, 0xFFA8702C);
+            drawDisc(x + 14, 148 + reach / 2, 3, 0xFF2C3840);
+            fillBox(x + 21 + reach, 132, 2, 4, 0xFFB8C8CC);
+            if ((phase + i * 3) % 4 < 2) {
+                drawDisc(x + 22 + reach, 130, 2, 0xFFFFF4C0);
+                for (int k = 0; k < 7; k++) {
+                    setPixel(x + 22 + reach + SkinArt.noise(k, phase, 921) % 13 - 6,
+                            130 + SkinArt.noise(k, phase, 922) % 13 - 3, k % 2 == 0 ? 0xFFFFC040 : 0xFFFFFFFF);
+                }
+            }
+        }
+        useLayer(4);
+        fillBox(0, 180, WIDE, TALL - 180, 0xFF16242C);
+        fillBox(0, 180, WIDE, 2, 0xFF6C8890);
+        for (int x = 0; x < WIDE; x++) {
+            int stripe = wrap(x + phase * 3 / 2, 12);
+            fillBox(x, 182, 1, 4, stripe < 6 ? 0xFFE0A030 : 0xFF241C20);
+        }
+        for (int i = 0; i < 6; i++) {
+            int x = i * 24 + 5;
+            fillBox(x, 189, 15, 8, 0xFF0C141A);
+            int wave = SkinArt.noise(i, phase, 923) % 5;
+            for (int k = 0; k < 13; k++) {
+                setPixel(x + 1 + k, 193 + (int) Math.round(Math.sin((k + phase * 2) * 0.9 + i) * (1 + wave % 2)),
+                        i % 3 == 1 ? 0xFFFF6A48 : 0xFF5CFFB0);
+            }
+        }
+    }
+
+    private static void paintMachineWorksFront() {
+        fillBox(0, 198, WIDE, TALL - 198, 0xFF0C1218);
+        for (int i = 0; i < 4; i++) {
+            int x = i * 36 + 4;
+            fillBox(x, 192, 17, 8, 0xFF20303A);
+            fillBox(x, 192, 17, 1, 0xFF5C7C84);
+            drawGear(x + 26, 199, 6, 8, i * 0.4, 0xFF4C626C, 0xFF24343E);
+            setPixel(x + 3, 195, 0xFFFF5A3C);
+            setPixel(x + 6, 195, 0xFF5CFFB0);
+        }
+    }
+
+    private static void paintSleepingGiant(int phase) {
+        fillSky(0xFF78B8D0, 0xFF98CCD0, 0xFFC0DCC8, 0xFFE4E8C4, 0xFFF4ECC8);
+        glow(30, 44, 44, 0xFFFFFCE0, 0.75f);
+        useLayer(1);
+        drawDisc(30, 44, 10, 0xFFFFFCE8);
+        useLayer(2);
+        drawHills(158, 13, 4, 0xFFB4D4BC, 0xFF9CC4B4);
+        drawHills(170, 9, 7, 0xFFA0C8AC, 0xFF88B4A0);
+        mistBand(150, 184, 0xFFE4F0DC, 0.6f, 3);
+        useLayer(3);
+        int metal = 0xFF8C8478, light = 0xFFB8AC94, dark = 0xFF645C5C, rust = 0xFFB0704C, moss = 0xFF6CA050;
+        int breath = phase < 4 ? 0 : 1;
+        for (int y = 0; y < 62; y++) {
+            int half = y < 8 ? 21 + y : y < 40 ? 29 : 29 - (y - 40) / 3;
+            for (int i = -half; i <= half; i++) {
+                int stain = SkinArt.noise((i + 60) / 4, y / 5, 931);
+                setPixel(84 + i, 130 + breath + y,
+                        i < -half + 2 || y < 1 ? light
+                                : i > half - 5 ? dark
+                                : (i + 60) % 15 == 0 || y % 20 == 12 ? 0xFF746A64
+                                : stain < 20 ? rust
+                                : stain > 86 ? moss
+                                : metal);
+            }
+        }
+        for (int y = 0; y < 34; y++) {
+            int half = y < 5 ? 14 + y : y > 28 ? 19 - (y - 28) : 19;
+            for (int i = -half; i <= half; i++) {
+                int stain = SkinArt.noise((i + 40) / 3, y / 4, 932);
+                setPixel(84 + i, 95 + breath + y,
+                        i < -half + 2 || y < 1 ? light : i > half - 4 ? dark : stain < 18 ? rust : metal);
+            }
+        }
+        int glowing = phase < 3 ? 0xFF3C6C74 : phase == 3 || phase == 6 ? 0xFF5CA8AC : 0xFF8CF0E8;
+        for (int side = -1; side <= 1; side += 2) {
+            drawDisc(84 + side * 8, 111 + breath, 5, 0xFF5C5458);
+            fillBox(84 + side * 8 - 3, 111 + breath, 7, 3, glowing);
+            fillBox(84 + side * 8 - 4, 107 + breath, 9, 3, dark);
+        }
+        fillBox(78, 122 + breath, 13, 1, 0xFF4C4448);
+        fillBox(76, 121 + breath, 2, 1, 0xFF4C4448);
+        fillBox(91, 121 + breath, 2, 1, 0xFF4C4448);
+        fillBox(74, 117 + breath, 4, 2, 0xFFC87C5C);
+        fillBox(91, 117 + breath, 4, 2, 0xFFC87C5C);
+        fillBox(84, 86 + breath, 2, 9, dark);
+        drawDisc(85, 85 + breath, 2, rust);
+        for (int side = -1; side <= 1; side += 2) {
+            drawDisc(84 + side * 33, 142 + breath, 9, side < 0 ? light : dark);
+            drawDisc(84 + side * 33, 143 + breath, 8, metal);
+            drawLimb(84 + side * 35, 150, 84 + side * 41, 188, 9, metal, dark);
+        }
+        for (int i = 0; i < 46; i++) {
+            int x = 66 + SkinArt.noise(i, 1, 933) * 37 / 100;
+            int y = 93 + breath + SkinArt.noise(i, 2, 933) % 7;
+            setPixel(x, y, i % 3 == 0 ? 0xFF8CC060 : moss);
+            setPixel(x + 1, y + 1, 0xFF4C8040);
+        }
+        int[] vines = {68, 74, 97, 101, 58, 109};
+        for (int i = 0; i < vines.length; i++) {
+            int top = i < 4 ? 97 : 133;
+            int length = 24 + SkinArt.noise(i, 5, 934) * 22 / 100;
+            for (int k = 0; k < length; k++) {
+                int x = vines[i] + (int) Math.round(Math.sin(k * 0.28 + i + phase * Math.PI / 4.0) * (1 + k / 22));
+                setPixel(x, top + breath + k, 0xFF4C8040);
+                if (k % 5 == 2) setPixel(x + (k % 2 == 0 ? 1 : -1), top + breath + k, 0xFF8CC060);
+                if (k % 13 == 9) setPixel(x, top + breath + k, i % 2 == 0 ? 0xFFFFB4D0 : 0xFFFFF0A0);
+            }
+        }
+        for (int i = 0; i < 6; i++) {
+            drawRoundTree(i * 25 + 3 + (i > 2 ? 9 : 0), 190, 9 + SkinArt.noise(i, 6, 935) % 4, i, 0xFFA0CC70,
+                    0xFF70A858, 0xFF4C8450, 0xFF6C5040);
+        }
+        useLayer(4);
+        drawHills(186, 5, 8, 0xFF98C864, 0xFF5C9850);
+        for (int i = 0; i < 26; i++) {
+            int x = i * 144 / 26 + SkinArt.noise(i, 7, 936) % 4;
+            int y = 191 + SkinArt.noise(i, 8, 936) % 7;
+            setPixel(x, y, i % 3 == 0 ? 0xFFFFFFFF : i % 3 == 1 ? 0xFFFFD85C : 0xFFFF9CB8);
+            setPixel(x, y + 1, 0xFF3C7440);
+        }
+    }
+
+    private static void paintSleepingGiantFront() {
+        for (int x = 0; x < WIDE; x++) {
+            int top = 199 - SkinArt.noise(x, 1, 937) * 6 / 100;
+            for (int y = top; y < TALL; y++) setPixel(x, y, y < top + 2 ? 0xFF6CA84C : 0xFF3C7440);
+        }
+        for (int k = 0; k < 2; k++) {
+            int x = 24 + k * 78;
+            for (int finger = 0; finger < 4; finger++) {
+                fillBox(x + finger * 5, 188 - (finger == 1 || finger == 2 ? 3 : 0), 4, 12, 0xFF8C8478);
+                fillBox(x + finger * 5, 188 - (finger == 1 || finger == 2 ? 3 : 0), 4, 1, 0xFFB8AC94);
+                fillBox(x + finger * 5 + 3, 189, 1, 11, 0xFF645C5C);
+                fillBox(x + finger * 5, 193, 4, 1, 0xFF645C5C);
+            }
+            fillBox(x, 197, 6, 2, 0xFF6CA050);
+        }
+    }
+
+    private static final int[][] EVENING_SKY = {{0xFF4C94DC, 0xFF8CBCE0, 0xFFF0DCB4, 0xFFFFC878},
+            {0xFF4C74C4, 0xFFAC9CC4, 0xFFFFBE88, 0xFFFF9C4C}, {0xFF38409C, 0xFF9C549C, 0xFFFA7468, 0xFFFFA848},
+            {0xFF221C60, 0xFF6C3088, 0xFFD84C80, 0xFFFF845C}, {0xFF0E103C, 0xFF2A2262, 0xFF6C3A80, 0xFFBC5C80},
+            {0xFF050922, 0xFF0B173E, 0xFF182C5C, 0xFF2C4A7A}, {0xFF2A3A80, 0xFF7A6AAC, 0xFFF298A0, 0xFFFFD098},
+            {0xFF4890DC, 0xFF80BCEA, 0xFFC4E4F2, 0xFFFFF0CC}};
+    private static final int[] PEAK_LIGHT = {0xFFFFF0D4, 0xFFFFD4A0, 0xFFFF9C7C, 0xFFE87094, 0xFF8868A8, 0xFF5874AC,
+            0xFFFFBCB4, 0xFFFFFFFF};
+    private static final int[] PEAK_SHADE = {0xFF7C8CBC, 0xFF7C74A8, 0xFF6A488C, 0xFF483278, 0xFF2C265C, 0xFF1A2A54,
+            0xFF6C649C, 0xFF7CA4CC};
+    static final int CYCLE_ALL = 0, CYCLE_SKY = 1, CYCLE_LAND = 2;
+    private static int cyclePart;
+    private static final Bitmap[] CYCLE_PAGES = new Bitmap[PHASES * 2];
+    private static volatile int cycleStyle = -1;
+
+    static Bitmap cycleIfReady(int style, int phase, int part) {
+        if (cycleStyle != style) return null;
+        Bitmap ready = CYCLE_PAGES[phase * 2 + part - CYCLE_SKY];
+        return ready == null || ready.isRecycled() ? null : ready;
+    }
+
+    static synchronized Bitmap cyclePage(int style, int phase, int part) {
+        if (cycleStyle != style) {
+            Arrays.fill(CYCLE_PAGES, null);
+            cycleStyle = style;
+        }
+        int slot = phase * 2 + part - CYCLE_SKY;
+        Bitmap ready = CYCLE_PAGES[slot];
+        if (ready != null && !ready.isRecycled()) return ready;
+        pixels = new int[WIDE * TALL];
+        cyclePart = part;
+        try {
+            paintFar(style, phase);
+        } finally {
+            cyclePart = CYCLE_ALL;
+        }
+        ready = PixelSprites.bitmapOf(pixels, WIDE, TALL);
+        pixels = null;
+        CYCLE_PAGES[slot] = ready;
+        return ready;
+    }
+
+    private static void drawPeaks(int[][] peaks, int seed, int light, int dark, int snowLight, int snowDark,
+            int snowTall) {
+        for (int x = 0; x < WIDE; x++) {
+            int top = TALL, middle = 0, peakTop = 0;
+            for (int[] peak : peaks) {
+                int across = wrap(x - peak[0] + WIDE / 2, WIDE) - WIDE / 2;
+                int far = Math.abs(across);
+                double fall = far * peak[2] / 100.0 - Math.min(far, 14) * 0.18
+                        + 2.6 * Math.abs(Math.sin(far * 0.31 + seed + peak[0])) + SkinArt.noise(x, 3, seed) % 2;
+                int here = peak[1] + (int) Math.round(far == 0 ? 0 : fall);
+                if (here < top) {
+                    top = here;
+                    middle = across;
+                    peakTop = peak[1];
+                }
+            }
+            for (int y = Math.max(0, top); y < TALL; y++) {
+                int deep = y - peakTop;
+                double ridge = 3.4 * Math.sin(deep * 0.17 + seed) + 2.2 * Math.sin(deep * 0.41 + seed * 2);
+                boolean sunny = middle > ridge;
+                double spur = Math.sin(middle * 0.42 + deep * (sunny ? -0.21 : 0.21) + seed);
+                if (spur > 0.72) sunny = !sunny && deep > 10;
+                double line = snowTall + 5.0 * Math.sin(middle * 0.55 + seed) + 3.0 * Math.sin(middle * 1.3);
+                boolean snowy = snowTall > 0 && deep < line;
+                setPixel(x, y, snowy ? sunny ? snowLight : snowDark : sunny ? light : dark);
+            }
+        }
+    }
+
+    private static final int[][] FAR_PEAKS = {{26, 122, 90}, {74, 144, 98}, {112, 114, 84}, {140, 146, 104},
+            {52, 150, 96}, {92, 146, 106}};
+    private static final int[][] CLOSE_PEAKS = {{8, 164, 78}, {42, 170, 84}, {66, 160, 76}, {96, 172, 88},
+            {128, 165, 78}};
+
+    static void prepareCycle(int style, int phase) {
+        if (cycleStyle == style && CYCLE_PAGES[phase * 2 + 1] != null) return;
+        requestInBackground(3000 + style * PHASES + phase);
+    }
+
+    private static void paintMountainSunset(int phase) {
+        boolean lit = layers != null;
+        if (lit) phase = 7;
+        if (!paintEveningSky(phase)) return;
+        int light = PEAK_LIGHT[phase];
+        int shade = lit ? 0xFF8C8CA8 : PEAK_SHADE[phase];
+        int air = EVENING_SKY[phase][3];
+        useLayer(2);
+        int stone = SkinArt.mixColors(shade, light, 0.34f);
+        drawPeaks(FAR_PEAKS, 5, SkinArt.mixColors(stone, air, lit ? 0f : 0.16f),
+                SkinArt.mixColors(shade, air, lit ? 0f : 0.12f), light, SkinArt.mixColors(shade, light, 0.3f), 30);
+        if (!lit) mistBand(150, 186, air, 0.42f, 5);
+        useLayer(3);
+        drawPeaks(CLOSE_PEAKS, 9, SkinArt.mixColors(stone, 0xFF343450, 0.28f),
+                SkinArt.mixColors(shade, 0xFF1C1C34, 0.36f), 0, 0, 0);
+        for (int i = 0; i < 30; i++) {
+            int x = i * 24 / 5 + SkinArt.noise(i, 2, 943) % 4;
+            drawPine(x, 188 + SkinArt.noise(i, 3, 943) % 5, 9 + SkinArt.noise(i, 4, 943) * 7 / 100,
+                    lit ? 0xFF4C7C78 : SkinArt.mixColors(shade, light, 0.16f),
+                    lit ? 0xFF345C64 : SkinArt.mixColors(shade, 0xFF14182C, 0.35f));
+        }
+        if (!lit) mistBand(172, 194, air, 0.3f, 8);
+        useLayer(4);
+        int slopeTop = lit ? 0xFF5C9464 : SkinArt.mixColors(SkinArt.mixColors(shade, light, 0.3f), 0xFF3C6C4C, 0.35f);
+        int slope = lit ? 0xFF3C6C54 : SkinArt.mixColors(SkinArt.mixColors(shade, 0xFF101424, 0.42f), 0xFF284C3C, 0.3f);
+        drawHills(187, 7, 3, slopeTop, slope);
+        for (int i = 0; i < 13; i++) {
+            int x = i * 11 + SkinArt.noise(i, 6, 944) % 6;
+            drawPine(x, hillHeight(x, 187, 7, 3) + 3, 15 + SkinArt.noise(i, 7, 944) * 13 / 100,
+                    lit ? 0xFF3C6C58 : SkinArt.mixColors(slope, light, 0.12f),
+                    lit ? 0xFF284C48 : SkinArt.mixColors(slope, 0xFF0C1020, 0.4f));
+        }
+    }
+
+    private static void paintMountainSunsetFront() {
+        for (int i = 0; i < 12; i++) {
+            int x = i * 12 + SkinArt.noise(i, 1, 945) % 7;
+            if (i % 5 == 3) continue;
+            drawPine(x, 203, 20 + SkinArt.noise(i, 2, 945) * 22 / 100, 0xFF28404C, 0xFF182834);
+        }
+        for (int x = 0; x < WIDE; x++) {
+            int top = 198 - SkinArt.noise(x, 3, 946) * 4 / 100;
+            for (int y = top; y < TALL; y++) setPixel(x, y, y == top ? 0xFF3C5C5C : 0xFF182834);
+        }
+    }
+
+    private static void tintPixel(int x, int y, int color, float amount) {
+        if (y < 0 || y >= TALL || amount <= 0f) return;
+        int[] page = currentLayer > 0 ? layers[currentLayer] : pixels;
+        int at = y * WIDE + wrap(x, WIDE);
+        if (page[at] >>> 24 != 0) page[at] = SkinArt.mixColors(page[at], color, Math.min(1f, amount));
+    }
+
+    private static void drawLightShaft(int fromX, int toX, int top, int bottom, int wide, int color, float strength) {
+        if (layers != null) return;
+        for (int y = top; y < bottom; y++) {
+            float down = (y - top) / (float) (bottom - top);
+            float middle = fromX + (toX - fromX) * down;
+            float half = wide * (0.5f + 0.6f * down);
+            for (int x = (int) -half; x <= half; x++) {
+                float edge = 1f - Math.abs(x) / (half + 0.5f);
+                float amount = strength * (1f - down * 0.85f) * Math.min(1f, edge * 2f);
+                amount = (float) Math.floor(amount * 14f + ((x + y & 1) == 0 ? 0.6f : 0.1f)) / 14f;
+                tintPixel(Math.round(middle) + x, y, color, amount);
+            }
+        }
+    }
+
+    private static void drawColumn(int x, int base, int wide, int tall, int light, int middle, int dark) {
+        for (int i = 0; i < wide; i++) {
+            int color = i < Math.max(1, wide / 5) ? light : i >= wide - Math.max(1, wide / 3) ? dark : middle;
+            fillBox(x + i, base - tall, 1, tall, color);
+        }
+    }
+
+    private static boolean paintEveningSky(int phase) {
+        boolean lit = layers != null;
+        if (lit) {
+            Arrays.fill(pixels, 0xFF000000);
+        } else if (cyclePart != CYCLE_LAND) {
+            int[] sky = EVENING_SKY[phase];
+            fillSky(sky);
+            if (phase > 2 && phase < 7) drawStars(phase == 5 ? 150 : 96, phase == 5 ? 74 : 30, 0, 0xFFE8F0FF);
+            for (int i = 0; i < 7; i++) {
+                int x = i * 21 + SkinArt.noise(i, 1, 941) % 12;
+                int y = 70 + SkinArt.noise(i, 2, 941) * 62 / 100;
+                int wide = 13 + SkinArt.noise(i, 3, 941) * 20 / 100;
+                int under = SkinArt.mixColors(sky[3], 0xFFFFFFFF, 0.25f);
+                int over = SkinArt.mixColors(sky[1], sky[2], 0.5f);
+                for (int k = -wide; k <= wide; k++) {
+                    double arch = Math.sqrt(Math.max(0.0, 1.0 - k * k / (double) (wide * wide)));
+                    int thick = (int) Math.round(arch * (2.2 + SkinArt.noise((k + 60) / 5, i, 942) / 28.0));
+                    for (int j = 0; j < thick; j++) setPixel(x + k, y - j, j == 0 && phase != 5 ? under : over);
+                }
+            }
+            if (cyclePart == CYCLE_ALL && phase < 3) {
+                int y = 84 + phase * 28;
+                glow(74, y, 48, 0xFFFFF0B8, 0.6f);
+                drawDisc(74, y, 12, phase == 0 ? 0xFFFFF8DC : phase == 1 ? 0xFFFFECB0 : 0xFFFFD07C);
+            }
+        }
+        return cyclePart != CYCLE_SKY || lit;
+    }
+
+    private static final int[] CITY_WINDOWS = {8, 26, 58, 74, 66, 52, 30, 6};
+
+    private static void drawCityTower(int x, int base, int wide, int tall, int kind, int seed, int[] tones, int lamp,
+            int chance) {
+        int light = tones[0], middle = tones[1], dark = tones[2];
+        if (kind == 0) {
+            drawColumn(x, base, wide, tall, light, middle, dark);
+            for (int i = 0; i < 18; i++) {
+                int half = Math.max(0, (18 - i) * wide / 44);
+                fillBox(x + wide / 2 - half, base - tall - i, half * 2 + 1, 1, i % 6 == 0 ? light : middle);
+            }
+            fillBox(x + wide / 2, base - tall - 27, 1, 10, light);
+            fillBox(x - 2, base - tall + 7, wide + 4, 2, light);
+            fillBox(x - 2, base - tall + 9, wide + 4, 1, dark);
+        } else if (kind == 1) {
+            for (int step = 0; step < 3; step++) {
+                int in = (2 - step) * wide / 7;
+                drawColumn(x + in, base, wide - in * 2, tall - (2 - step) * -9 - step * 11, light, middle, dark);
+                fillBox(x + in, base - (tall - (2 - step) * -9 - step * 11), wide - in * 2, 1, light);
+            }
+            fillBox(x + wide / 2, base - tall - 27, 1, 9, middle);
+        } else if (kind == 2) {
+            int half = wide * 2 / 5;
+            drawColumn(x, base, half, tall, light, middle, dark);
+            drawColumn(x + wide - half, base, half, tall - 9, light, middle, dark);
+            fillBox(x, base - tall, half, 1, light);
+            fillBox(x + wide - half, base - tall + 9, half, 1, light);
+            for (int k = 0; k < 2; k++) {
+                fillBox(x + half, base - tall + 22 + k * 24, wide - half * 2, 4, middle);
+                fillBox(x + half, base - tall + 22 + k * 24, wide - half * 2, 1, light);
+            }
+        } else if (kind == 3) {
+            drawColumn(x, base, wide, tall, light, middle, dark);
+            for (int y = 0; y <= wide / 2; y++) {
+                int half = (int) Math.round(Math.sqrt(Math.max(0, wide * wide / 4 - y * y)));
+                for (int k = -half; k < half; k++) {
+                    setPixel(x + wide / 2 + k, base - tall - y, k < -half / 3 ? light : k > half / 2 ? dark : middle);
+                }
+            }
+            fillBox(x + wide / 2, base - tall - wide / 2 - 6, 1, 6, light);
+        } else {
+            for (int y = 0; y < tall; y++) {
+                float up = y / (float) tall;
+                int span = Math.max(2, Math.round(wide * (float) Math.sqrt(1f - up * up)));
+                for (int k = 0; k < span; k++) {
+                    setPixel(x + k, base - y, k < 2 ? light : k > span - 3 ? light : k > span / 2 ? dark : middle);
+                }
+            }
+        }
+        int from = kind == 4 ? 12 : 4;
+        for (int y = base - tall + from; y < base - 4; y += 4) {
+            for (int k = 2; k < wide - 2; k += 3) {
+                if (kind == 2 && k >= wide * 2 / 5 - 1 && k <= wide - wide * 2 / 5) continue;
+                if (kind == 2 && k > wide / 2 && y < base - tall + 13) continue;
+                if (kind == 4 && k > wide * Math.sqrt(1.0 - Math.pow((base - y) / (double) tall, 2)) - 3) continue;
+                int roll = SkinArt.noise(k + seed * 7, y, seed + 990);
+                if (roll < chance) fillBox(x + k, y, 1, 2, lamp);
+                else if (roll > 84) fillBox(x + k, y, 1, 2, dark);
+            }
+        }
+    }
+
+    private static void paintCloudtopCity(int phase) {
+        boolean lit = layers != null;
+        if (lit) phase = 7;
+        if (!paintEveningSky(phase)) return;
+        int light = PEAK_LIGHT[phase];
+        int shade = lit ? 0xFF7C8CB0 : PEAK_SHADE[phase];
+        int air = EVENING_SKY[phase][3];
+        int chance = lit ? 34 : CITY_WINDOWS[phase];
+        int lamp = 0xFFFFDC90;
+        useLayer(2);
+        int[] hazy = {SkinArt.mixColors(shade, light, lit ? 0.62f : 0.5f), SkinArt.mixColors(shade, light, 0.3f),
+                shade};
+        for (int i = 0; i < 3; i++) hazy[i] = SkinArt.mixColors(hazy[i], air, lit ? 0f : 0.34f);
+        for (int i = 0; i < 9; i++) {
+            int tall = 38 + SkinArt.noise(i, 1, 991) * 44 / 100;
+            drawCityTower(i * 16 + SkinArt.noise(i, 2, 991) % 5, 184, 7 + SkinArt.noise(i, 3, 991) % 5, tall,
+                    (i * 3 + 1) % 5, i, hazy, SkinArt.mixColors(lamp, air, 0.25f), chance);
+        }
+        int[] bank = new int[4];
+        for (int i = 0; i < 4; i++) {
+            bank[i] = SkinArt.mixColors(SkinArt.mixColors(shade, air, 0.22f), light, 0.10f + i * 0.27f);
+        }
+        drawCloudBank(172, 10, 14, 31, 0.35f, -0.85f, bank, shade);
+        useLayer(3);
+        int[] near = {
+            SkinArt.mixColors(light, 0xFFFFFFFF, 0.12f),
+            SkinArt.mixColors(shade, light, 0.42f),
+            SkinArt.mixColors(shade, 0xFF14183C, 0.18f)
+        };
+        drawCityTower(4, 200, 13, 104, 0, 21, near, lamp, chance);
+        drawCityTower(30, 200, 21, 64, 1, 22, near, lamp, chance);
+        drawCityTower(60, 200, 24, 88, 2, 23, near, lamp, chance);
+        drawCityTower(94, 200, 17, 58, 3, 24, near, lamp, chance);
+        drawCityTower(119, 200, 18, 92, 4, 25, near, lamp, chance);
+        for (int i = 0; i < 4; i++) {
+            bank[i] = SkinArt.mixColors(SkinArt.mixColors(shade, air, 0.10f), light, 0.16f + i * 0.28f);
+        }
+        drawCloudBank(186, 9, 17, 57, 0.35f, -0.85f, bank, shade);
+        useLayer(4);
+        for (int i = 0; i < 4; i++) bank[i] = SkinArt.mixColors(shade, light, 0.24f + i * 0.25f);
+        drawCloudBank(197, 6, 20, 83, 0.35f, -0.85f, bank, shade);
+    }
+
+    private static void paintCloudtopCityFront() {
+        for (int k = 0; k < 2; k++) {
+            int x = k * 78 + 6, wide = 40 - k * 8, top = 190 + k * 3;
+            fillBox(x, top, wide, TALL - top, 0xFF303A5C);
+            fillBox(x, top, wide, 1, 0xFF7C8CB4);
+            fillBox(x + wide - 4, top + 1, 4, TALL - top, 0xFF222A48);
+            for (int i = 0; i < wide; i += 5) fillBox(x + i, top - 4, 1, 4, 0xFF54648C);
+            fillBox(x, top - 5, wide, 1, 0xFF6C7CA4);
+            for (int i = 0; i < 3; i++) {
+                int plant = x + 6 + i * (wide / 3);
+                fillBox(plant, top - 3, 6, 3, 0xFF4C4458);
+                for (int j = 0; j < 7; j++) {
+                    int half = 3 - Math.abs(j - 3) / 2;
+                    fillBox(plant + 3 - half, top - 10 + j, half * 2, 1, j < 3 ? 0xFF4C8C74 : 0xFF2C5C5C);
+                }
+            }
+            fillBox(x + wide - 8, top - 17, 1, 17, 0xFF54648C);
+            fillBox(x + wide - 9, top - 19, 3, 3, 0xFFFFDC90);
+        }
+    }
+
+    private static void drawKelp(int x, int base, int tall, int phase, int light, int dark) {
+        for (int i = 0; i < tall; i++) {
+            double sway = Math.sin(i * 0.17 + x + phase * Math.PI / 4.0) * i / 11.0;
+            int at = x + (int) Math.round(sway);
+            setPixel(at, base - i, dark);
+            if (i % 4 < 2 && i > 3) {
+                int side = i / 4 % 2 == 0 ? 1 : -1;
+                fillBox(side > 0 ? at + 1 : at - 3, base - i, 3, 1, light);
+            }
+        }
+    }
+
+    private static void drawFish(int x, int y, int size, int light, int dark) {
+        for (int i = -size; i <= size; i++) {
+            int half = (int) Math.round(Math.sqrt(Math.max(0, size * size - i * i)) * 0.46);
+            for (int j = -half; j <= half; j++) setPixel(x + i, y + j, j < 0 ? dark : light);
+        }
+        for (int i = 0; i < Math.max(2, size - 1); i++) fillBox(x + size + i, y - i / 2 - 1, 1, i / 2 * 2 + 2, dark);
+        setPixel(x - size + 1, y - 1, 0xFF0C2038);
+    }
+
+    private static void paintSunkenCity(int phase) {
+        fillSky(0xFFA4F4E4, 0xFF4CC4D0, 0xFF2488B4, 0xFF185C94, 0xFF113C70);
+        for (int x = 0; x < WIDE; x++) {
+            double u = x * Math.PI * 2.0 / WIDE;
+            int deep = (int) Math.round(5 + 2.4 * Math.sin(u * 4 + phase * Math.PI / 4.0)
+                            + 1.6 * Math.sin(u * 9 - phase * Math.PI / 2.0));
+            for (int y = 0; y < deep; y++) setPixel(x, y, y > deep - 3 ? 0xFFF0FFF4 : 0xFFC8FCEC);
+        }
+        int[] shafts = {14, 46, 82, 118};
+        for (int i = 0; i < 4; i++) {
+            float pulse = 0.36f + 0.12f * (float) Math.sin(phase * Math.PI / 4.0 + i * 1.7);
+            drawLightShaft(shafts[i], shafts[i] - 34, 3, 186, 9 + i % 2 * 4, 0xFFC8FFF0, pulse);
+        }
+        useLayer(2);
+        for (int i = 0; i < 9; i++) {
+            int x = i * 16 + SkinArt.noise(i, 1, 1001) % 5;
+            int tall = 40 + SkinArt.noise(i, 2, 1001) * 48 / 100;
+            int wide = 10 + SkinArt.noise(i, 3, 1001) % 5;
+            for (int k = 0; k < wide; k++) {
+                int cut = SkinArt.noise(k / 3, i, 1002) % 9 + (i % 2 == 0 ? k / 2 : (wide - k) / 2);
+                int color = k < 2 ? 0xFF4C9CBC : k > wide - 4 ? 0xFF1E5C90 : 0xFF2C74A4;
+                fillBox(x + k, 190 - tall + cut, 1, tall - cut + 10, color);
+            }
+            for (int y = 196 - tall + 8; y < 184; y += 6) {
+                for (int k = 2; k < wide - 2; k += 3) {
+                    if (SkinArt.noise(k, y, i + 1003) < 62) fillBox(x + k, y, 2, 3, 0xFF1A5082);
+                }
+            }
+        }
+        useLayer(3);
+        int stone = 0xFF3C7C94, stoneLight = 0xFF84C4C0, stoneDark = 0xFF1C4C70, hole = 0xFF123A60;
+        drawColumn(10, 196, 22, 92, stoneLight, stone, stoneDark);
+        for (int i = 0; i < 14; i++) {
+            fillBox(10 + i * 11 / 14, 104 - i, 22 - i * 22 / 14 + 1, 1, i % 4 == 0 ? stoneLight : 0xFF3C6C84);
+        }
+        fillBox(8, 103, 26, 2, stoneLight);
+        drawDisc(21, 118, 7, 0xFFD8F0D8);
+        drawDisc(21, 118, 5, 0xFF9CD4CC);
+        fillBox(21, 114, 1, 5, hole);
+        fillBox(21, 118, 4, 1, hole);
+        for (int k = 0; k < 3; k++) {
+            fillBox(16, 134 + k * 17, 4, 8, hole);
+            fillBox(23, 134 + k * 17, 4, 8, hole);
+        }
+        for (int k = 0; k < 3; k++) {
+            int x = 40 + k * 21;
+            for (int i = 0; i < 21; i++) {
+                int arch = (int) Math.round(Math.sqrt(Math.max(0, 64 - (i - 10) * (i - 10))));
+                int bottom = Math.abs(i - 10) < 8 ? 168 - arch : 198;
+                if (k == 1 && i > 9 && i < 17) continue;
+                fillBox(x + i, 150 + (k == 1 ? Math.abs(i - 13) / 2 : 0), 1, Math.max(1, bottom - 150),
+                        i < 3 ? stoneLight : i > 17 ? stoneDark : stone);
+            }
+            fillBox(x, 149, k == 1 ? 9 : 21, 2, stoneLight);
+        }
+        for (int i = 0; i < 26; i++) {
+            int lean = i / 9;
+            drawColumn(110 + i, 198, 1, 58 + lean * 3 + SkinArt.noise(i / 4, 3, 1004) % 7,
+                    i < 3 ? stoneLight : i > 19 ? stoneDark : stone, i < 3 ? stoneLight : i > 19 ? stoneDark : stone,
+                    i < 3 ? stoneLight : i > 19 ? stoneDark : stone);
+        }
+        for (int row = 0; row < 4; row++) {
+            for (int k = 0; k < 4; k++) {
+                fillBox(113 + k * 6, 150 + row * 11, 3, 6, SkinArt.noise(k, row, 1005) < 28 ? 0xFFB0F0D0 : hole);
+            }
+        }
+        for (int i = 0; i < 7; i++) {
+            drawKelp(36 + i * 17, 198, 20 + SkinArt.noise(i, 1, 1006) * 26 / 100, phase, 0xFF4CA880, 0xFF246C68);
+        }
+        useLayer(4);
+        for (int i = 0; i < 12; i++) {
+            int x = wrap(i * 36 / 3 - phase * 9 / 2 + i % 3 * 2, WIDE);
+            drawFish(x, 74 + i % 3 * 6 + (i / 3) * 9 % 22, 2, 0xFFE8FCF0, 0xFF7CC4D0);
+        }
+        for (int i = 0; i < 2; i++) {
+            drawFish(wrap(i * 72 + 30 - phase * 9, WIDE), 126 + i * 14, 5, 0xFFFFC46C, 0xFFE8803C);
+        }
+        drawHills(190, 5, 4, 0xFF78B8B0, 0xFF2C6480);
+        for (int i = 0; i < 9; i++) {
+            int x = i * 16 + SkinArt.noise(i, 2, 1007) % 8;
+            int y = hillHeight(x, 190, 5, 4);
+            int coral = i % 3 == 0 ? 0xFFFF8C94 : i % 3 == 1 ? 0xFFFFC070 : 0xFFC08CE8;
+            for (int k = -2; k <= 2; k++) fillBox(x + k * 2, y - 6 + Math.abs(k) * 2, 1, 7 - Math.abs(k), coral);
+            fillBox(x - 4, y - 2, 9, 1, coral);
+        }
+    }
+
+    private static void paintSunkenCityFront() {
+        for (int i = 0; i < 5; i++) {
+            int x = i * 29 + SkinArt.noise(i, 1, 1010) % 12;
+            drawKelp(x, 206, 26 + SkinArt.noise(i, 2, 1010) * 18 / 100, i, 0xFF2C7C74, 0xFF143C54);
+        }
+        for (int x = 0; x < WIDE; x++) {
+            int top = hillHeight(x, 200, 3, 6);
+            for (int y = top; y < TALL; y++) setPixel(x, y, y == top ? 0xFF4C8C9C : 0xFF18466C);
+        }
+        for (int k = 0; k < 2; k++) {
+            int x = 30 + k * 76;
+            drawColumn(x, 206, 8, 16 + k * 5, 0xFF6CACB0, 0xFF2C6484, 0xFF16405C);
+            fillBox(x - 2, 188 - k * 5, 12, 3, 0xFF6CACB0);
+        }
+    }
+
+    private static void drawMangrove(int x, int water, int crown, int size, int phase, int bark, int barkLight,
+            int leaf, int leafLight) {
+        for (int i = 0; i < 7; i++) {
+            int reach = (i - 3) * (size / 3 + 1);
+            for (int j = 0; j <= 14; j++) {
+                float t = j / 14f;
+                int rootX = x + Math.round(reach * (float) Math.sin(t * Math.PI / 2));
+                int rootY = water - 26 + Math.round(27 * t * t);
+                fillBox(rootX, rootY, 1, 3, i < 3 ? barkLight : bark);
+            }
+        }
+        int top = crown + size / 2;
+        for (int y = top; y < water - 20; y++) {
+            int bend = (int) Math.round(Math.sin(y * 0.07 + x) * 2);
+            int half = 1 + (y - top) / 26;
+            for (int k = -half; k <= half; k++) setPixel(x + bend + k, y, k < 0 ? barkLight : bark);
+        }
+        for (int i = 0; i < 9; i++) {
+            int lumpX = x + (i - 4) * size / 4;
+            int lumpY = crown + (i % 3) * size / 5 + Math.abs(i - 4);
+            int radius = size / 3 + i % 2 * 2;
+            for (int dy = -radius; dy <= radius / 2; dy++) {
+                int half = (int) Math.round(Math.sqrt(radius * radius - dy * dy) * 1.25);
+                for (int dx = -half; dx <= half; dx++) {
+                    boolean bright = dy < -radius / 4 && SkinArt.noise((lumpX + dx) / 2, lumpY + dy, 1020) < 62;
+                    setPixel(lumpX + dx, lumpY + dy, bright ? leafLight : leaf);
+                }
+            }
+        }
+        for (int i = 0; i < 5; i++) {
+            int vine = x + (i - 2) * size / 3;
+            int tall = 9 + SkinArt.noise(i, x, 1021) * 20 / 100;
+            for (int j = 0; j < tall; j++) {
+                setPixel(vine + (int) Math.round(Math.sin(j * 0.3 + i + phase * Math.PI / 4.0) * j / 14.0),
+                        crown + size / 3 + j, j % 3 == 0 ? leafLight : leaf);
+            }
+        }
+    }
+
+    private static void drawHeron(int x, int base, int phase, int body, int shade) {
+        int nod = phase == 5 || phase == 6 ? 2 : 0;
+        fillBox(x, base - 9, 1, 9, shade);
+        fillBox(x + 3, base - 9, 1, 9, shade);
+        for (int i = 0; i < 9; i++) fillBox(x - 2 + i, base - 13 + i / 4, 1, 5 - i / 3, i < 6 ? body : shade);
+        for (int i = 0; i < 8; i++) {
+            fillBox(x - 2 - (i > 2 && i < 6 ? 1 : 0) - (nod > 0 ? i / 3 : 0), base - 14 - i + nod, 2, 1, body);
+        }
+        fillBox(x - 5 - nod, base - 22 + nod * 2, 4, 2, body);
+        fillBox(x - 9 - nod, base - 21 + nod * 2, 4, 1, 0xFFE8A84C);
+        setPixel(x - 4 - nod, base - 22 + nod * 2, 0xFF2C3440);
+    }
+
+    private static void paintMistyMangroves(int phase) {
+        fillSky(0xFF3C6C80, 0xFF6CA09C, 0xFFA8CCAC, 0xFFE4E4B4, 0xFFFFE0A4);
+        glow(83, 142, 62, 0xFFFFF4C8, 0.9f);
+        useLayer(1);
+        drawDisc(83, 142, 9, 0xFFFFF8DC);
+        useLayer(2);
+        for (int i = 0; i < 8; i++) {
+            int x = i * 18 + SkinArt.noise(i, 1, 1022) % 7;
+            drawMangrove(x, 176, 92 + SkinArt.noise(i, 2, 1022) * 26 / 100, 15 + SkinArt.noise(i, 3, 1022) % 6, 0,
+                    0xFF7CA49C, 0xFF94B8A8, 0xFF88B4A0, 0xFFA0C8AC);
+        }
+        if (layers == null) mistBand(136, 184, 0xFFF0ECC4, 0.72f, 3);
+        useLayer(3);
+        int[] places = {6, 58, 112};
+        for (int i = 0; i < 3; i++) {
+            drawMangrove(places[i], 186, 66 + i * 11 % 17, 25 - i * 2, phase, 0xFF34504C, 0xFF587464, 0xFF3C7058,
+                    0xFF6CA068);
+        }
+        if (layers == null) {
+            mistBand(150, 188, 0xFFE4E8C8, 0.42f, 7);
+            drawLightShaft(74, 40, 104, 184, 7, 0xFFFFF4C0, 0.26f);
+            drawLightShaft(100, 88, 130, 184, 6, 0xFFFFF4C0, 0.22f);
+            drawLightShaft(118, 138, 104, 184, 6, 0xFFFFF4C0, 0.22f);
+        }
+        useLayer(4);
+        drawWater(180, TALL, 0xFFA8C4A4, 0xFF2C5C60, 0xFFFFF8D8, phase, 1023);
+        if (layers == null) mirrorAbove(181, 200, 0xFF5C8880, 0.42f, phase);
+        for (int i = 0; i < 16; i++) {
+            int y = 184 + SkinArt.noise(i, 1, 1024) % 14;
+            fillBox(77 + SkinArt.noise(i, 2, 1024) % 14 + phase % 2, y, 3 + i % 4, 1, 0xFFFFF4C8);
+        }
+        for (int k = 0; k < 7; k++) {
+            int x = k * 21 + SkinArt.noise(k, 1, 1025) % 9, y = 187 + k % 3 * 4;
+            fillBox(x, y, 8, 2, 0xFF5C9C64);
+            fillBox(x + 1, y - 1, 5, 1, 0xFF8CC47C);
+            if (k % 3 == 0) {
+                fillBox(x + 3, y - 4, 3, 3, 0xFFFFC0D8);
+                setPixel(x + 4, y - 3, 0xFFFFF0A0);
+            }
+        }
+        drawHeron(38, 190, phase, 0xFFF4F4EC, 0xFF8C9CA4);
+        drawHeron(88, 187, (phase + 4) % 8, 0xFFDCE8E8, 0xFF7C909C);
+    }
+
+    private static void paintMistyMangrovesFront() {
+        for (int i = 0; i < 16; i++) {
+            int x = i * 9 + SkinArt.noise(i, 1, 1026) % 5;
+            int tall = 12 + SkinArt.noise(i, 2, 1026) * 20 / 100;
+            for (int j = 0; j < tall; j++) {
+                setPixel(x + (int) Math.round(Math.sin(j * 0.16 + i) * j / 9.0), 204 - j,
+                        j > tall - 3 ? 0xFF7C5C3C : 0xFF284C44);
+            }
+            if (i % 4 == 1) fillBox(x - 1, 200 - tall, 3, 6, 0xFF6C4830);
+        }
+        for (int x = 0; x < WIDE; x++) {
+            int down = 4
+                    + (int) Math.round(5 + 5 * Math.sin(x * Math.PI * 6.0 / WIDE)
+                                    + 3 * Math.sin(x * Math.PI * 14.0 / WIDE));
+            for (int y = 0; y < down; y++) {
+                setPixel(x, y, SkinArt.noise(x / 2, y / 2, 1027) < 30 ? 0xFF2C5C48 : 0xFF1C4038);
+            }
+            if (x % 11 == 3) {
+                int tall = 8 + SkinArt.noise(x, 3, 1027) * 16 / 100;
+                for (int j = 0; j < tall; j++) {
+                    setPixel(x + (j % 6 < 3 ? 0 : 1), down + j, j % 3 == 0 ? 0xFF3C7454 : 0xFF1C4038);
+                }
+            }
+        }
+    }
+
+    private static void drawCamel(int x, int base, int step, int color) {
+        int[] legs = {-6, -3, 3, 6};
+        for (int i = 0; i < 4; i++) {
+            int swing = (int) Math.round(Math.sin(step * Math.PI / 4.0 + i * Math.PI / 2.0));
+            fillBox(x + legs[i] + swing, base - 6, 1, 6, color);
+        }
+        fillBox(x - 7, base - 10, 15, 4, color);
+        fillBox(x - 4, base - 13, 4, 3, color);
+        fillBox(x + 2, base - 13, 4, 3, color);
+        for (int i = 0; i < 6; i++) fillBox(x - 8 - i / 2, base - 9 - i, 2, 1, color);
+        fillBox(x - 14, base - 16, 5, 2, color);
+    }
+
+    private static void paintStarlitOasis(int phase) {
+        fillSky(0xFF050820, 0xFF0C1644, 0xFF1C2A6C, 0xFF40408C, 0xFF8C5C98, 0xFFD88C94);
+        for (int y = 0; y < 150; y++) {
+            for (int x = 0; x < WIDE; x++) {
+                double u = x * Math.PI * 2.0 / WIDE;
+                double middle = 58 + 19 * Math.sin(u + 0.6) + 5 * Math.sin(u * 2);
+                double near = Math.exp(-Math.pow((y - middle) / 21.0, 2));
+                double cloud = near * (0.55 + 0.25 * Math.sin(u * 5 + y * 0.12) + 0.2 * Math.sin(u * 11 - y * 0.2));
+                double rift = Math.exp(-Math.pow((y - middle - 3 * Math.sin(u * 7)) / 3.2, 2));
+                float amount = (float) Math.max(0, cloud - rift * 0.35);
+                amount = (float) Math.floor(amount * 6f + ((x + y & 1) == 0 ? 0.5f : 0f)) / 6f;
+                tintPixel(x, y, y < middle ? 0xFF8CA0F0 : 0xFFD0A0E8, amount * 0.6f);
+                if (SkinArt.noise(x, y, 1030) < 5 * near) setPixel(x, y, 0xFFFFFFFF);
+            }
+        }
+        drawStars(140, 86, phase, 0xFFE8F0FF);
+        useLayer(2);
+        for (int x = 0; x < WIDE; x++) {
+            double u = x * Math.PI * 2.0 / WIDE;
+            int top = 158 - (int) Math.round(11 * Math.sin(u * 2 + 0.7) + 4 * Math.sin(u * 3 + 2));
+            double slope = 22 * Math.cos(u * 2 + 0.7) + 12 * Math.cos(u * 3 + 2);
+            for (int y = top; y < TALL; y++) {
+                boolean bright = slope + (y - top) * 0.5 < 5;
+                setPixel(x, y, y == top ? 0xFFC8A8C8 : bright ? 0xFF8C78AC : 0xFF584C88);
+            }
+        }
+        for (int i = 0; i < 4; i++) {
+            int x = wrap(76 + i * 19 - phase * 19 / 8, WIDE);
+            double u = x * Math.PI * 2.0 / WIDE;
+            drawCamel(x, 159 - (int) Math.round(11 * Math.sin(u * 2 + 0.7) + 4 * Math.sin(u * 3 + 2)), phase + i * 2,
+                    0xFF2C2858);
+        }
+        useLayer(3);
+        for (int x = 0; x < WIDE; x++) {
+            double u = x * Math.PI * 2.0 / WIDE;
+            int top = 180 - (int) Math.round(8 * Math.sin(u + 2.4) + 3 * Math.sin(u * 3 + 1));
+            for (int y = top; y < TALL; y++) {
+                int color = y == top ? 0xFFD8B0B8
+                        : (y - top) % 5 == 0 && SkinArt.noise(x / 6, y, 1031) < 55 ? 0xFF7C689C
+                        : 0xFF6C5890;
+                setPixel(x, y, color);
+            }
+        }
+        int fire = 34;
+        for (int i = 0; i < 17; i++) {
+            int half = 7 + i * 3 / 4;
+            for (int k = -half; k <= half; k++) {
+                boolean stripe = wrap(k * 12 / half + 60, 6) < 3;
+                setPixel(12 + k, 168 + i,
+                        i < 2 ? 0xFFF8E4C8
+                                : stripe ? k < 2 ? 0xFFC8506C : 0xFF8C345C
+                                : k < 2 ? 0xFFF0D8C0
+                                : 0xFFBC9CA8);
+            }
+        }
+        for (int i = 5; i < 17; i++) fillBox(14 - i / 4, 168 + i, i / 2, 1, i % 5 == 4 ? 0xFFFFE0A0 : 0xFFFFC46C);
+        if (layers == null) {
+            for (int y = -20; y <= 20; y++) {
+                for (int x = -26; x <= 26; x++) {
+                    float far = (float) Math.sqrt(x * x / 1.7f + y * y) / 20f;
+                    if (far < 1f) {
+                        tintPixel(fire + x, 184 + y, 0xFFFFA850,
+                                (float) Math.floor((1f - far) * 6f + ((x + y & 1) == 0 ? 0.5f : 0f)) / 6f * 0.62f);
+                    }
+                }
+            }
+        }
+        for (int i = 0; i < 8; i++) {
+            int half = Math.max(0, 3 - i / 2 + (int) Math.round(Math.sin(phase * 2.1 + i)));
+            fillBox(fire - half + (phase + i) % 2, 186 - i, half * 2, 1,
+                    i < 3 ? 0xFFFFF0A8 : i < 5 ? 0xFFFFC04C : 0xFFFF7838);
+        }
+        fillBox(fire - 4, 187, 9, 1, 0xFF5C3440);
+        drawPalm(64, 186, 46, 7, NIGHT_PALM);
+        drawPalm(74, 187, 34, -5, NIGHT_PALM);
+        drawPalm(128, 184, 52, -8, NIGHT_PALM);
+        useLayer(4);
+        for (int x = 46; x < 142; x++) {
+            double edge = Math.sqrt(Math.max(0.0, 1.0 - Math.pow((x - 94) / 47.0, 2)));
+            int half = (int) Math.round(edge * 7);
+            for (int y = 192 - half; y <= 192 + half; y++) {
+                int deep = 191 - half + (192 - half - y);
+                int color = SkinArt.mixColors(0xFF3C509C, 0xFF1C2C6C, (y - 192 + half) / 15f);
+                if (SkinArt.noise(x, deep, 1032) < 6) color = 0xFFE8F0FF;
+                if (SkinArt.noise((x + phase * (y % 2 == 0 ? 1 : -1)) / 5, y, 1033) < 12) color = 0xFF7C94DC;
+                setPixel(x, y, y == 192 - half || y == 192 + half ? 0xFFB490A8 : color);
+            }
+        }
+        for (int i = 0; i < 9; i++) {
+            int x = 44 + i * 12 + SkinArt.noise(i, 1, 1034) % 5;
+            for (int k = -2; k <= 2; k++) {
+                fillBox(x + k, 199 - Math.abs(k) % 2 * 2 - 5 + Math.abs(k), 1, 6, k < 0 ? 0xFF4C8C84 : 0xFF2C5C6C);
+            }
+        }
+    }
+
+    private static void paintStarlitOasisFront() {
+        for (int x = 0; x < WIDE; x++) {
+            int top = hillHeight(x, 199, 4, 3);
+            for (int y = top; y < TALL; y++) setPixel(x, y, y == top ? 0xFF9C7CA4 : 0xFF3C3468);
+        }
+        for (int k = 0; k < 3; k++) {
+            int x = 18 + k * 50;
+            for (int i = 0; i < 9; i++) {
+                double turn = Math.PI * (0.12 + 0.76 * i / 8.0);
+                for (int j = 0; j < 11; j++) {
+                    setPixel(x + (int) Math.round(Math.cos(turn) * j),
+                            200 - (int) Math.round(Math.sin(turn) * j * 1.2 - j * j * 0.03),
+                            i % 2 == 0 ? 0xFF2C5464 : 0xFF1C3850);
+                }
+            }
+        }
+    }
+
+    private static int facetShade(int x, int y, int size, int seed) {
+        int cellX = Math.floorDiv(x, size);
+        int cellY = Math.floorDiv(y, size);
+        int best = Integer.MAX_VALUE;
+        int found = 0;
+        int across = WIDE / size;
+        for (int j = -1; j <= 1; j++) {
+            for (int i = -1; i <= 1; i++) {
+                int column = wrap(cellX + i, across);
+                int spotX = (cellX + i) * size + SkinArt.noise(column, cellY + j, seed) * size / 100;
+                int spotY = (cellY + j) * size + SkinArt.noise(column, cellY + j, seed + 1) * size / 100;
+                int far = (x - spotX) * (x - spotX) + (y - spotY) * (y - spotY);
+                if (far >= best) continue;
+                best = far;
+                found = SkinArt.noise(column, cellY + j, seed + 2) + ((x - spotX) + (y - spotY) < 0 ? 26 : 0);
+            }
+        }
+        return found;
+    }
+
+    private static void drawIceRing(double wide, double high, int middleY, int size, int seed, int[] tones, int rim,
+            int phase) {
+        for (int x = 0; x < WIDE; x++) {
+            int u = x - WIDE / 2;
+            for (int y = 0; y < TALL; y++) {
+                int v = y - middleY;
+                double turn = Math.atan2(v, u);
+                double ragged = 1 + 0.10 * Math.sin(turn * 5 + seed) + 0.07 * Math.sin(turn * 9 + seed * 2)
+                        + 0.04 * Math.sin(turn * 17 + seed);
+                double far = Math.hypot(u / wide, v / high) / ragged;
+                if (far < 1) continue;
+                int facet = facetShade(x, y, size, seed);
+                double near = Math.max(0, 1 - (far - 1) * 2.1);
+                int color = SkinArt.mixColors(tones[Math.min(tones.length - 1, facet * tones.length / 127)], rim,
+                        (float) (near * near * 0.62));
+                if (far < 1.05) color = rim;
+                if (facet > 118 && (facet + phase * 7) % 8 == 0) color = 0xFFF4FFFF;
+                setPixel(x, y, color);
+            }
+        }
+    }
+
+    private static void drawIcicle(int x, int top, int tall, int wide, int light, int dark) {
+        for (int i = 0; i < tall; i++) {
+            int half = Math.max(0, wide * (tall - i) / tall / 2);
+            for (int k = -half; k <= half; k++) setPixel(x + k, top + i, k < 0 || half == 0 ? light : dark);
+        }
+    }
+
+    private static void paintIceCavern(int phase) {
+        fillSky(0xFF0C2458, 0xFF1C5490, 0xFF48A4CC, 0xFFB4ECF0, 0xFFF4FFF4);
+        drawStars(80, 34, phase, 0xFFE8FFFF);
+        drawAurora(76, 44, 3, phase, 0xFF8CFFD0, 0xFF5CB4F0);
+        glow(72, 138, 60, 0xFFF0FFFC, 0.55f);
+        useLayer(2);
+        drawPeaks(new int[][] {{50, 118, 92}, {78, 104, 88}, {104, 122, 96}}, 4, 0xFFE8F8FF, 0xFF6CA4CC, 0xFFFFFFFF,
+                0xFFA8D4EC, 26);
+        for (int y = 160; y < TALL; y++) fillBox(0, y, WIDE, 1, y == 160 ? 0xFFF4FFFF : 0xFFA4D8E8);
+        useLayer(3);
+        drawIceRing(56, 70, 128, 12, 5, new int[] {0xFF2C74AC, 0xFF3C8CBC, 0xFF54A8CC, 0xFF7CC8DC}, 0xFFD4FCFC, phase);
+        for (int i = 0; i < 13; i++) {
+            int x = 26 + i * 8, u = x - 72;
+            int top = 128 - (int) Math.round(66 * Math.sqrt(Math.max(0.0, 1 - u * u / 3136.0)));
+            drawIcicle(x, top - 4, 12 + SkinArt.noise(i, 1, 1041) * 16 / 100, 4, 0xFFE4FFFF, 0xFF6CBCD8);
+        }
+        useLayer(4);
+        drawIceRing(94, 100, 126, 18, 9, new int[] {0xFF14386C, 0xFF1C4C84, 0xFF28649C, 0xFF3C80B0}, 0xFF7CD0E4,
+                phase + 3);
+        for (int i = 0; i < 9; i++) {
+            int x = 8 + i * 16, u = x - 72;
+            int top = 126 - (int) Math.round(98 * Math.sqrt(Math.max(0.0, 1 - u * u / 8836.0)));
+            drawIcicle(x, Math.max(0, top - 5), 20 + SkinArt.noise(i, 1, 1042) * 26 / 100, 6, 0xFF9CE4F0, 0xFF2C6CA0);
+        }
+        for (int y = 186; y < TALL; y++) {
+            for (int x = 0; x < WIDE; x++) {
+                float light = Math.max(0f, 1f - Math.abs(x - 72) / 62f) * (1f - (y - 186) / 40f);
+                int color = SkinArt.mixColors(0xFF1C4C84, 0xFFB8F4F4,
+                        (float) Math.floor(Math.max(0f, light) * 6f + ((x + y & 1) == 0 ? 0.4f : 0f)) / 6f);
+                if ((x * 2 + y * 5 + 400) % 53 < 2) color = SkinArt.mixColors(color, 0xFFFFFFFF, 0.4f);
+                setPixel(x, y, y == 186 ? 0xFF9CE4F0 : color);
+            }
+        }
+        for (int i = 0; i < 7; i++) {
+            int x = i * 21 + SkinArt.noise(i, 1, 1043) % 9;
+            int tall = 10 + SkinArt.noise(i, 2, 1043) * 15 / 100;
+            for (int k = -1; k <= 1; k++) {
+                for (int j = 0; j < tall - Math.abs(k) * 5; j++) {
+                    int half = Math.min(2, (tall - Math.abs(k) * 5 - j) / 2);
+                    for (int q = -half; q <= half; q++) {
+                        setPixel(x + k * (3 + j / 4) + q, 192 - j,
+                                q < 0 ? 0xFFE8FFFF : q == 0 ? 0xFF9CECF4 : 0xFF4CA4D0);
+                    }
+                }
+            }
+            if ((phase + i * 3) % 8 < 2) {
+                fillBox(x - 2, 192 - tall, 5, 1, 0xFFFFFFFF);
+                fillBox(x, 190 - tall, 1, 5, 0xFFFFFFFF);
+            }
+        }
+    }
+
+    private static void paintIceCavernFront() {
+        for (int i = 0; i < 10; i++) {
+            int x = i * 14 + SkinArt.noise(i, 1, 1044) % 8;
+            drawIcicle(x, 0, 10 + SkinArt.noise(i, 2, 1044) * 26 / 100, 7, 0xFF5CB0D4, 0xFF123464);
+        }
+        for (int x = 0; x < WIDE; x++) {
+            int top = 198 - SkinArt.noise(x / 7, 1, 1045) * 9 / 100 + Math.abs(x % 7 - 3) / 2;
+            for (int y = top; y < TALL; y++) {
+                setPixel(x, y, y == top ? 0xFF7CCCE0 : (x + y) % 9 < 3 ? 0xFF1C4478 : 0xFF143464);
+            }
+        }
+    }
+
+    private static void drawVines(int x, int top, int tall, int seed, int phase, int light, int dark) {
+        for (int j = 0; j < tall; j++) {
+            int at = x + (int) Math.round(Math.sin(j * 0.25 + seed + phase * Math.PI / 4.0) * j / 18.0);
+            setPixel(at, top + j, dark);
+            if (j % 3 != 0) setPixel(at + (j % 6 < 3 ? 1 : -1), top + j, light);
+        }
+    }
+
+    private static void drawRuinedBlock(int x, int base, int wide, int tall, int seed, int light, int middle, int dark,
+            int hole, int phase) {
+        for (int k = 0; k < wide; k++) {
+            int cut = SkinArt.noise(k / 3, seed, 1051) % 11 + (seed % 2 == 0 ? k / 3 : (wide - k) / 3);
+            fillBox(x + k, base - tall + cut, 1, tall - cut + 60, k < 2 ? light : k > wide - 5 ? dark : middle);
+            if (SkinArt.noise(k / 2, seed, 1052) < 72) {
+                fillBox(x + k, base - tall + cut - 2, 1, 3 + SkinArt.noise(k, seed, 1053) % 4,
+                        k % 3 == 0 ? 0xFF9CD46C : 0xFF5CA458);
+            }
+        }
+        for (int row = 0; row * 8 + 18 < tall; row++) {
+            int y = base - tall + 18 + row * 8;
+            fillBox(x, y + 6, wide, 1, dark);
+            for (int k = 3; k < wide - 3; k += 5) {
+                int roll = SkinArt.noise(k, row, seed + 1054);
+                fillBox(x + k, y, 3, 5, roll < 22 ? 0xFFBCE8E4 : hole);
+                if (roll > 80) fillBox(x + k - 1, y + 3, 5, 3, 0xFF5CA458);
+            }
+        }
+        for (int k = 0; k < 3; k++) {
+            drawVines(x + 3 + k * (wide - 6) / 2, base - tall + 10, 16 + SkinArt.noise(k, seed, 1055) * 34 / 100,
+                    seed + k, phase, 0xFF8CCC64, 0xFF3C8450);
+        }
+    }
+
+    private static void drawDeer(int x, int base, boolean grazing, int light, int dark) {
+        fillBox(x - 5, base - 8, 11, 4, light);
+        fillBox(x - 5, base - 5, 11, 1, 0xFFE8D4B0);
+        int[] legs = {-5, -3, 3, 5};
+        for (int leg : legs) fillBox(x + leg, base - 4, 1, 4, dark);
+        fillBox(x + 6, base - 9, 1, 2, 0xFFF8F0DC);
+        if (grazing) {
+            fillBox(x - 7, base - 7, 2, 4, light);
+            fillBox(x - 10, base - 4, 4, 2, light);
+            return;
+        }
+        for (int i = 0; i < 5; i++) fillBox(x - 5 - i / 2, base - 9 - i, 2, 2, light);
+        fillBox(x - 10, base - 15, 4, 2, light);
+        setPixel(x - 8, base - 15, 0xFF2C2024);
+        fillBox(x - 6, base - 18, 1, 3, dark);
+        fillBox(x - 8, base - 19, 1, 3, dark);
+        fillBox(x - 4, base - 19, 1, 3, dark);
+    }
+
+    private static void paintOvergrownCity(int phase) {
+        fillSky(0xFF5CB4D8, 0xFF94D4DC, 0xFFCCECD0, 0xFFF4F4C0, 0xFFFFECB0);
+        glow(34, 60, 64, 0xFFFFFCE0, 0.7f);
+        drawCloud(96, 70, 9, 0xFFFFFFFF, 0xFFD4ECE8);
+        drawCloud(132, 42, 6, 0xFFFFFFFF, 0xFFD4ECE8);
+        useLayer(1);
+        drawDisc(34, 60, 11, 0xFFFFFCE4);
+        useLayer(2);
+        for (int i = 0; i < 9; i++) {
+            int x = i * 16 + SkinArt.noise(i, 1, 1056) % 6;
+            int tall = 44 + SkinArt.noise(i, 2, 1056) * 52 / 100;
+            int wide = 10 + SkinArt.noise(i, 3, 1056) % 5;
+            for (int k = 0; k < wide; k++) {
+                int cut = SkinArt.noise(k / 4, i, 1057) % 10;
+                fillBox(x + k, 186 - tall + cut, 1, tall, k < 2 ? 0xFFC4DCCC : k > wide - 4 ? 0xFF84AEB0 : 0xFFA0C4BC);
+                if (SkinArt.noise(k / 2, i, 1058) < 60) fillBox(x + k, 185 - tall + cut, 1, 4, 0xFF94C48C);
+            }
+            for (int y = 200 - tall; y < 180; y += 6) {
+                for (int k = 3; k < wide - 2; k += 3) setPixel(x + k, y, 0xFF7CA4AC);
+            }
+        }
+        if (layers == null) mistBand(150, 190, 0xFFF4F8D0, 0.5f, 2);
+        useLayer(3);
+        drawRuinedBlock(6, 190, 27, 104, 4, 0xFFE0DCC4, 0xFFACB0A0, 0xFF707C7C, 0xFF44585C, phase);
+        drawRuinedBlock(100, 190, 32, 86, 7, 0xFFD8D4C0, 0xFFA0A89C, 0xFF687478, 0xFF40545C, phase + 3);
+        drawRoundTree(20, 96, 9, 31, 0xFFB4E070, 0xFF6CB45C, 0xFF3C7C50, 0xFF6C5444);
+        drawRoundTree(116, 112, 8, 37, 0xFFB4E070, 0xFF6CB45C, 0xFF3C7C50, 0xFF6C5444);
+        for (int y = 116; y < 192; y++) {
+            for (int k = 0; k < 5; k++) {
+                int flow = (y * 3 + k * 5 - phase * 6 + 480) % 16;
+                setPixel(34 + k + (y > 122 ? 0 : (122 - y) / 3 - 2), y,
+                        flow < 4 ? 0xFFFFFFFF : flow < 9 ? 0xFFC4F0F4 : 0xFF8CCCDC);
+            }
+        }
+        fillBox(48, 150, 52, 6, 0xFF949C94);
+        fillBox(48, 150, 52, 1, 0xFFDCDCC4);
+        fillBox(48, 155, 52, 1, 0xFF5C6C6C);
+        for (int i = 0; i < 9; i++) {
+            fillBox(48 + i * 6, 146, 1, 4, 0xFF84908C);
+            drawVines(50 + i * 6, 155, 8 + SkinArt.noise(i, 1, 1059) * 18 / 100, i, phase, 0xFF8CCC64, 0xFF3C8450);
+        }
+        fillBox(48, 146, 26, 1, 0xFFB4B8AC);
+        fillBox(60, 156, 6, 40, 0xFF84908C);
+        fillBox(60, 156, 1, 40, 0xFFB8BCAC);
+        fillBox(66, 141, 14, 8, 0xFFD8705C);
+        fillBox(68, 142, 4, 3, 0xFF9CD0D4);
+        fillBox(74, 142, 4, 3, 0xFF9CD0D4);
+        fillBox(66, 140, 14, 2, 0xFF6CB45C);
+        fillBox(68, 149, 2, 2, 0xFF34383C);
+        fillBox(76, 149, 2, 2, 0xFF34383C);
+        if (layers == null) {
+            drawLightShaft(36, 96, 58, 190, 9, 0xFFFFFCD8, 0.30f);
+            drawLightShaft(32, 60, 58, 190, 6, 0xFFFFFCD8, 0.24f);
+        }
+        useLayer(4);
+        drawHills(188, 4, 5, 0xFFA8DC68, 0xFF58A050);
+        for (int i = 0; i < 46; i++) {
+            int x = i * 22 / 7 + SkinArt.noise(i, 1, 1060) % 3;
+            int y = hillHeight(x, 188, 4, 5);
+            fillBox(x, y - 2 - i % 3, 1, 4, i % 2 == 0 ? 0xFFB8E474 : 0xFF6CB458);
+            if (i % 9 == 4) setPixel(x, y - 5, i % 2 == 0 ? 0xFFFFFFFF : 0xFFFFB0CC);
+        }
+        drawDeer(58, 190, phase > 2 && phase < 7, 0xFFC08454, 0xFF7C5038);
+        drawDeer(84, 191, phase < 3, 0xFFB47C50, 0xFF744C38);
+    }
+
+    private static void paintOvergrownCityFront() {
+        for (int x = 0; x < WIDE; x++) {
+            int top = 198 - SkinArt.noise(x / 3, 1, 1061) * 5 / 100;
+            for (int y = top; y < TALL; y++) setPixel(x, y, y < top + 2 ? 0xFF4C9450 : 0xFF2C6444);
+            if (x % 5 == 2) fillBox(x, top - 4 - x % 3, 1, 5, 0xFF5CA854);
+        }
+        drawLimb(40, 204, 44, 160, 3, 0xFF7C8C8C, 0xFF44545C);
+        fillBox(38, 152, 11, 9, 0xFF3C4C54);
+        fillBox(39, 153, 3, 7, 0xFFC8604C);
+        fillBox(43, 153, 3, 7, 0xFFD8B04C);
+        fillBox(47, 153, 1, 7, 0xFF4C9C64);
+        drawVines(42, 161, 26, 3, 0, 0xFF6CB458, 0xFF2C6444);
+        for (int i = 0; i < 3; i++) {
+            int x = 88 + i * 17;
+            fillBox(x, 190 - i % 2 * 3, 15, 14, 0xFF6C7C7C);
+            fillBox(x, 190 - i % 2 * 3, 15, 1, 0xFFA8B4A8);
+            fillBox(x + 3, 188 - i % 2 * 3, 8, 3, 0xFF4C9450);
+        }
+    }
+
+    private static void drawFlamingo(int x, int base, int phase, int body, int dark, boolean mirrored) {
+        int way = mirrored ? -1 : 1, dip = phase == 3 || phase == 4 ? 3 : 0;
+        int[][] boxes = {{0, 9, 1, 9}, {3, 9, 1, 9}, {-2, 14, 8, 4}, {-1, 15, 5, 1}, {-3, 19 - dip, 1, 6},
+                {-4, 22 - dip, 1, 4}, {-4, 24 - dip, 3, 2}, {-6, 23 - dip * 2, 2, 2}};
+        for (int i = 0; i < boxes.length; i++) {
+            int[] box = boxes[i];
+            int y = mirrored ? base + box[1] - box[3] : base - box[1];
+            fillBox(x + box[0], y, box[2], box[3], i < 2 ? dark : i == 7 ? 0xFF3C2C40 : i == 3 ? dark : body);
+        }
+        if (way < 0) fillBox(x - 1, base, 6, 1, dark);
+    }
+
+    private static void paintMirrorFlats(int phase) {
+        fillSky(0xFF3C5CB4, 0xFF7C8CD0, 0xFFD0A8D0, 0xFFFFB8A8, 0xFFFFDC9C);
+        int[] tones = {0xFFC87CA8, 0xFFE89CA8, 0xFFFFC4AC, 0xFFFFECCC};
+        int[][] heaps = {{20, 132, 17}, {38, 124, 21}, {60, 134, 13}, {104, 130, 18}, {124, 120, 15}, {138, 136, 12}};
+        for (int[] heap : heaps) {
+            for (int k = 0; k < 7; k++) {
+                int radius = heap[2] * (45 + SkinArt.noise(k, heap[0], 1071) * 40 / 100) / 100;
+                drawShadedBall(heap[0] + (k - 3) * heap[2] / 3, heap[1] - (3 - Math.abs(k - 3)) * heap[2] / 4, radius,
+                        0.55f, -0.75f, tones, 0.02f);
+            }
+        }
+        glow(84, 142, 46, 0xFFFFF4C8, 0.75f);
+        useLayer(1);
+        drawDisc(84, 141, 9, 0xFFFFFCE0);
+        useLayer(0);
+        for (int i = 0; i < 9; i++) {
+            int x = i * 17 + SkinArt.noise(i, 1, 1072) % 8;
+            int y = 34 + SkinArt.noise(i, 2, 1072) * 44 / 100;
+            int wide = 9 + i % 4 * 3;
+            for (int k = -wide; k <= wide; k++) {
+                int thick = (int) Math.round(Math.sqrt(1 - k * k / (double) (wide * wide)) * 2.4);
+                for (int j = 0; j < thick; j++) tintPixel(x + k, y - j, j == 0 ? 0xFFFFC8C0 : 0xFFE8B4D8, 0.8f);
+            }
+        }
+        int line = 152;
+        for (int x = 0; x < WIDE; x++) {
+            int top = line
+                    - Math.max(0,
+                            (int) Math.round(4.5 * Math.sin(x * Math.PI * 4.0 / WIDE + 1)
+                                            + 2 * Math.sin(x * Math.PI * 10.0 / WIDE)));
+            for (int y = top; y < line; y++) setPixel(x, y, y == top ? 0xFFB490C0 : 0xFF8C78B0);
+        }
+        for (int y = line; y < TALL; y++) {
+            int back = line - 1 - (y - line) * 2;
+            float deep = (y - line) / 60f;
+            for (int x = 0; x < WIDE; x++) {
+                int shift = y > line + 6
+                        ? (int) Math.round(Math.sin(y * 0.9 + phase * Math.PI / 4.0) * Math.min(2, (y - line) / 22))
+                        : 0;
+                int color = pixels[Math.max(0, back) * WIDE + wrap(x + shift, WIDE)];
+                setPixel(x, y, SkinArt.mixColors(color, 0xFF4C4C8C, 0.10f + 0.16f * Math.min(1f, deep)));
+            }
+        }
+        fillBox(0, line, WIDE, 1, 0xFFFFF0D8);
+        useLayer(1);
+        for (int i = 0; i < 22; i++) {
+            int y = line + 2 + i * 2;
+            int half = 2 + i / 3 + SkinArt.noise(i, phase / 2, 1073) % 4;
+            for (int k = -half; k <= half; k++) {
+                int x = 84 + k + SkinArt.noise(i, phase, 1074) % 3;
+                if (layers == null) tintPixel(x, y, 0xFFFFF8D8, 0.72f);
+                else setPixel(x, y, 0xFFFFF4D4);
+            }
+        }
+        useLayer(3);
+        int[][] birds = {{22, 170}, {34, 174}, {48, 169}, {112, 176}, {126, 171}};
+        for (int i = 0; i < birds.length; i++) {
+            int step = (phase + i * 3) % 8;
+            int tone = i % 2 == 0 ? 0xFFFF8CA0 : 0xFFFFB0B4;
+            drawFlamingo(birds[i][0], birds[i][1], step, SkinArt.mixColors(tone, 0xFF9C74A8, 0.42f), 0xFFA8688C, true);
+            drawFlamingo(birds[i][0], birds[i][1], step, tone, 0xFFD85C80, false);
+        }
+        useLayer(4);
+        for (int row = 0; row < 3; row++) {
+            int y = 187 + row * 4 + row * row;
+            int cell = 24 + row * 12;
+            for (int x = 0; x < WIDE; x++) {
+                int zig = Math.abs(wrap(x + row * cell / 2, cell) - cell / 2);
+                int up = zig < cell / 6 ? 0 : (zig - cell / 6) * (3 + row) / Math.max(1, cell / 3);
+                setPixel(x, y - Math.min(3 + row, up), 0xFFD0C0E4);
+                if (x % cell == 0) fillBox(x, y - 2, 1, 4 + row, 0xFFD0C0E4);
+            }
+        }
+    }
+
+    private static void drawShipWreck(int x, int base, int phase, int light, int middle, int dark) {
+        for (int i = 0; i < 74; i++) {
+            float along = i / 73f;
+            int deck = base - 26 - Math.round(16 * along * along) - Math.round(9 * (1 - along) * (1 - along)) + i / 9;
+            int keel = base + 4 - Math.round(20 * (float) Math.pow(along, 6))
+                    - Math.round(8 * (float) Math.pow(1 - along, 5));
+            boolean gap = i > 24 && i < 46;
+            for (int y = deck; y < keel; y++) {
+                int plank = (y - deck) % 5;
+                boolean rib = i % 6 < 2;
+                if (gap && !rib && y > deck + 3 + SkinArt.noise(i / 2, 3, 1081) % 5 && y < keel - 4) {
+                    setPixel(x + i, y, 0xFF1C2430);
+                    continue;
+                }
+                int color = plank == 0 ? dark
+                        : y < deck + 3 ? light
+                        : SkinArt.noise(i / 7, (y - deck) / 5, 1082) < 34 ? SkinArt.mixColors(middle, light, 0.4f)
+                        : middle;
+                if (rib && gap) color = SkinArt.mixColors(middle, dark, 0.35f);
+                if (y > keel - 5 && SkinArt.noise(i, y, 1083) < 44) color = 0xFF4C7C68;
+                setPixel(x + i, y, color);
+            }
+            if (i % 8 == 3 && !(gap && i < 40)) fillBox(x + i, deck - 5, 1, 5, light);
+        }
+        drawLimb(x + 73, base - 41, x + 92, base - 54, 2, light, dark);
+        drawLimb(x + 28, base - 26, x + 36, base - 100, 3, light, dark);
+        drawLimb(x + 54, base - 30, x + 60, base - 76, 3, light, dark);
+        drawLimb(x + 20, base - 78, x + 50, base - 73, 2, light, dark);
+        drawLimb(x + 60, base - 76, x + 66, base - 72, 2, light, dark);
+        for (int i = 0; i < 25; i++) {
+            int top = base - 76 + i / 6;
+            int tall = 25 + SkinArt.noise(i / 3, 2, 1084) * 15 / 100
+                    + (int) Math.round(2 * Math.sin(i * 0.4 + phase * Math.PI / 4.0));
+            for (int j = 0; j < tall; j++) {
+                boolean ripped = j > 9 && Math.abs(i - 21 + (j - 9) / 2) < 1 + (j - 9) / 9;
+                if (ripped || j > tall - 6 && i % 5 == 0) continue;
+                int wave = (int) Math.round(Math.sin(j * 0.2 + phase * Math.PI / 4.0) * j / 12.0);
+                setPixel(x + 23 + i + wave, top + j,
+                        (i + j / 3) % 9 == 0 ? 0xFFB4A890 : i < 9 ? 0xFFF0E4C8 : 0xFFD8CCB0);
+            }
+        }
+        drawCableSag(x + 36, base - 100, x + 74, base - 42, 5, dark);
+        drawCableSag(x + 36, base - 100, x + 2, base - 34, 4, dark);
+        fillBox(x + 9, base - 42, 1, 9, dark);
+        fillBox(x + 7, base - 33 + (phase % 4 == 1 ? 0 : 0), 5, 6, 0xFF3C3438);
+        fillBox(x + 8, base - 32, 3, 4, phase % 3 == 0 ? 0xFFFFE8A0 : 0xFFFFC860);
+    }
+
+    private static void paintShipwreckCove(int phase) {
+        fillSky(0xFF2C4C6C, 0xFF547C94, 0xFF94B0AC, 0xFFE0D0B0, 0xFFFFD8A0);
+        glow(112, 128, 56, 0xFFFFECC0, 0.72f);
+        for (int i = 0; i < 6; i++) {
+            drawCloud(i * 25 + 8, 52 + SkinArt.noise(i, 1, 1085) * 34 / 100, 7 + i % 3 * 2, 0xFF9CB4B8, 0xFF7494A4);
+        }
+        useLayer(1);
+        drawDisc(112, 128, 10, 0xFFFFF4D4);
+        useLayer(2);
+        for (int x = 0; x < WIDE; x++) {
+            double u = x * Math.PI * 2.0 / WIDE;
+            int top = 128
+                    - (int) Math.round(20 * Math.max(-0.4, Math.sin(u - 0.9)) + 6 * Math.sin(u * 3)
+                                    + 3 * Math.sin(u * 8));
+            for (int y = top; y < 166; y++) {
+                int across = x - 104;
+                if (across * across / 260.0 + (y - 168) * (y - 168) / 760.0 < 1) continue;
+                int color = facetShade(x, y, 9, 1086) > 66 ? 0xFF7C9094 : 0xFF5C7480;
+                setPixel(x, y, y < top + 3 ? 0xFF7CA07C : color);
+            }
+        }
+        if (layers == null) mistBand(136, 172, 0xFFECE4C8, 0.5f, 6);
+        useLayer(3);
+        drawWater(162, TALL, 0xFFBCC4B4, 0xFF3C6C7C, 0xFFFFF4D8, phase, 1087);
+        for (int i = 0; i < 14; i++) {
+            fillBox(106 + SkinArt.noise(i, phase / 2, 1088) % 13, 163 + i * 2, 4 + i % 3 * 2, 1, 0xFFFFF0C8);
+        }
+        useLayer(4);
+        for (int x = 0; x < WIDE; x++) {
+            int top = 187
+                    - (int) Math.round(3 * Math.sin(x * Math.PI * 2.0 / WIDE + 2)
+                                    + 1.5 * Math.sin(x * Math.PI * 6.0 / WIDE));
+            int foam = 3 + (int) Math.round(1.6 * Math.sin(x * 0.2 + phase * Math.PI / 4.0));
+            fillBox(x, top - foam, 1, foam, 0xFFF0F8F0);
+            for (int y = top; y < TALL; y++) {
+                setPixel(x, y, y < top + 3 ? 0xFFA89880 : SkinArt.noise(x, y, 1089) < 9 ? 0xFFF0DCB0 : 0xFFD0B890);
+            }
+        }
+        drawShipWreck(16, 190, phase, 0xFFB48C68, 0xFF805C4C, 0xFF4C3840);
+        for (int i = 0; i < 4; i++) {
+            int x = 104 + i * 10, y = 192 + i % 2 * 3;
+            if (i % 2 == 0) {
+                fillBox(x, y - 8, 8, 8, 0xFFA87C50);
+                fillBox(x, y - 8, 8, 1, 0xFFDCB07C);
+                fillBox(x + 3, y - 8, 1, 8, 0xFF74503C);
+            } else {
+                fillBox(x, y - 7, 6, 7, 0xFF94603C);
+                fillBox(x, y - 6, 6, 1, 0xFFC8B4A0);
+                fillBox(x, y - 2, 6, 1, 0xFFC8B4A0);
+            }
+        }
+        drawGulls(70, 70, 1090, 5, phase, 0xFFF8F4E8);
+    }
+
+    private static void paintShipwreckCoveFront() {
+        for (int k = 0; k < 4; k++) {
+            int x = k * 37 + SkinArt.noise(k, 1, 1091) % 12;
+            int wide = 12 + k % 2 * 7;
+            for (int i = -wide; i <= wide; i++) {
+                int top = 200 - (int) Math.round(Math.sqrt(Math.max(0, wide * wide - i * i)) * 0.62)
+                        - SkinArt.noise((x + i) / 3, k, 1092) % 3;
+                for (int y = top; y < TALL; y++) {
+                    setPixel(x + i, y, y < top + 2 ? 0xFF7C8C8C : i > wide / 3 ? 0xFF2C3C48 : 0xFF44545C);
+                }
+            }
+        }
+        for (int i = 0; i < 12; i++) {
+            int x = i * 12 + 5;
+            drawLimb(x, 203, x + 3 - i % 3 * 2, 190 - i % 4 * 2, 1, 0xFFB0A878, 0xFFB0A878);
+        }
+    }
+
+    private static void drawStormTower(int x, int base, int wide, int tall, int seed, int[] tones, float inside,
+            int spark) {
+        int rows = 13;
+        for (int row = 0; row <= rows; row++) {
+            float up = row / (float) rows;
+            float span = up > 0.88f ? 1.7f
+                    : up > 0.76f ? 1.2f
+                    : 0.78f - 0.2f * up + 0.16f * (float) Math.sin(row * 1.4f + seed);
+            int count = up > 0.88f ? 11 : 8;
+            for (int i = 0; i < count; i++) {
+                int spotX = x + Math.round((i / (count - 1f) - 0.5f) * wide * span) + SkinArt.noise(i, row, seed) % 5
+                        - 2;
+                int spotY = base - Math.round(tall * up) + SkinArt.noise(i, row, seed + 1) % 6 - 3;
+                int radius = Math.max(3,
+                        Math.round(wide * (up > 0.88f ? 0.10f : 0.17f)) + SkinArt.noise(i, row, seed + 2) % 4 - 1);
+                for (int dy = -radius; dy <= radius; dy++) {
+                    int half = (int) Math.round(Math.sqrt(radius * radius + radius * 0.6 - dy * dy));
+                    for (int dx = -half; dx <= half; dx++) {
+                        float bump = (-dx * 0.45f - dy * 0.85f) / radius;
+                        float side = (spotX + dx - x) / (wide * 0.5f);
+                        float light = 0.26f + 0.17f * bump - 0.20f * side + 0.42f * up
+                                + ((spotX + dx + spotY + dy & 1) == 0 ? 0.045f : -0.045f);
+                        int color = tones[Math.max(0, Math.min(tones.length - 1, (int) (light * tones.length)))];
+                        if (inside > 0f) {
+                            float far = (float) Math.hypot(side * 0.9f,
+                                    (spotY + dy - base + tall * 0.5f) / (tall * 0.42f));
+                            float shine = Math.max(0f, 1f - far) * (0.75f + 0.45f * bump);
+                            shine = (float) Math.floor(shine * 8f + ((spotX + dx + spotY + dy & 1) == 0 ? 0.6f : 0.1f))
+                                    / 8f;
+                            if (shine > 0f) {
+                                color = SkinArt.mixColors(color, spark, Math.min(1f, shine * 1.25f) * inside);
+                            }
+                        }
+                        setPixel(spotX + dx, spotY + dy, color);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void drawBranchedBolt(int x, int top, int bottom, int seed) {
+        int at = x;
+        for (int y = top; y < bottom; y++) {
+            if (y % 5 == 0) at += SkinArt.noise(y, 1, seed) % 7 - 3;
+            fillBox(at - 1, y, 3, 1, 0xFFB8B0FF);
+            setPixel(at, y, 0xFFFFFFFF);
+            if (y % 17 == 9) {
+                int side = SkinArt.noise(y, 2, seed) < 50 ? -1 : 1;
+                for (int i = 1; i < 11; i++) setPixel(at + side * i, y + i * 3 / 2, i < 6 ? 0xFFE8E4FF : 0xFFA49CF0);
+            }
+        }
+    }
+
+    private static void paintThunderheads(int phase) {
+        fillSky(0xFF0C0C2C, 0xFF1C1A4C, 0xFF3A2C70, 0xFF704488, 0xFFC86C90, 0xFFF4A894);
+        drawStars(80, 44, phase / 2, 0xFFE8E4FF);
+        float first = phase == 1 ? 0.95f : phase == 2 ? 0.4f : phase == 3 ? 0.75f : 0f;
+        float second = phase == 5 ? 0.9f : phase == 6 ? 0.5f : 0f;
+        if (first > 0f) glow(46, 118, 66, 0xFFB8A8FF, first * 0.5f);
+        if (second > 0f) glow(116, 126, 60, 0xFFB8A8FF, second * 0.5f);
+        useLayer(2);
+        int[] far = {0xFF3C3474, 0xFF54448C, 0xFF7C5C9C, 0xFFAC7CA8};
+        drawStormTower(16, 178, 26, 60, 1101, far, second * 0.4f, 0xFFD8D0FF);
+        drawStormTower(82, 180, 30, 72, 1102, far, first * 0.4f, 0xFFD8D0FF);
+        useLayer(3);
+        int[] near = {0xFF2C2458, 0xFF44347C, 0xFF6C4C98, 0xFFA870AC, 0xFFE8A4B4};
+        if (phase == 1) drawBranchedBolt(48, 138, 190, 1103);
+        if (phase == 5) drawBranchedBolt(120, 146, 192, 1104);
+        drawStormTower(46, 172, 40, 106, 1105, near, first, 0xFFF0ECFF);
+        drawStormTower(118, 178, 34, 82, 1106, near, second, 0xFFF0ECFF);
+        useLayer(4);
+        int[] low = {0xFF241E50, 0xFF3A2E70, 0xFF5C4490, 0xFF9468A8};
+        if (first + second > 0f) {
+            for (int i = 1; i < 4; i++) low[i] = SkinArt.mixColors(low[i], 0xFFB8B0FF, (first + second) * 0.22f);
+        }
+        drawCloudBank(190, 11, 10, 1107, -0.3f, -0.9f, low, 0xFF1C1844);
+    }
+
+    private static void paintThunderheadsFront() {
+        int[] tones = {0xFF18143C, 0xFF241E54, 0xFF383070, 0xFF544490};
+        drawCloudBank(201, 8, 9, 1108, -0.3f, -0.9f, tones, 0xFF14102F);
+    }
+
+    private static void drawTelescope(int x, int base, int color, int light) {
+        drawLimb(x, base - 12, x - 5, base, 1, color, color);
+        drawLimb(x, base - 12, x + 5, base, 1, color, color);
+        drawLimb(x, base - 12, x + 1, base, 1, color, color);
+        drawLimb(x - 5, base - 9, x + 7, base - 20, 3, light, color);
+        fillBox(x + 6, base - 23, 4, 4, light);
+    }
+
+    private static void paintSolarEclipse(int phase) {
+        fillSky(0xFF060818, 0xFF0C1230, 0xFF1C2450, 0xFF4C3C6C, 0xFFB45C5C, 0xFFFFA458);
+        drawStars(130, 66, phase, 0xFFDCE8FF);
+        int sunX = 72, sunY = 74;
+        useLayer(1);
+        for (int y = -70; y <= 70; y++) {
+            for (int x = -70; x <= 70; x++) {
+                double far = Math.hypot(x, y);
+                if (far > 69 || sunY + y < 0) continue;
+                double turn = Math.atan2(y, x);
+                double beam = 0.62 + 0.26 * Math.pow(Math.abs(Math.cos(turn - 0.4)), 5)
+                        + 0.16 * Math.sin(turn * 7 + 1.2 + 0.12 * Math.sin(phase * Math.PI / 4.0))
+                        + 0.10 * Math.sin(turn * 17 + phase * Math.PI / 4.0) + 0.06 * Math.sin(turn * 31);
+                double glow = Math.exp(-(far - 15) / (9.5 * beam)) * 0.98;
+                double amount = Math.floor(Math.min(1.0, glow) * 13 + ((x + y & 1) == 0 ? 0.5 : 0.0)) / 13.0;
+                int shine = far < 22 ? 0xFFFFF8EC : 0xFFB8CCFF;
+                if (layers == null) {
+                    tintPixel(sunX + x, sunY + y, shine, (float) amount);
+                } else if (amount > 0.0) {
+                    setPixel(sunX + x, sunY + y, (int) Math.round(255 * Math.sqrt(amount)) << 24 | shine & 0xFFFFFF);
+                }
+            }
+        }
+        drawDisc(sunX, sunY, 15, 0xFFFFFFFF);
+        drawDisc(sunX, sunY, 14, 0xFF080A18);
+        for (int i = 0; i < 5; i++) {
+            double turn = -2.3 + i * 0.35;
+            setPixel(sunX + (int) Math.round(Math.cos(turn) * 15), sunY + (int) Math.round(Math.sin(turn) * 15),
+                    0xFFFF7C9C);
+        }
+        int bead = 1 + (phase < 4 ? phase : 7 - phase) / 2;
+        fillBox(sunX + 11 - bead, sunY - 11, bead * 2 + 1, 1, 0xFFFFFFFF);
+        fillBox(sunX + 11, sunY - 11 - bead, 1, bead * 2 + 1, 0xFFFFFFFF);
+        useLayer(2);
+        drawRange(182, 34, 6, 0xFF5C4468, 0xFF3C3054, 0);
+        if (layers == null) mistBand(156, 186, 0xFFE88C64, 0.4f, 4);
+        useLayer(3);
+        drawHills(182, 9, 5, 0xFF544060, 0xFF2C2444);
+        for (int i = 0; i < 16; i++) {
+            int x = i * 9 + SkinArt.noise(i, 1, 1111) % 5;
+            if (x > 52 && x < 104) continue;
+            drawPine(x, hillHeight(x, 182, 9, 5) + 2, 12 + SkinArt.noise(i, 2, 1111) * 12 / 100, 0xFF342C4C,
+                    0xFF201C38);
+        }
+        drawTelescope(78, hillHeight(78, 182, 9, 5) + 1, 0xFF181830, 0xFF8C7CA0);
+        int tent = hillHeight(96, 182, 9, 5) + 2;
+        for (int i = 0; i < 11; i++) {
+            fillBox(96 - i * 9 / 10, tent - 11 + i, i * 9 / 10, 1, 0xFFC8704C);
+            fillBox(96, tent - 11 + i, i * 9 / 10, 1, 0xFF743C4C);
+        }
+        fillBox(94, tent - 5, 3, 5, 0xFFFFD88C);
+        for (int i = 0; i < 2; i++) {
+            int x = 63 + i * 7, y = hillHeight(x, 182, 9, 5) + 1;
+            fillBox(x, y - 8, 3, 6, 0xFF181830);
+            fillBox(x, y - 11, 3, 3, 0xFF181830);
+            fillBox(x, y - 2, 1, 2, 0xFF181830);
+            fillBox(x + 2, y - 2, 1, 2, 0xFF181830);
+        }
+        useLayer(4);
+        drawHills(192, 4, 8, 0xFF3C3050, 0xFF1C1834);
+        for (int i = 0; i < 40; i++) {
+            int x = i * 18 / 5 + SkinArt.noise(i, 1, 1112) % 3;
+            int sway = (phase + i) % 8 < 4 ? 0 : 1;
+            int y = hillHeight(x, 192, 4, 8);
+            fillBox(x, y - 3, 1, 4, 0xFF3C3050);
+            setPixel(x + sway, y - 4, 0xFF5C4868);
+        }
+    }
+
+    private static void paintSolarEclipseFront() {
+        for (int x = 0; x < WIDE; x++) {
+            int top = 199 - SkinArt.noise(x / 4, 1, 1113) * 4 / 100;
+            for (int y = top; y < TALL; y++) setPixel(x, y, 0xFF120F24);
+            if (x % 3 == 0) fillBox(x, top - 3 - SkinArt.noise(x, 2, 1113) * 6 / 100, 1, 5, 0xFF1C1834);
+        }
+        drawPine(12, 206, 46, 0xFF1C1834, 0xFF120F24);
+        drawPine(24, 206, 32, 0xFF1C1834, 0xFF120F24);
+        drawPine(132, 206, 38, 0xFF1C1834, 0xFF120F24);
+    }
+
+    private static void drawBench(int x, int base, int light, int dark) {
+        fillBox(x, base - 6, 13, 1, light);
+        fillBox(x, base - 4, 13, 1, light);
+        fillBox(x - 1, base - 2, 15, 1, light);
+        fillBox(x + 1, base - 6, 1, 6, dark);
+        fillBox(x + 11, base - 6, 1, 6, dark);
+    }
+
+    private static void drawParkLamp(int x, int base, int tall, int color) {
+        fillBox(x, base - tall, 1, tall, color);
+        fillBox(x - 1, base - 2, 3, 2, color);
+        fillBox(x - 2, base - tall - 5, 5, 1, color);
+        fillBox(x - 1, base - tall - 4, 3, 4, 0xFFFFF6CC);
+        fillBox(x - 1, base - tall - 6, 3, 1, color);
+    }
+
+    private static void drawDuck(int x, int y, boolean toRight, int body, int shade, int head) {
+        int way = toRight ? 1 : -1;
+        fillBox(x - 3, y - 2, 7, 2, body);
+        fillBox(x - 2, y, 5, 1, shade);
+        setPixel(x - 4 * way, y - 3, body);
+        fillBox(x + (toRight ? 2 : -3), y - 5, 2, 3, head);
+        setPixel(x + 4 * way, y - 4, 0xFFFFB03C);
+    }
+
+    private static void drawFountain(int x, int base, int phase) {
+        for (int side = -1; side <= 1; side += 2) {
+            for (int ring = 0; ring < 3; ring++) {
+                int reach = 6 + ring * 5, rise = 30 - ring * 8;
+                for (int i = 0; i <= 26; i++) {
+                    if ((i + phase * 2 + ring) % 4 == 3) continue;
+                    float t = i / 26f;
+                    int dropX = x + Math.round(side * reach * t);
+                    int dropY = base - Math.round(rise * 4f * t * (1f - t) * (1f - t * 0.25f) + 5f * (1f - t));
+                    setPixel(dropX, dropY, i % 3 == 0 ? 0xFFFFFFFF : 0xFFD0F4F4);
+                }
+            }
+        }
+        for (int i = 0; i < 26; i++) setPixel(x, base - 4 - i, (i + phase) % 4 == 0 ? 0xFFC0ECF0 : 0xFFFFFFFF);
+        fillBox(x - 5, base - 4, 11, 1, 0xFFF4F0E0);
+        fillBox(x - 3, base - 3, 7, 1, 0xFFC8C4B8);
+        fillBox(x - 1, base - 2, 3, 3, 0xFFA8A8A4);
+        fillBox(x - 14, base + 1, 29, 1, 0xFFF4FCF8);
+    }
+
+    private static void paintCityPark(int phase) {
+        fillSky(0xFF4EC0CA, 0xFF7CD4D4, 0xFFB4E8DC, 0xFFE8F8DC, 0xFFFFF4CC);
+        glow(38, 66, 46, 0xFFFFFCE0, 0.7f);
+        useLayer(1);
+        drawDisc(38, 66, 12, 0xFFFFFBE0);
+        useLayer(2);
+        drawCloud(100, 44, 13, 0xFFFFFFFF, 0xFFD4F0E8);
+        drawCloud(64, 92, 9, 0xFFFFFFFF, 0xFFDCF4E4);
+        drawCloud(134, 84, 8, 0xFFF8FFF8, 0xFFD4F0E4);
+        for (int x = 0; x < WIDE; x++) {
+            int bank = 118 + (int) Math.round(5 * Math.sin(x * Math.PI / 12.0) * Math.sin(x * Math.PI / 36.0 + 1));
+            fillBox(x, bank, 1, 40, 0xFFECFAE4);
+        }
+        for (int pass = 0; pass < 2; pass++) {
+            int wall = pass == 0 ? 0xFFB4E4D8 : 0xFF90D0CC;
+            int edge = pass == 0 ? 0xFFD0F0E0 : 0xFFB8E4D8;
+            for (int i = 0; i < 11; i++) {
+                int x = i * 13 + pass * 6;
+                int wide = 8 + SkinArt.noise(i, pass, 1301) % 5;
+                int tall = 22 + pass * -5 + SkinArt.noise(i, pass, 1302) * 30 / 100;
+                fillBox(x, 160 - tall, wide, tall, wall);
+                fillBox(x, 160 - tall, 2, tall, edge);
+                fillBox(x, 159 - tall, wide, 1, edge);
+                if (i % 3 == 0) fillBox(x + wide / 2, 152 - tall, 1, 8, wall);
+                for (int row = 163 - tall; row < 156; row += 4) {
+                    for (int k = 3; k < wide - 1; k += 3) {
+                        fillBox(x + k, row, 1, 2, SkinArt.noise(k + i * 9, row, 1303) < 30 ? 0xFFFFF4C0 : edge);
+                    }
+                }
+            }
+        }
+        useLayer(3);
+        for (int i = 0; i < 16; i++) {
+            drawRoundTree(i * 9 + 2, 168, 8 + SkinArt.noise(i, 2, 1304) % 5, i + 60,
+                    i % 5 == 2 ? 0xFFFFD8E4 : 0xFFA4E07C, i % 5 == 2 ? 0xFFF8A8C0 : 0xFF74C464,
+                    i % 5 == 2 ? 0xFFD07898 : 0xFF4C9C5C, 0xFF7C5C4C);
+        }
+        fillBox(0, 167, WIDE, 3, 0xFF8CD468);
+        for (int x = 0; x < WIDE; x++) {
+            double shore = Math.sin(x * Math.PI / 24.0) * 2 + Math.sin(x * Math.PI / 9.0);
+            int top = 170 + (int) Math.round(shore * 0.4);
+            int bottom = 188 + (int) Math.round(shore);
+            for (int y = top; y < bottom; y++) {
+                boolean glint = (x + y * 7 + phase * 3 + 200) % 23 < 3 && y % 3 == 0;
+                setPixel(x, y, y == top ? 0xFFE8FCF4 : glint ? 0xFFF8FFFC : y < top + 6 ? 0xFF8CDCDC : 0xFF64C4D0);
+            }
+            fillBox(x, bottom, 1, TALL - bottom, 0xFF84CC60);
+            setPixel(x, bottom, 0xFFD8F498);
+        }
+        drawFountain(74, 180, phase);
+        for (int i = 0; i < 3; i++) {
+            int swim = wrap(20 + phase - i * 8, WIDE);
+            if (i == 0) drawDuck(swim, 183, true, 0xFFFFFFFF, 0xFFD8E4E0, 0xFFFFFFFF);
+            else fillBox(swim, 181 + (phase + i) / 2 % 2, 3, 2, 0xFFFFE070);
+        }
+        useLayer(4);
+        for (int x = 0; x < WIDE; x++) {
+            int middle = 197 + (int) Math.round(2.5 * Math.sin(x * Math.PI / 36.0));
+            fillBox(x, middle, 1, 5, 0xFFF4E4B8);
+            setPixel(x, middle - 1, 0xFFC4A878);
+            if (SkinArt.noise(x, 3, 1305) < 20) setPixel(x, middle + 2, 0xFFD8C090);
+        }
+        drawParkLamp(12, 196, 22, 0xFF3C6C64);
+        drawParkLamp(112, 198, 22, 0xFF3C6C64);
+        drawBench(24, 196, 0xFFC88454, 0xFF4C5450);
+        drawBench(122, 197, 0xFFC88454, 0xFF4C5450);
+    }
+
+    private static void paintCityParkFront() {
+        for (int x = 0; x < WIDE; x++) {
+            double u = x * Math.PI * 2.0 / WIDE;
+            int top = 200 - (int) Math.round(3 * Math.abs(Math.sin(u * 4)) + 2 * Math.abs(Math.sin(u * 7 + 1)));
+            for (int y = top; y < TALL; y++) {
+                int leaf = SkinArt.noise(x / 2, y / 2, 1306);
+                setPixel(x, y, y == top ? 0xFFB8EC84 : leaf < 26 ? 0xFF8CD468 : leaf > 84 ? 0xFF4CA054 : 0xFF6CBC5C);
+            }
+        }
+        for (int i = 0; i < 26; i++) {
+            int x = SkinArt.noise(i, 1, 1307) * WIDE / 100;
+            int y = 201 + SkinArt.noise(i, 2, 1307) % 6;
+            fillBox(x, y, 2, 2, i % 3 == 0 ? 0xFFFFFFFF : i % 3 == 1 ? 0xFFFFE05C : 0xFFFF9CB4);
+        }
+    }
+
+    private static void drawWillow(int x, int base, int tall, int size, int phase, int seed, int[] tones) {
+        for (int j = 0; j < tall; j++) {
+            int lean = (int) Math.round(Math.sin(j * 0.09 + seed) * 2);
+            int half = j < 5 ? 3 : 2;
+            fillBox(x + lean - half, base - j, half * 2 + 1, 1, tones[3]);
+            setPixel(x + lean - half, base - j, tones[4]);
+        }
+        int top = base - tall;
+        for (int strand = -size; strand <= size; strand++) {
+            double across = strand / (double) size;
+            int crown = top - (int) Math.round(size * 0.55 * Math.sqrt(1 - across * across * 0.98));
+            int length = (int) Math.round(tall * (0.62 + 0.24 * Math.abs(across))
+                            + SkinArt.noise(strand + 90, seed, 1311) * tall * 0.24 / 100);
+            int tone = SkinArt.noise((strand + 90) / 2, seed, 1312);
+            for (int j = 0; j < length; j++) {
+                double sway = Math.sin(phase * Math.PI / 4.0 + strand * 0.18 + j * 0.05) * j * j / (tall * 26.0);
+                int at = x + strand + (int) Math.round(across * j * 0.07 + sway);
+                int color = tone < 34 ? tones[0] : tone < 74 ? tones[1] : tones[2];
+                if (j < size / 3 && strand < 0) color = tones[0];
+                if (j > size / 2 && tone > 60 && (strand & 1) == 0) continue;
+                if ((j + strand * 3 + 300) % 5 == 0) color = SkinArt.mixColors(color, tones[0], 0.5f);
+                setPixel(at, crown + j, color);
+            }
+        }
+    }
+
+    private static void drawSwan(int x, int y, boolean toRight) {
+        int way = toRight ? 1 : -1;
+        fillBox(x - 5, y - 3, 11, 3, 0xFFFFFFFF);
+        fillBox(x - 4, y, 9, 1, 0xFFD0DCE4);
+        fillBox(x - 3 - way, y - 5, 6, 2, 0xFFFFFFFF);
+        fillBox(x - 2 - way, y - 4, 5, 1, 0xFFE0E8EC);
+        for (int j = 0; j < 7; j++) setPixel(x + way * (5 + (j > 1 && j < 5 ? 1 : 0)), y - 3 - j, 0xFFFFFFFF);
+        fillBox(x + (toRight ? 6 : -7), y - 10, 2, 2, 0xFFFFFFFF);
+        setPixel(x + way * 8, y - 9, 0xFFFF9C3C);
+        setPixel(x + way * 7, y - 9, 0xFF3C3C44);
+    }
+
+    private static void drawLilyPad(int x, int y, int half, int color, int bloom) {
+        fillBox(x - half + 1, y - 1, half * 2 - 1, 1, SkinArt.mixColors(color, 0xFFFFFFFF, 0.3f));
+        fillBox(x - half, y, half * 2 + 1, 1, color);
+        fillBox(x - half + 1, y + 1, half * 2 - 1, 1, SkinArt.mixColors(color, 0xFF1C4C4C, 0.35f));
+        if (bloom == 0) return;
+        fillBox(x - 2, y - 2, 5, 1, bloom);
+        fillBox(x - 1, y - 3, 3, 1, SkinArt.mixColors(bloom, 0xFFFFFFFF, 0.5f));
+        setPixel(x, y - 2, 0xFFFFE070);
+    }
+
+    private static final int[] WILLOW_LEAVES = {0xFFD8EC8C, 0xFFA4CC68, 0xFF6CA45C, 0xFF6C5448, 0xFFA48468};
+    private static final int[] FAR_WILLOW_LEAVES = {0xFFD4E8B4, 0xFFB0D4A4, 0xFF8CBC9C, 0xFF8C8478, 0xFFB0A898};
+
+    private static void paintWillowLake(int phase) {
+        fillSky(0xFF88C4DC, 0xFFB4DCE0, 0xFFE4ECD4, 0xFFFFECC4, 0xFFFFE0B8);
+        glow(104, 112, 52, 0xFFFFF8D8, 0.8f);
+        useLayer(1);
+        drawDisc(104, 112, 11, 0xFFFFFCE8);
+        useLayer(2);
+        drawCloud(34, 48, 12, 0xFFFFFCF4, 0xFFE0E4DC);
+        drawCloud(92, 66, 8, 0xFFFFFCF0, 0xFFE8E4D4);
+        drawHills(140, 9, 3, 0xFFB4D0BC, 0xFFA8C8B8);
+        mistBand(132, 158, 0xFFFFF8E4, 0.6f, 4);
+        drawHills(152, 6, 8, 0xFFA0C894, 0xFF90BC90);
+        for (int i = 0; i < 7; i++) {
+            drawWillow(i * 21 + 6, 164, 18 + i % 3 * 3, 9 + i % 2 * 2, phase, i, FAR_WILLOW_LEAVES);
+        }
+        useLayer(3);
+        fillBox(0, 163, WIDE, 2, 0xFF9CC878);
+        for (int i = 0; i <= 56; i++) {
+            float t = i / 56f;
+            int x = 40 + i, deck = 160 - Math.round(22 * 4 * t * (1 - t));
+            fillBox(x, deck, 1, 3, i % 4 == 0 ? 0xFFB87C58 : 0xFFD89C70);
+            setPixel(x, deck + 3, 0xFF7C5044);
+            setPixel(x, deck - 7, 0xFFF4D0A0);
+            if (i % 7 == 0) fillBox(x, deck - 8, 1, 8, 0xFFE8B888);
+            else setPixel(x, deck - 4, 0xFFC89068);
+            if (i == 14 || i == 42) fillBox(x, deck + 3, 2, 164 - deck, 0xFF8C5C4C);
+        }
+        mirrorAbove(165, TALL, 0xFF7CB4B8, 0.36f, phase);
+        for (int i = 0; i < 20; i++) {
+            int y = 168 + SkinArt.noise(i, 1, 1313) % 30;
+            int x = SkinArt.noise(i, 2, 1313) * WIDE / 100 + (phase < 4 ? phase : 8 - phase) * (i % 2 == 0 ? 1 : -1);
+            fillBox(x, y, 3 + i % 6, 1, 0xFFFFFCE8);
+        }
+        int drift = phase < 4 ? phase : 8 - phase;
+        drawSwan(66 + drift, 178, true);
+        drawSwan(88 + drift, 183, false);
+        fillBox(58 + drift, 180, 17, 1, 0xFFF4FCFC);
+        fillBox(80 + drift, 185, 17, 1, 0xFFF4FCFC);
+        useLayer(4);
+        for (int i = 0; i < 11; i++) {
+            int x = SkinArt.noise(i, 3, 1314) * WIDE / 100, y = 184 + i * 7 % 17;
+            drawLilyPad(x, y, 4 + i % 3, i % 2 == 0 ? 0xFF7CB464 : 0xFF5CA064,
+                    i % 3 == 0 ? 0xFFFF9CBC : i % 3 == 1 ? 0xFFFFFFFF : 0);
+        }
+        drawWillow(18, 200, 72, 25, phase, 3, WILLOW_LEAVES);
+    }
+
+    private static void paintWillowLakeFront() {
+        for (int x = 0; x < WIDE; x++) {
+            int top = hillHeight(x, 203, 2, 5);
+            for (int y = top; y < TALL; y++) {
+                setPixel(x, y, y == top ? 0xFFCCE884 : SkinArt.noise(x / 2, y, 1315) < 30 ? 0xFF8CC060 : 0xFF6CA858);
+            }
+        }
+        for (int i = 0; i < 34; i++) {
+            int x = SkinArt.noise(i, 1, 1316) * WIDE / 100;
+            int tall = 8 + SkinArt.noise(i, 2, 1316) * 13 / 100;
+            for (int j = 0; j < tall; j++) {
+                setPixel(x + (i % 2 == 0 ? j / 7 : -j / 7), 206 - j, i % 3 == 0 ? 0xFFA8D068 : 0xFF5C9850);
+            }
+            if (i % 4 == 0) fillBox(x + (i % 2 == 0 ? tall / 7 : -tall / 7), 203 - tall, 1, 5, 0xFF8C5C40);
+            if (i % 7 == 1) fillBox(x - 1, 204 - tall, 3, 2, 0xFF9C8CE8);
+        }
+    }
+
+    private static void drawChalkCliff(int from, int to, int top, int seed, int light, int middle, int dark,
+            int grass) {
+        for (int x = from; x < to; x++) {
+            double along = (x - from) / (double) (to - from);
+            double rise = 26 * Math.pow(1 - along, 2.2) + 46 * Math.pow(Math.max(0, along - 0.72) / 0.28, 2.6);
+            int edge = top + (int) Math.round(rise + 2 * Math.sin(x * 0.7) + SkinArt.noise(x / 3, seed, 1321) % 4);
+            double flute = Math.sin(x * 0.55 + seed) + 0.6 * Math.sin(x * 1.3 + seed * 2) + (along > 0.78 ? 0.9 : 0);
+            for (int y = edge; y < 176; y++) {
+                double shade = flute + 0.5 * Math.sin(y * 0.11 + x * 0.3)
+                        + (SkinArt.noise(x, y, seed + 1322) - 50) / 90.0;
+                int color = shade > 1.35 ? dark : shade > 0.5 ? middle : light;
+                int layer = (int) Math.round(y + 2 * Math.sin(x * 0.12));
+                if (layer % 17 == 0 && SkinArt.noise(x / 5, layer / 17, 1323) < 58) color = dark;
+                if (y > 170 && SkinArt.noise(x, y, 1324) < 40) color = middle;
+                setPixel(x, y, color);
+            }
+            fillBox(x, edge - 3, 1, 4, grass);
+            setPixel(x, edge - 4, 0xFFD8F088);
+        }
+    }
+
+    private static void drawSailboat(int x, int base, int size, int sail, int hull) {
+        for (int j = 0; j < size; j++) {
+            fillBox(x + 1, base - 2 - j, Math.max(1, (size - j) * 2 / 3), 1, sail);
+            if (j < size * 3 / 4) {
+                fillBox(x - Math.max(1, (size - j) / 3), base - 2 - j, Math.max(1, (size - j) / 3), 1,
+                        SkinArt.mixColors(sail, 0xFF6C8CB0, 0.25f));
+            }
+        }
+        fillBox(x, base - 2 - size, 1, size + 1, 0xFF7C5C4C);
+        fillBox(x - size / 2, base - 1, size + 2, 1, hull);
+        fillBox(x - size / 2 + 1, base, size, 1, SkinArt.mixColors(hull, 0xFF1C2C4C, 0.4f));
+    }
+
+    private static void paintPoppyCliffs(int phase) {
+        fillSky(0xFF50A8E0, 0xFF80C8EC, 0xFFB8E4F4, 0xFFE4F4F4, 0xFFFFF8E4);
+        glow(30, 52, 40, 0xFFFFFFE8, 0.65f);
+        useLayer(1);
+        drawDisc(30, 52, 10, 0xFFFFFCDC);
+        useLayer(2);
+        drawCloud(78, 46, 15, 0xFFFFFFFF, 0xFFCCE4F4);
+        drawCloud(128, 82, 10, 0xFFFFFFFF, 0xFFD4E8F4);
+        drawCloud(40, 104, 8, 0xFFFFFFFF, 0xFFD8ECF4);
+        drawGulls(60, 84, 3, 5, phase, 0xFFFFFFFF);
+        useLayer(3);
+        drawWater(146, TALL, 0xFF5CB8D8, 0xFF2C8CBC, 0xFFE8FCFF, phase, 7);
+        fillBox(0, 146, WIDE, 1, 0xFFD8F4F8);
+        int bob = phase % 4 < 2 ? 0 : 1;
+        drawSailboat(40, 153 + bob, 13, 0xFFFFFFFF, 0xFFD85C4C);
+        drawSailboat(54, 149, 7, 0xFFFFE8C0, 0xFF3C6CA0);
+        drawSailboat(20, 163 + bob, 19, 0xFFFFF4E0, 0xFF3C6CA0);
+        drawChalkCliff(60, 110, 120, 2, 0xFFF4F4E8, 0xFFDCE4E4, 0xFFBCCCD8, 0xFF9CD078);
+        drawChalkCliff(82, 150, 104, 5, 0xFFFFFFF4, 0xFFECECE0, 0xFFC4CCD0, 0xFF84C864);
+        for (int x = 56; x < WIDE + 8; x++) {
+            int foam = (int) Math.round(1.5 * Math.sin(x * 0.4 + phase * Math.PI / 4.0));
+            fillBox(x, 175 + foam, 1, 2, 0xFFFFFFFF);
+            if (x % 3 != 0) setPixel(x, 179 + foam, 0xFFB8ECF4);
+        }
+        fillBox(112, 95, 15, 10, 0xFFFFF8E8);
+        fillBox(123, 95, 4, 10, 0xFFD8D0C0);
+        for (int i = 0; i < 6; i++) fillBox(110 + i, 94 - i, 19 - i * 2, 1, i % 2 == 0 ? 0xFFD87850 : 0xFFC06040);
+        fillBox(122, 85, 2, 6, 0xFFA8584C);
+        fillBox(114, 98, 3, 3, 0xFF5C98C0);
+        fillBox(119, 98, 3, 7, 0xFF4C88A8);
+        useLayer(4);
+        for (int x = 0; x < WIDE; x++) {
+            double u = x * Math.PI * 2.0 / WIDE;
+            int top = 186 + (int) Math.round(6 * Math.sin(u + 2.6) + 2 * Math.sin(u * 3));
+            for (int y = top; y < TALL; y++) {
+                int tone = SkinArt.noise(x / 2, y / 2, 1325);
+                setPixel(x, y, y == top ? 0xFFD0EC80 : tone < 34 ? 0xFF9CD068 : tone > 82 ? 0xFF5CA850 : 0xFF7CC05C);
+            }
+            int bloom = SkinArt.noise(x / 2, 7, 1326);
+            if (x % 2 == 0) {
+                int y = top + 2 + bloom % 15;
+                fillBox(x, y, 2, 2, bloom % 5 == 0 ? 0xFFFFFFFF : bloom % 5 == 1 ? 0xFF7C98F0 : 0xFFF04C3C);
+                if (bloom % 5 > 1) setPixel(x, y, 0xFFFF8C6C);
+            }
+        }
+    }
+
+    private static void paintPoppyCliffsFront() {
+        drawHills(203, 2, 7, 0xFFB8E070, 0xFF64AC50);
+        for (int i = 0; i < 30; i++) {
+            int x = i * 5 + SkinArt.noise(i, 1, 1327) % 4;
+            int tall = 12 + SkinArt.noise(i, 2, 1327) * 14 / 100;
+            for (int j = 0; j < tall; j++) setPixel(x + (i % 2 == 0 ? j / 8 : -j / 8), 206 - j, 0xFF4C9448);
+            int top = 206 - tall, at = x + (i % 2 == 0 ? tall / 8 : -tall / 8);
+            if (i % 4 == 3) {
+                fillBox(at - 1, top - 1, 3, 2, 0xFFFFFFFF);
+                setPixel(at, top - 1, 0xFFFFD84C);
+            } else {
+                fillBox(at - 2, top - 2, 5, 3, 0xFFE83C34);
+                fillBox(at - 1, top - 3, 3, 1, 0xFFFF7C5C);
+                setPixel(at, top - 1, 0xFF3C1C28);
+            }
+        }
+    }
+
+    private static void drawFjordWall(boolean onLeft, int reach, int peak, int seed, int light, int middle, int dark,
+            int snow, int trees) {
+        for (int i = 0; i < reach; i++) {
+            int x = onLeft ? i : WIDE - 1 - i;
+            double along = i / (double) reach;
+            int top = peak
+                    + (int) Math.round((166 - peak) * Math.pow(along, 1.7) + 5 * Math.sin(i * 0.34 + seed) * (1 - along)
+                                    + SkinArt.noise(i / 3, seed, 1331) % 5);
+            int cap = top + (int) Math.round(17 * (1 - along * 1.5) + 3 * Math.sin(i * 0.9 + seed));
+            for (int y = top; y < 166; y++) {
+                int rock = SkinArt.noise((x + y / 2) / 4, y / 7, seed + 1332);
+                int color = rock < 30 ? light : rock < 68 ? middle : dark;
+                if (y < cap) color = rock < 60 ? snow : SkinArt.mixColors(snow, 0xFF8CA8D8, 0.4f);
+                if (y > 134 + SkinArt.noise(i / 2, seed, 1333) % 12 + along * 8) {
+                    color = (y + SkinArt.noise(i, seed, 1334) % 5) % 6 < 2
+                            ? SkinArt.mixColors(trees, 0xFFFFFFFF, 0.16f)
+                            : trees;
+                }
+                setPixel(x, y, color);
+            }
+        }
+    }
+
+    private static void drawThinFall(int x, int top, int bottom, int phase) {
+        for (int y = top; y < bottom; y++) {
+            int shift = y < (top + bottom) / 2 ? 0 : 1;
+            setPixel(x + shift, y, (y + 64 - phase * 2) % 8 < 2 ? 0xFFC4E4F4 : 0xFFFFFFFF);
+            if ((y + 64 - phase * 2) % 16 < 9) setPixel(x + shift + 1, y, 0xFFE4F4FC);
+        }
+        glow(x + 1, bottom, 7, 0xFFFFFFFF, 0.6f);
+    }
+
+    private static void drawShoreCabin(int x, int base, int wide, int wall, int roof) {
+        fillBox(x, base - 11, wide, 9, wall);
+        fillBox(x + wide - 3, base - 11, 3, 9, SkinArt.mixColors(wall, 0xFF2C1C38, 0.3f));
+        for (int i = 0; i < wide; i += 3) fillBox(x + i, base - 11, 1, 9, SkinArt.mixColors(wall, 0xFF2C1C38, 0.16f));
+        for (int i = 0; i < 6; i++) fillBox(x - 2 + i, base - 11 - i, wide + 4 - i * 2, 1, i == 0 ? 0xFFFFFFFF : roof);
+        fillBox(x + 2, base - 9, 4, 4, 0xFFFFFFFF);
+        fillBox(x + 3, base - 8, 2, 2, 0xFFFFD87C);
+        fillBox(x + wide - 7, base - 9, 3, 7, 0xFFFFFFFF);
+        fillBox(x - 1, base - 2, wide + 2, 1, 0xFF9C7458);
+        for (int i = 0; i < wide + 2; i += 4) fillBox(x - 1 + i, base - 1, 1, 3, 0xFF5C4440);
+    }
+
+    private static void paintQuietFjord(int phase) {
+        fillSky(0xFF5C8CD0, 0xFF90B4E4, 0xFFD0D0E8, 0xFFFFD4C4, 0xFFFFECC0);
+        glow(74, 126, 54, 0xFFFFF4D0, 0.85f);
+        useLayer(1);
+        drawDisc(74, 126, 10, 0xFFFFFCE4);
+        useLayer(2);
+        drawCloud(66, 48, 11, 0xFFFFF4EC, 0xFFD4C8E0);
+        drawCloud(94, 74, 8, 0xFFFFF0E4, 0xFFE0C8D8);
+        drawPeaks(new int[][] {{58, 122, 60}, {90, 116, 64}}, 6, 0xFFC4C8E8, 0xFFA0A8D8, 0xFFFFFCF8, 0xFFDCDCF0, 12);
+        mistBand(140, 166, 0xFFFFF4E0, 0.6f, 9);
+        useLayer(3);
+        drawFjordWall(true, 74, 82, 4, 0xFF8CA0CC, 0xFF7488BC, 0xFF6074AC, 0xFFF8F8FF, 0xFF4C8484);
+        drawFjordWall(false, 66, 92, 9, 0xFF8498C8, 0xFF6C80B4, 0xFF586CA4, 0xFFF4F4FF, 0xFF447C80);
+        drawFjordWall(true, 40, 60, 2, 0xFF7088B4, 0xFF5C74A4, 0xFF485C90, 0xFFFFFFFF, 0xFF2C6460);
+        drawFjordWall(false, 46, 66, 7, 0xFF6880B0, 0xFF546C9C, 0xFF425688, 0xFFFFFFFF, 0xFF286058);
+        drawThinFall(24, 112, 164, phase);
+        drawThinFall(118, 104, 164, phase + 3);
+        fillBox(0, 164, WIDE, 2, 0xFF5C8C68);
+        drawShoreCabin(88, 166, 17, 0xFFD04C3C, 0xFF4C4C60);
+        drawShoreCabin(110, 167, 14, 0xFFE8B04C, 0xFF5C5468);
+        drawShoreCabin(36, 166, 13, 0xFFC84438, 0xFF4C4C60);
+        mirrorAbove(168, TALL, 0xFF4C78A8, 0.34f, phase);
+        for (int i = 0; i < 22; i++) {
+            int y = 170 + SkinArt.noise(i, 1, 1335) % 30;
+            int x = 40 + SkinArt.noise(i, 2, 1335) * 68 / 100 + (phase < 4 ? phase : 8 - phase) * (i % 2 == 0 ? 1 : -1);
+            fillBox(x, y, 3 + i % 6, 1, 0xFFFFF4DC);
+        }
+        useLayer(4);
+        int bob = phase % 4 < 2 ? 0 : 1;
+        fillBox(60, 187 + bob, 20, 3, 0xFFF8F4E8);
+        fillBox(61, 190 + bob, 18, 1, 0xFF3C5C90);
+        fillBox(68, 182 + bob, 7, 5, 0xFFD85C48);
+        fillBox(70, 183 + bob, 3, 2, 0xFFC8ECF8);
+        fillBox(64, 176 + bob, 1, 11, 0xFF6C5450);
+        fillBox(56, 192 + bob, 28, 1, 0xFFD0E4F4);
+    }
+
+    private static void paintQuietFjordFront() {
+        for (int i = 0; i < 12; i++) {
+            if (i > 3 && i < 8) continue;
+            drawPine(i * 13 + SkinArt.noise(i, 1, 1336) % 6, 204, 18 + SkinArt.noise(i, 2, 1336) * 16 / 100, 0xFF3C7C68,
+                    0xFF1C4C4C);
+        }
+        for (int x = 0; x < WIDE; x++) {
+            int top = 200 - SkinArt.noise(x / 8, 2, 1337) % 5 + Math.abs(x % 8 - 4) / 2;
+            for (int y = top; y < TALL; y++) {
+                int tone = SkinArt.noise(x / 3, y / 2, 1338);
+                setPixel(x, y, y == top ? 0xFFB4D080 : y < top + 2 ? 0xFF6CA060 : tone < 40 ? 0xFF6C7C94 : 0xFF54647C);
+            }
+        }
+    }
+
+    private static void drawAppleTree(int x, int base, int size, int seed, int phase, int fruit) {
+        drawRoundTree(x, base, size, seed, 0xFFB8DC68, 0xFF7CB850, 0xFF4C8C48, 0xFF7C5440);
+        for (int i = 0; i < size; i++) {
+            double turn = SkinArt.noise(i, seed, 1341) * 0.0628;
+            double far = Math.sqrt(SkinArt.noise(i, seed, 1342) / 100.0) * size * 0.78;
+            int appleX = x + (int) Math.round(Math.cos(turn) * far);
+            int appleY = base - size * 3 / 2 + (int) Math.round(Math.sin(turn) * far * 0.8);
+            if (size > 12) {
+                fillBox(appleX, appleY, 2, 2, fruit);
+                setPixel(appleX, appleY, 0xFFFFB090);
+            } else {
+                setPixel(appleX, appleY, fruit);
+            }
+        }
+    }
+
+    private static void paintAppleOrchard(int phase) {
+        fillSky(0xFF74B8DC, 0xFFA8D4E0, 0xFFE4E4C8, 0xFFFFE0A4, 0xFFFFD08C);
+        glow(46, 116, 60, 0xFFFFF8CC, 0.85f);
+        useLayer(1);
+        drawDisc(46, 116, 14, 0xFFFFFCE0);
+        useLayer(2);
+        drawCloud(104, 42, 14, 0xFFFFFCF0, 0xFFE8DCC8);
+        drawCloud(24, 66, 9, 0xFFFFF8E8, 0xFFECD8BC);
+        drawCloud(124, 92, 8, 0xFFFFF0D8, 0xFFF0D0AC);
+        drawHills(142, 10, 2, 0xFFC8D498, 0xFFB4C88C);
+        mistBand(136, 156, 0xFFFFF0C8, 0.5f, 3);
+        for (int x = 0; x < WIDE; x++) {
+            int top = hillHeight(x, 154, 9, 6);
+            for (int y = top; y < TALL; y++) {
+                int field = wrap(x + (y - top) / 2, WIDE) / 24 % 3;
+                boolean row = (x + (y - top) / 2 + y) % 4 == 0;
+                int color = field == 0 ? row ? 0xFFD8C468 : 0xFFE8D47C
+                        : field == 1 ? row ? 0xFF90BC64 : 0xFFA4CC70
+                        : row ? 0xFFB4C464
+                        : 0xFFC4D474;
+                setPixel(x, y, y == top ? 0xFFF4F0A8 : color);
+            }
+            if (x % 24 == 0) {
+                for (int y = top; y < 170; y++) fillBox(wrap(x - (y - top) / 2, WIDE), y, 2, 1, 0xFF6CA054);
+            }
+        }
+        useLayer(3);
+        fillBox(98, 144, 24, 15, 0xFFF0DCB8);
+        fillBox(116, 144, 6, 15, 0xFFCCB088);
+        for (int i = 0; i < 9; i++) fillBox(95 + i, 144 - i, 30 - i * 2, 1, i % 2 == 0 ? 0xFFC8704C : 0xFFB45C40);
+        fillBox(114, 130, 4, 8, 0xFFB08C74);
+        for (int i = 0; i < 9; i++) {
+            int rise = (i * 4 + phase) % 36;
+            drawDisc(116 + rise / 4 + (int) Math.round(Math.sin(rise * 0.3) * 1.5), 128 - rise, 1 + rise / 14,
+                    SkinArt.mixColors(0xFFFFFCF0, 0xFFF0E0C0, rise / 36f));
+        }
+        fillBox(102, 148, 4, 4, 0xFF6C94A8);
+        fillBox(109, 149, 4, 10, 0xFF8C5440);
+        for (int x = 0; x < WIDE; x++) {
+            int top = hillHeight(x, 172, 5, 9);
+            for (int y = top; y < TALL; y++) {
+                setPixel(x, y,
+                        y == top ? 0xFFE4EC88 : SkinArt.noise(x / 2, y / 2, 1343) < 34 ? 0xFFA8CC60 : 0xFF90BC58);
+            }
+        }
+        for (int i = 0; i < 9; i++) {
+            drawAppleTree(i * 16 + 6, 176, 8, i + 40, phase, i % 3 == 0 ? 0xFFFFD04C : 0xFFE84838);
+        }
+        drawLightShaft(46, 84, 120, 200, 13, 0xFFFFF4C0, 0.28f);
+        drawLightShaft(34, 10, 124, 200, 11, 0xFFFFF4C0, 0.24f);
+        useLayer(4);
+        for (int i = 0; i < 4; i++) {
+            int x = i * 36 + 14, base = 198 + i % 2 * 2;
+            for (int k = -15; k <= 15; k++) {
+                if ((k + base) % 2 == 0) setPixel(x + k, base, 0xFF6C9C48);
+            }
+            drawAppleTree(x, base, 15 + i % 2 * 2, i + 70, phase, i == 2 ? 0xFFFFC83C : 0xFFE03C34);
+        }
+        for (int j = 0; j < 25; j++) {
+            setPixel(56 + j / 4, 199 - j, 0xFFD8AC70);
+            setPixel(62 + j / 4, 199 - j, 0xFFB08450);
+            if (j % 4 == 2) fillBox(57 + j / 4, 199 - j, 5, 1, 0xFFE8C48C);
+        }
+        for (int i = 0; i < 2; i++) {
+            int x = 30 + i * 72;
+            fillBox(x, 196, 11, 5, 0xFFB87C48);
+            fillBox(x, 198, 11, 1, 0xFF8C5838);
+            for (int k = 0; k < 5; k++) fillBox(x + k * 2, 194 - k % 2, 2, 2, k % 2 == 0 ? 0xFFE84438 : 0xFFFF7050);
+        }
+        int drop = phase * phase;
+        if (phase < 6) fillBox(90, 172 + drop, 2, 2, 0xFFE03C34);
+        else fillBox(90 + (phase - 6), 200, 2, 2, 0xFFE03C34);
+    }
+
+    private static void paintAppleOrchardFront() {
+        drawHills(203, 2, 3, 0xFFD0E878, 0xFF7CB450);
+        for (int i = 0; i < 12; i++) {
+            fillBox(i * 12 + 2, 192, 3, 15, 0xFFE0B884);
+            fillBox(i * 12 + 4, 192, 1, 15, 0xFFB08858);
+            fillBox(i * 12 + 2, 191, 3, 1, 0xFFF8DCA8);
+        }
+        fillBox(0, 195, WIDE, 2, 0xFFECC894);
+        fillBox(0, 197, WIDE, 1, 0xFFA87C50);
+        fillBox(0, 201, WIDE, 2, 0xFFECC894);
+        fillBox(0, 203, WIDE, 1, 0xFFA87C50);
+        for (int i = 0; i < 22; i++) {
+            int x = SkinArt.noise(i, 1, 1344) * WIDE / 100;
+            if (i % 3 == 0) {
+                fillBox(x, 204, 2, 2, 0xFFE84438);
+            } else {
+                for (int j = 0; j < 5; j++) setPixel(x + j % 2, 206 - j, 0xFF5C9C48);
+            }
+        }
+    }
+
     private static void paintFar(int style, int phase) {
         switch (style) {
+            case MOUNTAIN_SUNSET:
+                paintMountainSunset(phase);
+                break;
+            case CITY_PARK:
+                paintCityPark(phase);
+                break;
+            case WILLOW_LAKE:
+                paintWillowLake(phase);
+                break;
+            case POPPY_CLIFFS:
+                paintPoppyCliffs(phase);
+                break;
+            case QUIET_FJORD:
+                paintQuietFjord(phase);
+                break;
+            case APPLE_ORCHARD:
+                paintAppleOrchard(phase);
+                break;
+            case CLOUDTOP_CITY:
+                paintCloudtopCity(phase);
+                break;
+            case SUNKEN_CITY:
+                paintSunkenCity(phase);
+                break;
+            case MISTY_MANGROVES:
+                paintMistyMangroves(phase);
+                break;
+            case STARLIT_OASIS:
+                paintStarlitOasis(phase);
+                break;
+            case ICE_CAVERN:
+                paintIceCavern(phase);
+                break;
+            case OVERGROWN_CITY:
+                paintOvergrownCity(phase);
+                break;
+            case MIRROR_FLATS:
+                paintMirrorFlats(phase);
+                break;
+            case SHIPWRECK_COVE:
+                paintShipwreckCove(phase);
+                break;
+            case THUNDERHEADS:
+                paintThunderheads(phase);
+                break;
+            case SOLAR_ECLIPSE:
+                paintSolarEclipse(phase);
+                break;
+            case ROBOT_RUINS:
+                paintRobotRuins(phase);
+                break;
+            case MACHINE_WORKS:
+                paintMachineWorks(phase);
+                break;
+            case SLEEPING_GIANT:
+                paintSleepingGiant(phase);
+                break;
             case SUNSET_CITY:
                 paintSunsetCity();
                 break;
@@ -45616,6 +50583,60 @@ final class SkyArt {
 
     private static boolean paintNear(int style) {
         switch (style) {
+            case MOUNTAIN_SUNSET:
+                paintMountainSunsetFront();
+                return true;
+            case CITY_PARK:
+                paintCityParkFront();
+                return true;
+            case WILLOW_LAKE:
+                paintWillowLakeFront();
+                return true;
+            case POPPY_CLIFFS:
+                paintPoppyCliffsFront();
+                return true;
+            case QUIET_FJORD:
+                paintQuietFjordFront();
+                return true;
+            case APPLE_ORCHARD:
+                paintAppleOrchardFront();
+                return true;
+            case CLOUDTOP_CITY:
+                paintCloudtopCityFront();
+                return true;
+            case SUNKEN_CITY:
+                paintSunkenCityFront();
+                return true;
+            case MISTY_MANGROVES:
+                paintMistyMangrovesFront();
+                return true;
+            case STARLIT_OASIS:
+                paintStarlitOasisFront();
+                return true;
+            case ICE_CAVERN:
+                paintIceCavernFront();
+                return true;
+            case OVERGROWN_CITY:
+                paintOvergrownCityFront();
+                return true;
+            case SHIPWRECK_COVE:
+                paintShipwreckCoveFront();
+                return true;
+            case THUNDERHEADS:
+                paintThunderheadsFront();
+                return true;
+            case SOLAR_ECLIPSE:
+                paintSolarEclipseFront();
+                return true;
+            case ROBOT_RUINS:
+                paintRobotRuinsFront();
+                return true;
+            case MACHINE_WORKS:
+                paintMachineWorksFront();
+                return true;
+            case SLEEPING_GIANT:
+                paintSleepingGiantFront();
+                return true;
             case SUNSET_CITY:
                 drawTowers(204, 8, 30, 8, 0xFF3E1E4C, 0xFF54285C, 0xFFFFD070, 34);
                 return true;
