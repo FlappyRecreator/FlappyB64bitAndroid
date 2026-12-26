@@ -1040,6 +1040,7 @@ public final class SystemClock {
     public static long simSleepMs, simUptimeSkewMs;
     public static long elapsedRealtime() { return android.view.Choreographer.simLastNanos / 1000000L + simSleepMs; }
     public static long uptimeMillis() { return android.view.Choreographer.simLastNanos / 1000000L + simUptimeSkewMs; }
+    public static void sleep(long ms) { simSleepMs += Math.max(0L, ms); }
 }
 === FILE: android/os/VibrationEffect.java
 package android.os;
@@ -2412,11 +2413,25 @@ final class Replayer {
         String odd;
         double luck = Double.NaN;
         final List<Mark> marks = new ArrayList<>();
+        final List<Deed> deeds = new ArrayList<>();
 
         Result fail(int verdict, String why) {
             this.verdict = verdict;
             this.why = why;
             return this;
+        }
+    }
+
+    static final class Deed {
+        final double at;
+        final int kind, seat;
+        final boolean sent;
+
+        Deed(double at, int kind, int seat, boolean sent) {
+            this.at = at;
+            this.kind = kind;
+            this.seat = seat;
+            this.sent = sent;
         }
     }
 
@@ -2859,6 +2874,11 @@ final class Replayer {
         int lateFrames = 0;
         float lastStep = 0f;
         PlayStyle style = new PlayStyle(view);
+        Object arena = get(view, "arena");
+        boolean special = (Boolean) call(arena, "isOn", new Class<?>[0]);
+        Method act = arena.getClass().getDeclaredMethod("act"), receive = arena.getClass().getDeclaredMethod("receive", int.class);
+        act.setAccessible(true);
+        receive.setAccessible(true);
         for (int i = 0; i < events.length; i++) {
             Object now = gameState.get(view);
             int value = events[i];
@@ -2880,6 +2900,16 @@ final class Replayer {
                 } else if (kind == GameView.MARK_PLAY || kind == GameView.MARK_END) {
                     if (paused) return result.fail(REJECTED, "the replay's pauses were out of order");
                     ended = kind == GameView.MARK_END;
+                } else if (special && (kind & 0xFF) == GameView.MARK_ACT && now == playing && !paused) {
+                    int used = (Integer) act.invoke(arena);
+                    if (used == 0) return result.fail(REJECTED, "a power was used before it was ready");
+                    result.deeds.add(new Deed(seconds, used, kind >> 8 & 0xFF, true));
+                    continue;
+                } else if (special && (kind & 0xFF) == GameView.MARK_HIT && now == playing && !paused) {
+                    if (!GameView.arenaHurts(kind >> 8 & 0xFF)) return result.fail(REJECTED, "the replay had an unknown mark");
+                    receive.invoke(arena, kind >> 8 & 0xFF);
+                    result.deeds.add(new Deed(seconds, kind >> 8 & 0xFF, kind >> 16 & 0xFF, false));
+                    continue;
                 } else {
                     return result.fail(REJECTED, "the replay had an unknown mark");
                 }
@@ -2897,7 +2927,7 @@ final class Replayer {
                     started = true;
                 } else {
                     if (now != playing) return result.fail(REJECTED, "the run did not play out the same way (the bird crashed sooner)");
-                    style.onFlap(lastStep);
+                    if (!special) style.onFlap(lastStep);
                     tap.invoke(view);
                 }
                 flaps++;
@@ -2914,9 +2944,9 @@ final class Replayer {
             frames++;
             if (dt >= maxStep) lateFrames++;
             lastStep = dt;
-            if (flapFollows(events, i + 1)) style.beforeFlapStep(dt);
+            if (!special && flapFollows(events, i + 1)) style.beforeFlapStep(dt);
             update.invoke(view, dt);
-            style.afterStep();
+            if (!special) style.afterStep();
         }
         if (!fixed && frames > 600 && frames > seconds * MAX_FRAME_RATE) return result.fail(REJECTED, "the frame rate was higher than any screen can show");
         if (!ended) return result.fail(REJECTED, "the replay has no end mark");
@@ -2931,7 +2961,7 @@ final class Replayer {
         if (!fixed && frames > LATE_FRAME_MIN) {
             result.slowShare = Math.min(SLOW_SHARE, SMOOTH_SLOW_SHARE + SLOW_SHARE_PER_LATE_FRAME * lateFrames / frames);
         }
-        result.odd = style.problem(!match);
+        result.odd = special ? null : style.problem(!match);
         if (!match) result.luck = style.steadyLuck();
         result.verdict = OK;
         result.why = "";
@@ -3279,6 +3309,11 @@ public final class Verifier {
             Matches.settle();
         } catch (IOException | RuntimeException e) {
             report.add("Matches will be settled next time: " + e.getMessage());
+        }
+        try {
+            Matches.sweep(System.currentTimeMillis());
+        } catch (IOException | RuntimeException e) {
+            report.add("Old rooms will be closed next time: " + e.getMessage());
         }
         try {
             processDrops();
@@ -3912,7 +3947,6 @@ public final class Verifier {
                 oldWeeks++;
             }
         }
-        Matches.sweep(update, now);
         for (Map.Entry<String, Object> one : getMap("/reports.json").entrySet()) {
             Map<String, Object> from = Json.object(one.getValue());
             if (from != null) for (String who : from.keySet()) if (now - Json.number(from, who) > 30L * 86400000L) remove(update, "reports/" + one.getKey() + "/" + who);
@@ -4541,7 +4575,8 @@ public final class Verifier {
                 count++;
                 places.put(user, (double) count);
                 update.put("drops/" + drop.claim + "/u/" + user, (double) count);
-                update.put("wallet/" + user + "/o/" + drop.itemId, true);
+                if (drop.coins > 0) update.put("wallet/" + user + "/b", add(drop.coins));
+                else update.put("wallet/" + user + "/o/" + drop.itemId, true);
                 update.put("wallet/" + user + "/g/" + drop.itemId, (double) count);
                 Map<String, Object> last = getMap("/wallet/" + enc(user) + "/n.json");
                 boolean recent = System.currentTimeMillis() - Math.max(0L, Json.number(last, "t")) < 120000L;
@@ -5157,7 +5192,7 @@ import java.util.Set;
 
 final class Matches {
     static final int COINS = 20, PAID_A_DAY = 10;
-    static final long WAIT_MS = 4L * 60000L, KEEP_MS = 3L * 3600000L;
+    static final long WAIT_MS = 4L * 60000L, KEEP_MS = 3L * 3600000L, CHAT_KEEP_MS = 20L * 60000L;
     static Matches current;
     private static final Map<String, Matches> KNOWN = new LinkedHashMap<>();
 
@@ -5249,6 +5284,7 @@ final class Matches {
         if (result.restMode != (isOldMatch() ? SettingsActivity.FAIR_STANDARD : SettingsActivity.FAIR_CLASSIC)) return "the run used other rules than the match";
         if (started < begins - 3000L) return "the run started before the match";
         if (!attack && started > begins + 9000L) return "the run started too late for the match";
+        if (mode() == SettingsActivity.Leaderboard.STAR_RUSH && finished > SettingsActivity.Leaderboard.STAR_MS + 9000L) return "the run went on after the time was up";
         if (attack && started + (long) (result.seconds * 1000.0) > begins + limit + 9000L) return "the run went on after the time was up";
         if (!attack && claim(user) > score) return "the score was not the one shown in the match";
         return null;
@@ -5262,8 +5298,61 @@ final class Matches {
         note.put("t", (double) sent);
         if (tv) note.put("tv", true);
         if (version.matches("[0-9][0-9A-Za-z._-]{0,15}")) note.put("vn", version);
+        if (result != null && outcome == Replayer.OK && mode() == SettingsActivity.Leaderboard.POWER_UPS) {
+            note.put("as", deeds(result, true));
+            note.put("ah", deeds(result, false));
+        }
         part("v").put(user, note);
         update.put("rooms/" + code + "/v/" + user, note);
+    }
+
+    private static String deeds(Replayer.Result result, boolean sent) {
+        StringBuilder text = new StringBuilder();
+        for (Replayer.Deed deed : result.deeds) {
+            if (deed.sent != sent || !GameView.arenaHurts(deed.kind) || text.length() > 6000) continue;
+            text.append(Math.round(deed.at * 10.0)).append(',').append(deed.kind).append(',').append(deed.seat).append(';');
+        }
+        return text.toString();
+    }
+
+    private static List<long[]> readDeeds(Map<String, Object> note, String key) {
+        List<long[]> found = new ArrayList<>();
+        for (String one : Json.string(note, key).split(";")) {
+            String[] parts = one.split(",");
+            if (parts.length != 3) continue;
+            try {
+                found.add(new long[] {Long.parseLong(parts[0]), Long.parseLong(parts[1]), Long.parseLong(parts[2])});
+            } catch (NumberFormatException e) {
+                continue;
+            }
+        }
+        return found;
+    }
+
+    private boolean ignoredAttacks(String user, Map<String, Object> checked) {
+        if (mode() != SettingsActivity.Leaderboard.POWER_UPS) return false;
+        List<String> seats = new ArrayList<>(part("p").keySet());
+        java.util.Collections.sort(seats);
+        Map<String, Object> own = Json.object(checked.get(user));
+        long mine = seats.indexOf(user), end = Json.number(own, "k") / 100L;
+        List<long[]> taken = readDeeds(own, "ah");
+        int sent = 0, felt = 0;
+        for (String other : seats) {
+            Map<String, Object> note = Json.object(checked.get(other));
+            if (other.equals(user) || note == null || !Boolean.TRUE.equals(note.get("ok"))) continue;
+            long from = seats.indexOf(other);
+            for (long[] deed : readDeeds(note, "as")) {
+                if (deed[2] != mine || deed[0] + 40L > end) continue;
+                sent++;
+                for (long[] hit : taken) {
+                    if (hit[1] != deed[1] || hit[2] != from || hit[0] < deed[0] - 15L || hit[0] > deed[0] + 90L) continue;
+                    hit[2] = -1L;
+                    felt++;
+                    break;
+                }
+            }
+        }
+        return sent >= 4 && felt * 3 < sent;
     }
 
     private boolean ahead(long scoreA, long timeA, long scoreB, long timeB) {
@@ -5312,6 +5401,10 @@ final class Matches {
                 return false;
             }
             if (!Boolean.TRUE.equals(note.get("ok"))) continue;
+            if (ignoredAttacks(user, checked)) {
+                Verifier.report.add("Match " + code + ": " + Verifier.shortId(user) + " can't win, the game ignored what the others sent");
+                continue;
+            }
             long score = Json.number(note, "s"), time = Json.number(note, "k");
             Map<String, Object> best = winner == null ? null : Json.object(checked.get(winner));
             if (best == null || ahead(score, time, Json.number(best, "s"), Json.number(best, "k") + (isRace() ? 0L : 400L))) winner = user;
@@ -5391,10 +5484,41 @@ final class Matches {
         Verifier.report.add("Match " + code + " won by " + Verifier.shortId(user) + " against " + (birds - 1) + (coins > 0 ? ": earned " + coins + " coins" : ""));
     }
 
-    static void sweep(Map<String, Object> update, long now) throws IOException {
-        Map<String, Object> old = Verifier.getMap("/rooms.json?orderBy=%22c%22&endAt=" + (now - KEEP_MS));
-        for (String code : old.keySet()) Verifier.remove(update, "rooms/" + code);
-        if (!old.isEmpty()) Verifier.report.add("Closed " + old.size() + " old match room(s).");
+    static void sweep(long now) throws IOException {
+        Map<String, Object> update = new LinkedHashMap<>();
+        int closed = 0, chats = 0;
+        for (Map.Entry<String, Object> one : Verifier.getMap("/rooms.json?orderBy=%22c%22&endAt=" + (now - CHAT_KEEP_MS)).entrySet()) {
+            Map<String, Object> room = Json.object(one.getValue());
+            String place = "rooms/" + one.getKey();
+            if (room == null || Json.number(room, "c") < now - KEEP_MS) {
+                Verifier.remove(update, place);
+                closed++;
+                continue;
+            }
+            Map<String, Object> talk = Json.object(room.get("ch"));
+            if (talk == null) continue;
+            if (Json.number(room, "st") > 0) {
+                Verifier.remove(update, place + "/ch");
+                chats++;
+                continue;
+            }
+            for (Map.Entry<String, Object> user : talk.entrySet()) {
+                long newest = newestLine(user.getValue());
+                if (newest >= now - CHAT_KEEP_MS) continue;
+                Verifier.remove(update, place + "/ch/" + user.getKey());
+                chats++;
+            }
+        }
+        if (!update.isEmpty()) Verifier.flush(update);
+        if (closed > 0) Verifier.report.add("Closed " + closed + " old match room(s).");
+        if (chats > 0) Verifier.report.add("Deleted " + chats + " old room chat(s).");
+    }
+
+    private static long newestLine(Object lines) {
+        long newest = 0L;
+        Iterable<?> all = lines instanceof List ? (List<?>) lines : lines instanceof Map ? ((Map<?, ?>) lines).values() : new ArrayList<Object>();
+        for (Object line : all) newest = Math.max(newest, Json.number(Json.object(line), "t"));
+        return newest;
     }
 }
 === FILE: com/flappybird/recreation/LightView.java
