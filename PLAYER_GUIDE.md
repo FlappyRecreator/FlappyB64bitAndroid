@@ -48,7 +48,7 @@ If you pick **Original**, the game skips the questions about physics and weather
 
 ## Worlds, weather and graphics
 
-- **95 worlds**, each with its own sky and life in it. In two of them the sun rises and sets while you play.
+- **145 worlds**, each with its own sky and life in it. In two of them the sun rises and sets while you play, and in **Silent film** everything turns black and white, even your bird.
 - **Changing sky:** Rain, snow, storms and new worlds while you play, or only day and night like in 2013. It's only for looks, so your scores count either way.
 - **Regular graphics** work on every device, with puddles, splashes and snow that piles up.
 - **Enhanced graphics** need Android 6 or newer. They add light, shadows, depth, sun rays and reflections. **Auto** picks a level that runs well on your device, and there are 9 one-tap looks.
@@ -62,8 +62,20 @@ Tap **ONLINE** on the main screen. Everyone gets the same pipes, world, weather 
 
 - **1 VS 1:** One other player
 - **BIRD ROYALE:** Up to 20 birds
-- **MAKE A ROOM:** A private room with 13 modes and 97 maps. Share the code or invite friends
+- **MAKE A ROOM:** A private room with 18 modes and 147 maps. Share the code or invite friends
 - **PRACTICE:** Computer birds, also without internet
+
+**Modes with something new to do**
+
+| Mode | How it works |
+| :--- | :--- |
+| **Power ups** | Green bubbles help you, red ones go to the other birds. The last one flying wins |
+| **Laser birds** | Fire at doors, targets and other birds. The last one flying wins |
+| **Gravity flip** | You can't flap. Every tap turns gravity around. The ground and the top of the screen are safe, the pipes aren't |
+| **Color gates** | Your bird has a color. Switch it to match each gate before you fly through |
+| **Star rush** | 75 seconds. Every star is a point and big stars are 3. A crash only costs you time |
+
+**Modes with the usual controls**
 
 | Mode | How it works |
 | :--- | :--- |
@@ -80,6 +92,50 @@ Tap **ONLINE** on the main screen. Everyone gets the same pipes, world, weather 
 | **Squeeze** | The gaps get smaller |
 | **Turbo** | Fast from the start |
 | **Normal** | The usual rules |
+
+### The action button
+
+Laser birds and Color gates have an extra button in the bottom right corner. In Power ups it shows up when you're carrying something. Tap anywhere else to flap. If you'd rather have it on the left, turn on **Settings > Online > Action button on the left**.
+
+| You play with | Use the button with |
+| :--- | :--- |
+| Touch | The button on the screen |
+| Keyboard | `X`, `E`, `F`, `Shift`, `Ctrl`, or the left, right or down arrow |
+| Controller | X, Y or a shoulder button |
+| Mouse | Right click |
+
+### Power ups
+
+**Green bubbles** work the moment you touch them. **Red bubbles** go in your button, up to two of them, and the button shows who gets the next one. Press it and the item flies over to that bird. Whoever gets it sees who it came from and has a moment to get ready.
+
+| Green | What it does |
+| :--- | :--- |
+| **Shield** | Stops one crash or one red bubble, and ends anything that's bothering you |
+| **Tiny bird** | Makes you small for a while |
+| **Drill** | Goes straight through pipes for a moment |
+
+| Red | What it does to the other bird |
+| :--- | :--- |
+| **Heavy** | It falls faster |
+| **Puff up** | It gets big |
+| **Lights out** | It only sees what's around it |
+
+### Laser birds
+
+The toy blaster holds 3 shots and charges by itself. Doors block some gaps until you hit them. Targets are worth a point. A bird at the same height as your shot can't fire for a moment, but nobody gets hurt.
+
+### Watching after you crash
+
+When you're out, you stay in the match. The camera follows a bird that's still flying, with its skin, hat and trail and your own graphics settings. In a team battle you watch your team first.
+
+- Tap the right or left half of the screen for the next or previous bird. The arrow keys and shoulder buttons work too.
+- When the bird you watch crashes, you move on to the next one.
+- You can still send the quick messages.
+- Press **LEAVE** to go back. Your place still counts.
+
+### Chat
+
+You can write in private rooms before the match starts. Your messages are deleted when the match starts or when you leave.
 
 Playing against other people costs 20 Flight Coins **once**. Practice is always free. Checked wins pay coins (up to 10 wins a day) and count on the **Matches won** board. If your connection drops, you keep flying while the game catches up.
 
@@ -139,13 +195,14 @@ You also get 1 coin for each pipe in a checked round (up to 200 a day), a streak
 
 ## Shop
 
-Over 850 items on 14 shelves, all just for looks. Nothing changes the hitbox, the gaps or how the game plays.
+Over 1,100 items on 14 shelves, all just for looks. Nothing changes the hitbox, the gaps or how the game plays.
 
 - **For your row:** Name styles, banners, glows, motions and badges
 - **For your bird:** Skins, hats, trails, flap effects and crash effects. Others see them too
-- **For your game:** 95 worlds, 103 pipes, 70 grounds and score numbers. Only you see these
+- **For your game:** 145 worlds, 153 pipes, 120 grounds and score numbers. Only you see these
 - You can try things on before you buy, and items over 20,000 coins ask once more.
 - **Rare items** come from long streaks, big coin totals or Extreme challenges. Limited hats are never given out again: **First flight cap** (V1.6.0), **Rocket ace** (V1.6.2), **Nova stream** (V1.6.3) and **Wave rider** (first 100 on V1.6.4).
+- **Free coins:** The first 200 players on V1.6.5 get 20,000 Flight Coins. You need a name and a score on the leaderboard. The gift opens by itself in the game.
 
 ---
 

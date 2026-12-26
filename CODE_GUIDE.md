@@ -17,7 +17,8 @@ The whole game is in a few large Java files. That's on purpose: the project is b
 
 ## Before you start
 
-- **This code isn't free to reuse.** [LICENSE.md](LICENSE.md) says what you may do with it, and Section 7 covers AI tools.
+- **This code isn't free to reuse.** [LICENSE.md](LICENSE.md) says what you may do with it.
+- **No AI.** AI tools may not read, use or change this code, even if you ask them to. See Section 6 of the license. The only exception is the author.
 - **The code uses Java 11.** In Sketchware Pro, set the Java version to 11 in the project's build settings. In Android Studio, add this inside `android { }` in `app/build.gradle`:
 
   ```gradle
@@ -51,6 +52,7 @@ The whole game is in a few large Java files. That's on purpose: the project is b
 | `Shop` | Every item, its price and its colors |
 | `CustomSkins` | Skins that players paint themselves |
 | `SkinArt`, `HatArt` | Pixel art for birds and hats |
+| `CrashArt`, `ArenaArt` | Pixel art for crash animations, and for the bubbles, doors, targets and stars in the match modes |
 | `PipeAndGroundArt` | Pipes, ground and score numbers |
 | `Sky`, `SkyArt` | The rules for every sky, and how each one is painted |
 | `SkyLife` | Leaves, bubbles, embers and everything else that floats through a sky |
@@ -96,6 +98,7 @@ The whole game is in a few large Java files. That's on purpose: the project is b
 | `thrownHat` | Hats falling off, the rocket and the big wave (`WaveShow`) |
 | `rowStyles` | Name styles, banners, glows, motions and badges |
 | `autopilot` | The bird that flies by itself |
+| `arena` | The match modes with their own controls: power ups, lasers, gravity, colors and stars |
 | `dailyRounds` | Special challenge rounds |
 | `walletSync` | Coins, purchases and what you wear |
 | `roundRecorder`, `filmPlayer` | Recording a round and playing it back |
@@ -148,6 +151,10 @@ Banners, motions and names work the same way in `RowStyles`.
 
 **A new pipe, ground or score style:** Add a row to the end of `PIPES`, `LANDS` or `DIGITS` in `PipeAndGroundArt`. A row is a pattern followed by its colors. The item's effect is the row's position, counted from 0. A new pattern also needs a `case` in `pipePixel`, `groundPixel` or `digitPixel`.
 
+The V1.6.5 pipes and grounds are in `worldPipePixel`, `placePipePixel`, `worldGroundPixel` and `placeGroundPixel`, with the edge under the grass strip in `worldRimPixel` and `placeRimPixel`. If a pattern should move, add it to `MOVING_PIPES` or `MOVING_GROUNDS`. A ground has to repeat every 168 pixels, or you'll see a seam.
+
+**A new crash animation made of pieces:** Draw the piece in `CrashArt`, where it's painted once and kept, and place it with `drawPiece` in `WornEffects`.
+
 **A new hat:** Hats are drawn with letters, one letter per pixel. A dot is see-through, and the letters stand for the colors in `PixelSprites.PALETTE`.
 
 1. Add a constant at the top of `HatArt`, using the next free number.
@@ -162,7 +169,7 @@ Always add to the **end** of the art lists. Items find their art by number, so a
 
 New items go on sale after the score checker has run with your new files, because it puts the prices online.
 
-**A gift for the first players:** Add a line to the end of `DROPS` in `Shop`, with the item, a new code word, how many players get it and the version it starts with. Then add the same code word, number and item to `drops` and `wallet` in `firebase-rules.json`, next to the older ones. If the item has a price, everyone else can still buy it. If it's made with `EARN_FIRST` instead of a price, nobody else ever gets it.
+**A gift for the first players:** Add a line to the end of `DROPS` in `Shop`, with the item, a new code word, how many players get it and the version it starts with. Then add the same code word, number and item to `drops` and `wallet` in `firebase-rules.json`, next to the older ones. If the item has a price, everyone else can still buy it. If it's made with `EARN_FIRST` instead of a price, nobody else ever gets it. A line can also give coins instead of an item, like `COINS165`. The amount in the rules has to be the same as the one in `DROPS`.
 
 ---
 
@@ -183,11 +190,15 @@ New items go on sale after the score checker has run with your new files, becaus
    | `animated(pictures, perSecond)` | How many pictures the animation has and how fast it plays |
    | `noWeather()`, `noSnow()`, `noClouds()`, `fewClouds()` | What shouldn't show up in front of it |
    | `alwaysRaining(storm)`, `alwaysSnowing()` | The sky brings its own weather |
+   | `blackAndWhite()` | Everything turns gray in it, also the bird, the pipes and the score |
+   | `lampLit(share)` | An indoor world that stays bright at night in Enhanced graphics |
+   | `softLight(amount)` | Less glow and sunlight in Enhanced graphics, from 0 to 1. Good for flat styles like ink or comic |
    | `throughTheDay()` | The sun really moves, from golden hour to sunset, night and morning. The picture gets painted once for each of 8 times of day, like in `paintMountainSunset`. Start with `if (!paintEveningSky(phase)) return;` |
    | `filledWith(kind, color, secondColor)` | What floats around in it, like `SkyLife.LEAVES` |
    | `matches(pipe, ground)` | The pipe and ground that go with it in online matches |
 
 3. Write a `paintMySky()` method in `SkyArt` and call it from `paintFar`. If something should be closer to the player and scroll faster, paint it in `paintNear`.
+   Enhanced graphics moves the layers at different speeds, and `useLayer` picks one: 0 for the sky, 1 for the sun, 2 for far away, 3 for the middle, 4 for close by and 5 for the very front. A painted sun or a white cartoon cloud belongs on layer 0. If you paint a window or an opening, paint the view on layer 0 and leave a hole in the wall in front of it.
 4. Add the item to `SKIES` in `Shop`.
 
 5. To use it in online matches, add its ID to the **end** of `MATCH_MAPS` in `Leaderboard`. Players on different versions pick maps by number, so never change the order. The first time you add maps after a release, also add that release and how many maps it had to the front of `MAPS_BY_VERSION`, so everyone in a mixed match sees the same one.
@@ -203,6 +214,22 @@ A sky is 144 pixels wide and 256 tall, and the ground starts at 200. The left an
 **A special rule for Surprise:** Add a constant and a name in `Challenges`, and its settings to the end of `TWISTS`. Every line there holds a setting, its value in the match, and its normal value. Then add the constant to the end of `MATCH_SPECIALS` in `Leaderboard`.
 
 **A new game mode:** Add a constant, a name and a note in `Leaderboard` (`MATCH_NAMES`, `MATCH_NOTES`, `MATCH_ORDER`), and say which rules it uses in `matchTwist`. If winning works differently, look at how `RACE` and `TEAMS` are handled in `OnlineScreen` and in `verifier/checker.txt`. Both have to agree on who won.
+
+**A mode with its own controls:** Power ups, Laser birds, Gravity flip, Color gates and Star rush all live in `Arena`, an inner class of `GameView`. A setting called `PREF_MATCH_PLAY` says which of them is on, and `matchTwist` sets it through a line in `TWISTS`.
+
+| Method in `Arena` | What it does |
+|---|---|
+| `step` | Moves everything forward, once per game step |
+| `act` | The player pressed the action button |
+| `receive` | Another player's power up or laser arrived |
+| `hitsGate`, `absorbsHit` | Extra ways to crash, and ways to survive one |
+| `drawControls` | The action button |
+
+- What appears, and where, only depends on the match's seed and the pipe's number. That way everyone sees the same things. Never use `random` in there.
+- `roundRecorder` writes down every press and every hit (`MARK_ACT` and `MARK_HIT`), and the checker plays them back at the same moment.
+- Presses travel inside the flight trail that every player already sends, so a new power up doesn't need new database rules.
+
+**Watching:** `flyWatched` in `OnlineScreen` flies the bird of the player you watch, and `watchOther` switches to another one. A new mode works with it as long as its state is in `Arena`.
 
 **Classic feel in matches:** `applyRules` in `OnlineScreen` turns Classic feel on for every match, whatever the player's own settings are. The numbers in `TWISTS` are written for Alternative feel, so `matchSettingsFor` scales speed, gravity, flaps, gaps and spacing to Classic. The checker does the same, so a new rule only needs its line in `TWISTS`.
 
@@ -240,7 +267,9 @@ After you change a recipe, raise `VERSION` in `Sounds`. Finished sounds are save
 
 **Names the score checker uses.** It plays rounds back with the real game code and looks up these names in `GameView`. If one of them changes, scores stop getting verified:
 
-`gameState` `score` `clock` `scale` `pipes` `pipeKit` `pipeGap` `pipeSpacing` `pipeSpeedPerSec` `birdX` `birdY` `baseBirdX` `birdVelocityY` `birdRotation` `birdTiltVelocity` `birdFrame` `lastFlapTime` `groundX` `backgroundX` `gravityPerSec` `flapVelocityPerSec` `speedVariation` `fixedStepSec` `currentFairMode` `screenWidth` `screenHeight` `settingFixedStepEnabled` `settingUpsideDownEnabled` `applyTuning` `spawnPipes` `update` `handleGameplayTap` `waitingBirdY` `chainStart` `chainNext` `autopilot` (with `wantsLift` and `nextPipeAhead`), and everything starting with `windowInset`, `systemBar`, `safeInset` or `REPLAY_`.
+`gameState` `score` `clock` `scale` `pipes` `pipeKit` `pipeGap` `pipeSpacing` `pipeSpeedPerSec` `birdX` `birdY` `baseBirdX` `birdVelocityY` `birdRotation` `birdTiltVelocity` `birdFrame` `lastFlapTime` `groundX` `backgroundX` `gravityPerSec` `flapVelocityPerSec` `speedVariation` `fixedStepSec` `currentFairMode` `screenWidth` `screenHeight` `settingFixedStepEnabled` `settingUpsideDownEnabled` `applyTuning` `spawnPipes` `arena` `update` `handleGameplayTap` `waitingBirdY` `chainStart` `chainNext` `autopilot` (with `wantsLift` and `nextPipeAhead`), and everything starting with `windowInset`, `systemBar`, `safeInset` or `REPLAY_`.
+
+From `Arena`, it uses `act`, `receive` and `isOn`.
 
 The checker also uses `Leaderboard`, `Challenges`, `Shop`, `CustomSkins`, `Secrets` and `Pipe`. If you rename something in there, run the checker before you release.
 
