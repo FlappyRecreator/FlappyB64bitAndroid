@@ -23,6 +23,8 @@ import android.graphics.Paint;
 import android.graphics.PaintFlagsDrawFilter;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -117,6 +119,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -124,6 +128,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -150,6 +155,8 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
     static final int AUDIO_BITRATE = 256000;
     static final int AUDIO_FRAMES = 1024;
     static final float[] QUALITY_BITS = {0.12f, 0.2f, 0.32f};
+    static final int[] BITRATE_STEPS = {2, 4, 6, 8, 10, 12, 16, 20, 24, 30, 40, 50, 60, 80, 100, 125, 150, 200, 250,
+            300};
     static final String MOVIES_FOLDER = SettingsActivity.APP_NAME;
     static final int REQUEST_STORAGE = 41;
     static final double LIVE_SEEK_STEPS = 6000;
@@ -601,6 +608,10 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
     }
 
     static String modeName(GameView.Recording film) {
+        String match = film.matchName();
+        if (!match.isEmpty()) {
+            return "Online, " + match.substring(0, 1) + match.substring(1).toLowerCase(Locale.US);
+        }
         return film.isClassic() ? "Classic"
                 : film.mode == SettingsActivity.FAIR_STANDARD ? "Alternative"
                 : "Custom settings";
@@ -643,7 +654,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         score.setLetterSpacing(0.04f);
         score.setMaxLines(1);
         titleLine.addView(score);
-        if (loaded.score > loaded.bestBefore) {
+        if (loaded.score > loaded.bestBefore && loaded.matchName().isEmpty()) {
             TextView best = createText("BEST", 11, PixelUi.GOLD_INK, pixelBold);
             best.setMaxLines(1);
             best.setBackground(new PixelUi.PixelSheet(this, 2, PixelUi.INK, PixelUi.GOLD));
@@ -1815,6 +1826,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         }
         pendingSeek = -1.0;
         player.filmPlayer.filmSeek(target);
+        player.filmPlayer.shownAt = -1.0;
         player.invalidate();
         updateTime();
     }
@@ -1829,7 +1841,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         if (playing) {
             playClock += elapsed * SPEEDS[speedIndex];
             boolean ended = false;
-            while (player.filmTime() + lastStep * 0.5 < playClock) {
+            while (player.filmTime() < playClock) {
                 float step = player.filmPlayer.filmStep();
                 if (step <= 0f) {
                     ended = true;
@@ -1838,6 +1850,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
                 lastStep = step;
             }
             if (playClock - player.filmTime() > 0.25) playClock = player.filmTime();
+            player.filmPlayer.shownAt = playClock;
             player.invalidate();
             if (ended) {
                 if (!lengthKnown) setLength(player.filmTime());
@@ -2372,7 +2385,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
     }
 
     static final class VideoPlan {
-        int width, height, fps, bitrate;
+        int width, height, fps, statedFps, bitrate;
         boolean withSound;
         boolean withCredit;
         String codec;
@@ -2393,7 +2406,8 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
 
     static int bitrate(int width, int height, int fps, int quality) {
         float bits = QUALITY_BITS[Math.max(0, Math.min(QUALITY_BITS.length - 1, quality))];
-        long rate = (long) (width * (long) height * fps * bits);
+        float perSecond = Math.min(60, fps) + Math.max(0, fps - 60) * 0.5f;
+        long rate = (long) (width * (long) height * perSecond * bits);
         return (int) Math.max(2_000_000L, Math.min(150_000_000L, rate));
     }
 
@@ -2414,9 +2428,38 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         Object credit = all.get(SettingsActivity.PREF_REPLAY_CREDIT);
         plan.withCredit = credit instanceof Boolean ? (Boolean) credit : SettingsActivity.DEFAULT_REPLAY_CREDIT;
         fitEncoder(plan);
-        plan.bitrate = bitrate(plan.width, plan.height, plan.fps, quality);
+        plan.bitrate = quality == SettingsActivity.REPLAY_QUALITY_CUSTOM
+                ? customBitrate(all.get(SettingsActivity.PREF_REPLAY_BITRATE)) * 1_000_000
+                : bitrate(plan.width, plan.height, plan.fps, quality);
         clampBitrate(plan);
         return plan;
+    }
+
+    static int customBitrate(Object stored) {
+        return Math.max(SettingsActivity.REPLAY_BITRATE_MIN,
+                Math.min(SettingsActivity.REPLAY_BITRATE_MAX, intOf(stored, SettingsActivity.DEFAULT_REPLAY_BITRATE)));
+    }
+
+    static int nextBitrate(int bitrate, int direction) {
+        int now = Math.round(bitrate / 1_000_000f);
+        int last = BITRATE_STEPS.length - 1;
+        if (direction > 0) {
+            for (int step : BITRATE_STEPS) {
+                if (step > now) return step * 1_000_000;
+            }
+            return Math.max(now, BITRATE_STEPS[last]) * 1_000_000;
+        }
+        for (int i = last; i >= 0; i--) {
+            if (BITRATE_STEPS[i] < now) return BITRATE_STEPS[i] * 1_000_000;
+        }
+        return Math.min(now, BITRATE_STEPS[0]) * 1_000_000;
+    }
+
+    static String sizeText(VideoPlan plan, double seconds) {
+        double megabytes = (plan.bitrate + (plan.withSound ? AUDIO_BITRATE : 0)) / 8e6 * seconds;
+        return megabytes >= 1000.0
+                ? String.format(Locale.US, "up to %.1f GB", megabytes / 1000.0)
+                : "up to " + Math.max(1, Math.round(megabytes)) + " MB";
     }
 
     static int intOf(Object value, int fallback) {
@@ -2451,12 +2494,20 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         }
         if (caps == null) return;
         int align = Math.max(2, Math.max(caps.getWidthAlignment(), caps.getHeightAlignment()));
-        int[] best = largestFit(caps, plan.width, plan.height, plan.fps, align);
-        if (plan.fps > 30 && (best == null || best[0] < plan.width * 0.75f)) {
-            int[] slower = largestFit(caps, plan.width, plan.height, 30, align);
-            if (slower != null && (best == null || slower[0] > best[0] * 1.2f)) {
-                best = slower;
-                plan.fps = 30;
+        int[] best = largestFit(caps, plan.width, plan.height, 0, align);
+        if (best == null) best = largestFit(caps, plan.width, plan.height, 30, align);
+        for (int rate : new int[] {plan.fps, 60, 30}) {
+            if (plan.statedFps > 0 || rate > plan.fps || best == null) continue;
+            try {
+                if (caps.areSizeAndRateSupported(best[0], best[1], rate)) plan.statedFps = rate;
+            } catch (RuntimeException ignored) {
+            }
+        }
+        if (plan.statedFps == 0) {
+            int[] smaller = largestFit(caps, plan.width, plan.height, 30, align);
+            if (smaller != null) {
+                best = smaller;
+                plan.statedFps = 30;
             }
         }
         if (best != null) {
@@ -2471,7 +2522,9 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
             int w = Math.max(align, (int) (width * scale / align) * align);
             int h = Math.max(align, (int) (height * scale / align) * align);
             try {
-                if (caps.isSizeSupported(w, h) && caps.areSizeAndRateSupported(w, h, fps)) return new int[] {w, h};
+                if (caps.isSizeSupported(w, h) && (fps == 0 || caps.areSizeAndRateSupported(w, h, fps))) {
+                    return new int[] {w, h};
+                }
             } catch (RuntimeException ignored) {
             }
         }
@@ -2495,10 +2548,9 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         pause();
         VideoPlan plan = planVideo(film);
         String summary = plan.width + " x " + plan.height + ", " + plan.fps + " fps, "
-                + String.format(Locale.US, "%.0f", plan.bitrate / 1_000_000.0) + " Mbps, "
                 + (plan.withSound ? "with sound" : "no sound") + "\n\nAbout " + clockText(filmLength)
                 + " long. It's drawn again from the replay, so it looks better than a screen recording."
-                        + "\n\nChange the size, frame rate, quality and credit in Settings > Replays.";
+                        + "\n\nChange the size, frame rate and quality in Settings > Replays.";
         var creditKey = new PixelUi.PixelKey(this,
                 plan.withCredit ? "Credit in the corner: on" : "Credit in the corner: off",
                 plan.withCredit ? "tick" : "minus", plan.withCredit ? PixelUi.GOOD : PixelUi.PLAIN);
@@ -2511,10 +2563,45 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         });
         new PixelDialog(root, "Save as a video?")
                 .withText(summary)
+                .withBody(createBitrateRow(plan))
                 .withBody(creditKey)
                 .withButton("Cancel", PixelUi.PLAIN, null)
                 .withButton("Save video", PixelUi.MAIN, () -> startExport(plan))
                 .show();
+    }
+
+    private LinearLayout createBitrateRow(VideoPlan plan) {
+        var row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        var less = new PixelUi.PixelKey(this, null, "minus", PixelUi.PLAIN);
+        var more = new PixelUi.PixelKey(this, null, "plus", PixelUi.PLAIN);
+        less.setContentDescription("Lower bitrate");
+        more.setContentDescription("Higher bitrate");
+        TextView label = createText("", 15, PixelUi.INK, pixelFont);
+        label.setGravity(Gravity.CENTER);
+        Runnable show = () -> label.setText(String.format(Locale.US, "%.0f Mbps\n%s", plan.bitrate / 1_000_000.0,
+                        sizeText(plan, filmLength)));
+        less.setOnClickListener(v -> changeBitrate(plan, -1, less, show));
+        more.setOnClickListener(v -> changeBitrate(plan, 1, more, show));
+        show.run();
+        row.addView(less, new LinearLayout.LayoutParams(dp(52), LinearLayout.LayoutParams.WRAP_CONTENT));
+        row.addView(label, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(more, new LinearLayout.LayoutParams(dp(52), LinearLayout.LayoutParams.WRAP_CONTENT));
+        return row;
+    }
+
+    private void changeBitrate(VideoPlan plan, int direction, PixelUi.PixelKey key, Runnable show) {
+        int before = plan.bitrate;
+        plan.bitrate = nextBitrate(before, direction);
+        clampBitrate(plan);
+        key.playBounce();
+        if (plan.bitrate == before) return;
+        prefs.edit()
+                .putInt(SettingsActivity.PREF_REPLAY_QUALITY, SettingsActivity.REPLAY_QUALITY_CUSTOM)
+                .putInt(SettingsActivity.PREF_REPLAY_BITRATE,
+                        Math.max(SettingsActivity.REPLAY_BITRATE_MIN, Math.round(plan.bitrate / 1_000_000f)))
+                .apply();
+        show.run();
     }
 
     private void startExport(VideoPlan plan) {
@@ -3162,6 +3249,9 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         volatile boolean sawReorder;
         volatile long lastTimestamp;
         volatile boolean withAudio;
+        volatile boolean keepsTime;
+        volatile long newestFrame = -1L;
+        private long firstRaw;
         private volatile boolean stopRequested;
         private MediaFormat videoFormat;
         private int videoTrack = -1, audioTrack = -1;
@@ -3194,7 +3284,9 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
                         if (data) {
                             if (info.presentationTimeUs < lastRaw) sawReorder = true;
                             lastRaw = info.presentationTimeUs;
-                            long pts = fixTimestamps ? lastTimestamp * 1_000_000L / fps : info.presentationTimeUs;
+                            long pts = fixTimestamps
+                                    ? frameOf(info.presentationTimeUs) * 1_000_000L / fps
+                                    : info.presentationTimeUs;
                             startIfReady(false);
                             if (isMuxing) {
                                 flushEarly();
@@ -3225,6 +3317,24 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
             } catch (RuntimeException e) {
                 failure = new IOException("The video encoder stopped (" + e.getClass().getSimpleName() + ")", e);
             }
+        }
+
+        private long frameOf(long raw) {
+            if (newestFrame < 0L) firstRaw = raw;
+            long next = newestFrame + 1L;
+            if (keepsTime && next > 0L) {
+                double at = (raw - firstRaw) * (double) fps / 1e6;
+                long frame = Math.round(at);
+                if (frame < next || frame > framesPosted.get() + 1L || Math.abs(at - frame) > 0.25) keepsTime = false;
+                else next = frame;
+            }
+            newestFrame = next;
+            return next;
+        }
+
+        boolean hasEnoughFrames() {
+            long lost = framesPosted.get() - lastTimestamp;
+            return !sawReorder && lost >= -3L && lost <= (keepsTime ? Math.max(3L, framesPosted.get() / 4L) : 3L);
         }
 
         private void startIfReady(boolean force) {
@@ -3289,6 +3399,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         Thread thread;
         ExecutorService pool;
         private float lastStep;
+        private double drawnAt;
         private int reportedPercent = -1;
         private String reportedStage = "";
         private long renderStarted;
@@ -3317,7 +3428,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
 
         void start() {
             thread = new Thread(this::run, "ReplayExport");
-            thread.setPriority(Thread.NORM_PRIORITY);
+            thread.setPriority(Thread.MAX_PRIORITY);
             thread.start();
         }
 
@@ -3392,7 +3503,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
                     boolean done;
                     boolean wasPlain = plainLook;
                     try {
-                        done = tryExport(true, length, out, sounds);
+                        done = exportWith(true, length, out, sounds);
                     } catch (IOException | RuntimeException e) {
                         if (cancelled.get()) throw e;
                         done = false;
@@ -3401,7 +3512,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
                         plainLook = true;
                         out.delete();
                         try {
-                            done = tryExport(true, length, out, sounds);
+                            done = exportWith(true, length, out, sounds);
                         } catch (IOException | RuntimeException e) {
                             if (cancelled.get()) throw e;
                             done = false;
@@ -3410,7 +3521,8 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
                     if (done || cancelled.get()) return out;
                     out.delete();
                 }
-                tryExport(false, length, out, sounds);
+                firstFormat = 0;
+                exportWith(false, length, out, sounds);
                 return out;
             } catch (IOException | RuntimeException e) {
                 out.delete();
@@ -3428,9 +3540,11 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
                                 ? MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
                                 : MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
                 format.setInteger(MediaFormat.KEY_BIT_RATE, plan.bitrate);
-                format.setInteger(MediaFormat.KEY_FRAME_RATE, plan.fps);
-                format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+                format.setInteger(MediaFormat.KEY_FRAME_RATE, plan.statedFps > 0 ? plan.statedFps : plan.fps);
+                format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
                 if (level >= 1) {
+                    format.setInteger(MediaFormat.KEY_BITRATE_MODE,
+                            MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR);
                     format.setInteger("max-bframes", 0);
                     if (Build.VERSION.SDK_INT >= 23) format.setInteger(MediaFormat.KEY_PRIORITY, 1);
                     if (Build.VERSION.SDK_INT >= 24) {
@@ -3469,15 +3583,24 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
             }
         }
 
+        private int firstFormat;
+        private boolean startFailed;
+
         private MediaCodec configureEncoder(boolean surface) throws IOException {
             RuntimeException last = null;
             List<MediaFormat> options = formatCandidates(surface);
-            for (int i = 0; i < options.size(); i++) {
+            for (int bitrate = plan.bitrate / 2; bitrate > 8_000_000; bitrate /= 2) {
+                MediaFormat calmer = formatCandidates(surface).get(2);
+                calmer.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
+                options.add(calmer);
+            }
+            for (int i = firstFormat; i < options.size(); i++) {
                 MediaCodec codec = plan.codec != null
                         ? MediaCodec.createByCodecName(plan.codec)
                         : MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
                 try {
                     codec.configure(options.get(i), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                    firstFormat = Math.min(i, 2);
                     return codec;
                 } catch (RuntimeException e) {
                     last = e;
@@ -3489,7 +3612,8 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
         }
 
         private void advanceTo(double at) {
-            while (renderer.filmTime() + lastStep * 0.5 < at) {
+            drawnAt = at;
+            while (renderer.filmTime() < at) {
                 float step = renderer.filmPlayer.filmStep();
                 if (step <= 0f) break;
                 lastStep = step;
@@ -3505,7 +3629,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
                             ? new PaintFlagsDrawFilter(0, Paint.FILTER_BITMAP_FLAG)
                             : null);
             canvas.scale(sx, sy);
-            renderer.filmPlayer.filmDraw(canvas);
+            renderer.filmPlayer.filmDraw(canvas, drawnAt);
             canvas.setDrawFilter(null);
             canvas.restore();
             drawCredit(canvas);
@@ -3542,6 +3666,16 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
             }
         }
 
+        private boolean exportWith(boolean gpu, double length, File out,
+                Map<Integer, Future<PcmSound>> sounds) throws IOException {
+            boolean done;
+            do {
+                startFailed = false;
+                done = tryExport(gpu, length, out, sounds);
+            } while (startFailed && !cancelled.get());
+            return done;
+        }
+
         private boolean tryExport(boolean gpu, double length, File out,
                 Map<Integer, Future<PcmSound>> sounds) throws IOException {
             int fps = plan.fps;
@@ -3555,37 +3689,38 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
             int[] pixels = null;
             Canvas canvas = null;
             boolean posted = false;
-            LightView light = null;
-            LightFilm film = null;
+            FilmPainter painter = null;
             try {
                 if (gpu) input = encoder.createInputSurface();
                 if (gpu && !plainLook && GameView.replayUsesEnhancedGraphics(owner, values)) {
                     try {
-                        light = new LightView(owner, LightFilm::releaseCurrent, true);
-                        film = new LightFilm(light, input, plan.width, plan.height, true);
-                        frame = Bitmap.createBitmap(plan.width, plan.height, Bitmap.Config.ARGB_8888);
-                        frame.setDensity(Bitmap.DENSITY_NONE);
-                        canvas = new Canvas(frame);
-                        canvas.setDensity(Bitmap.DENSITY_NONE);
+                        painter = new FilmPainter(owner, input, plan.width, plan.height);
                     } catch (IOException | RuntimeException | OutOfMemoryError e) {
                         plainLook = true;
                         return false;
                     }
                 }
-                encoder.start();
+                try {
+                    encoder.start();
+                } catch (RuntimeException e) {
+                    if (firstFormat >= 2) throw e;
+                    firstFormat++;
+                    startFailed = true;
+                    return false;
+                }
                 muxer = new MediaMuxer(out.getPath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
                 if (audio != null) audio.start();
                 renderer.filmPlayer.filmRestart();
                 renderer.filmPlayer.filmSetSink(audio != null ? audio.log : null);
                 lastStep = 0f;
-                renderer.sceneLight.setLight(light);
-                if (film != null) {
-                    for (int i = 0; i < 6 && !light.lit(); i++) {
-                        frame.eraseColor(0);
-                        drawFrame(canvas, true);
-                        if (!film.draw(null)) break;
+                renderer.sceneLight.setLight(painter == null ? null : painter.light);
+                if (painter != null) {
+                    for (int i = 0; i < 6 && !painter.light.lit(); i++) {
+                        HudSheet sheet = painter.nextSheet();
+                        drawFrame(sheet, true);
+                        if (!painter.warmUp(sheet)) break;
                     }
-                    if (!light.lit()) {
+                    if (!painter.light.lit()) {
                         plainLook = true;
                         return false;
                     }
@@ -3598,15 +3733,16 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
                     pixels = new int[plan.width * plan.height];
                 }
                 drain = new VideoWriter(encoder, muxer, fps, gpu, audio);
+                drain.keepsTime = painter != null;
                 drain.start();
                 renderStarted = System.nanoTime();
                 for (long next = 0; next < frames; next++) {
                     if (cancelled.get() || drain.failure != null) break;
                     advanceTo(next / (double) fps);
-                    if (film != null) {
-                        frame.eraseColor(0);
-                        drawFrame(canvas, true);
-                        if (!film.draw(frame) || !film.present(next * 1_000_000_000L / fps)) {
+                    if (painter != null) {
+                        HudSheet sheet = painter.nextSheet();
+                        drawFrame(sheet, true);
+                        if (!painter.paint(sheet, next * 1_000_000_000L / fps)) {
                             plainLook = true;
                             return false;
                         }
@@ -3639,6 +3775,10 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
                     reportProgress((next + 1) / (float) frames, "Rendering");
                 }
                 if (audio != null && !cancelled.get()) audio.finish(length);
+                if (painter != null && !painter.finishFrames()) {
+                    plainLook = true;
+                    return false;
+                }
                 if (gpu) {
                     encoder.signalEndOfInputStream();
                 } else {
@@ -3656,7 +3796,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
                 if (drain.failure != null) throw drain.failure;
                 if (cancelled.get()) return true;
                 if (!drain.isMuxing) throw new IOException("The video encoder didn't start");
-                if (gpu && (drain.sawReorder || drain.lastTimestamp != drain.framesPosted.get())) return false;
+                if (gpu && !drain.hasEnoughFrames()) return false;
                 return true;
             } catch (IllegalStateException | UnsupportedOperationException e) {
                 if (gpu && !posted && !cancelled.get()) return false;
@@ -3664,8 +3804,7 @@ public class ReplayActivity extends AppCompatActivity implements Choreographer.F
             } finally {
                 renderer.filmPlayer.filmSetSink(null);
                 renderer.sceneLight.setLight(null);
-                if (film != null) film.release();
-                if (light != null) light.discard();
+                if (painter != null) painter.release();
                 if (drain != null) drain.finish();
                 try {
                     encoder.stop();
@@ -4178,6 +4317,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "uniform vec2 uSun;\n"
             + "uniform vec2 uShape;\n"
             + "uniform float uShift;\n"
+            + "uniform float uSharp;\n"
             + "void main() {\n"
             + "  vec2 to = (uSun - v) * 0.92 / float(STEPS);\n"
             + "  vec3 h = fract(vec3(floor(v * uShape).xyx) * 0.1031);\n"
@@ -4190,7 +4330,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "  for (int i = 0; i < STEPS; i++) {\n"
             + "    vec2 q = clamp(at, 0.002, 0.998);\n"
             + "    vec4 b = texture2D(uBack, vec2(q.x, 1.0 - q.y));\n"
-            + "    sum += art(q).a * b.a * weight;\n"
+            + "    sum += art(q).a * mix(b.a, 1.0, uSharp * 0.72) * weight;\n"
             + "    total += weight;\n"
             + "    weight *= 0.95;\n"
             + "    at += to;\n"
@@ -4198,8 +4338,10 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             + "  vec2 away = (v - uSun) * uShape / uShape.y;\n"
             + "  float angle = atan(away.y, away.x);\n"
             + "  float fans = 0.74 + 0.15 * sin(angle * 11.0 + uShift) + 0.11 * sin(angle * 23.0 - uShift * 1.7);\n"
+            + "  float wave = 0.50 * sin(angle * 8.0 + uShift * 0.8) + 0.34 * sin(angle * 19.0 - uShift * 1.3 + 1.3) + 0.16 * sin(angle * 37.0 + uShift * 0.5);\n"
+            + "  fans = mix(fans, 0.16 + 1.30 * smoothstep(-0.10, 0.62, wave), uSharp);\n"
             + "  float open = sum / total;\n"
-            + "  gl_FragColor = vec4(vec3(open * open * fans * exp(-dot(away, away) * 1.25)), 1.0);\n"
+            + "  gl_FragColor = vec4(vec3(open * open * fans * exp(-dot(away, away) * mix(1.25, 0.72, uSharp))), 1.0);\n"
             + "}\n";
 
     private static final String FINISH = FRONT
@@ -5024,6 +5166,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
     private boolean waitForShaders;
     private ShaderProgram coverProgram;
     private int coverTexture, coverWide, coverTall;
+    private boolean[] coverStrips = new boolean[0];
     private final boolean halfRate = getContext() instanceof MainActivity;
     private int lostInBlock, roughBlocks;
     private boolean isFastGpu, easedForHeat;
@@ -5222,6 +5365,51 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             coverWide = hud.getWidth();
             coverTall = hud.getHeight();
         }
+        drawCover();
+    }
+
+    void coverWith(HudSheet hud) {
+        if (coverProgram == null) coverProgram = linkProgram(VERTEX, COVER);
+        if (coverProgram == null) return;
+        int count = hud.stripCount(), first = count, last = -1;
+        boolean fresh = coverWide != hud.page.getWidth() || coverTall != hud.page.getHeight();
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+        if (coverTexture == 0) {
+            int[] value = new int[1];
+            GLES20.glGenTextures(1, value, 0);
+            coverTexture = value[0];
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, coverTexture);
+            shapeOf(GLES20.GL_TEXTURE_2D, GLES20.GL_LINEAR, GLES20.GL_CLAMP_TO_EDGE);
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, coverTexture);
+        if (fresh) {
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, hud.page, 0);
+            coverWide = hud.page.getWidth();
+            coverTall = hud.page.getHeight();
+            coverStrips = new boolean[count];
+        }
+        for (int i = 0; i < count; i++) {
+            boolean used = hud.isTouched(i);
+            if (!fresh && (used || coverStrips[i])) {
+                GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, i * HudSheet.ROWS, hud.strip(i));
+            }
+            coverStrips[i] = used;
+            if (!used) continue;
+            first = Math.min(first, i);
+            last = i;
+        }
+        if (last < 0) return;
+        int top = first * HudSheet.ROWS;
+        int bottom = Math.min(coverTall, (last + 1) * HudSheet.ROWS);
+        int from = outTall - bottom * outTall / coverTall;
+        int to = outTall - top * outTall / coverTall;
+        GLES20.glEnable(GLES20.GL_SCISSOR_TEST);
+        GLES20.glScissor(0, Math.max(0, from), outWide, to - Math.max(0, from));
+        drawCover();
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
+    }
+
+    private void drawCover() {
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
         GLES20.glViewport(0, 0, outWide, outTall);
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
@@ -5944,15 +6132,18 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
         }
     }
 
-    private void drawNow() {
+    void takeFrame() {
         synchronized (swapLock) {
-            if (hasNewFrame) {
-                FrameCommands sheet = frameBeingDrawn;
-                frameBeingDrawn = nextFrame;
-                nextFrame = sheet;
-                hasNewFrame = false;
-            }
+            if (!hasNewFrame) return;
+            FrameCommands sheet = frameBeingDrawn;
+            frameBeingDrawn = nextFrame;
+            nextFrame = sheet;
+            hasNewFrame = false;
         }
+    }
+
+    private void drawNow() {
+        takeFrame();
         LightScene scene = frameBeingDrawn.scene;
         if (isBroken || scene.width <= 0 || outWide <= 1) {
             GLES20.glClearColor(0f, 0f, 0f, 1f);
@@ -6597,6 +6788,7 @@ final class LightView extends GLSurfaceView implements GLSurfaceView.Renderer, W
             beamsProgram.setUniform("uSun", scene.sunX, scene.sunY);
             beamsProgram.setUniform("uShape", pageWidths[RAYS], pageHeights[RAYS]);
             beamsProgram.setUniform("uShift", scene.time * 0.22f);
+            beamsProgram.setUniform("uSharp", scene.raySharp);
             drawQuad();
             blurPage(RAYS, RAYS_SWAP, 1f);
         }
@@ -7544,6 +7736,354 @@ final class GlCanvas extends Canvas {
     }
 }
 
+final class HudSheet extends Canvas {
+    static final int ROWS = 96;
+
+    final Bitmap page;
+    private final Bitmap[] strips;
+    private final Canvas[] pens;
+    private final Paint copy = new Paint();
+    private final Rect from = new Rect(), to = new Rect();
+    private final Matrix placed = new Matrix();
+    private final RectF box = new RectF();
+    private final boolean[] touched;
+
+    static HudSheet create(int width, int height) {
+        Bitmap page = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        page.setDensity(Bitmap.DENSITY_NONE);
+        return new HudSheet(page);
+    }
+
+    private HudSheet(Bitmap page) {
+        super(page);
+        this.page = page;
+        setDensity(Bitmap.DENSITY_NONE);
+        int count = (page.getHeight() + ROWS - 1) / ROWS;
+        touched = new boolean[count];
+        strips = new Bitmap[count];
+        pens = new Canvas[count];
+        copy.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC));
+        copy.setFilterBitmap(false);
+    }
+
+    int stripCount() {
+        return touched.length;
+    }
+
+    boolean isTouched(int strip) {
+        return touched[strip];
+    }
+
+    Bitmap strip(int index) {
+        int top = index * ROWS, tall = Math.min(ROWS, page.getHeight() - top);
+        if (strips[index] == null) {
+            strips[index] = Bitmap.createBitmap(page.getWidth(), tall, Bitmap.Config.ARGB_8888);
+            strips[index].setDensity(Bitmap.DENSITY_NONE);
+            pens[index] = new Canvas(strips[index]);
+        }
+        from.set(0, top, page.getWidth(), top + tall);
+        to.set(0, 0, page.getWidth(), tall);
+        pens[index].drawBitmap(page, from, to, copy);
+        return strips[index];
+    }
+
+    void wipe() {
+        for (int i = 0; i < touched.length; i++) {
+            if (!touched[i]) continue;
+            int last = i;
+            while (last + 1 < touched.length && touched[last + 1]) last++;
+            super.save();
+            super.clipRect(0, i * ROWS, page.getWidth(), Math.min(page.getHeight(), (last + 1) * ROWS));
+            super.drawColor(0, PorterDuff.Mode.CLEAR);
+            super.restore();
+            for (; i < last; i++) touched[i] = false;
+            touched[last] = false;
+        }
+    }
+
+    void recycle() {
+        page.recycle();
+        for (Bitmap strip : strips) {
+            if (strip != null) strip.recycle();
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void touch(float left, float top, float right, float bottom, float more) {
+        box.set(Math.min(left, right) - more, Math.min(top, bottom) - more, Math.max(left, right) + more,
+                Math.max(top, bottom) + more);
+        getMatrix(placed);
+        placed.mapRect(box);
+        int first = Math.max(0, (int) Math.floor((box.top - 2f) / ROWS));
+        int last = Math.min(touched.length - 1, (int) Math.floor((box.bottom + 2f) / ROWS));
+        for (int i = first; i <= last; i++) touched[i] = true;
+    }
+
+    private void touchAll() {
+        Arrays.fill(touched, true);
+    }
+
+    private static float edgeOf(Paint paint) {
+        return paint == null ? 0f : paint.getStrokeWidth() + 2f;
+    }
+
+    @Override
+    public void drawBitmap(Bitmap art, float left, float top, Paint paint) {
+        touch(left, top, left + art.getWidth(), top + art.getHeight(), 1f);
+        super.drawBitmap(art, left, top, paint);
+    }
+
+    @Override
+    public void drawBitmap(Bitmap art, Rect cut, RectF at, Paint paint) {
+        touch(at.left, at.top, at.right, at.bottom, 1f);
+        super.drawBitmap(art, cut, at, paint);
+    }
+
+    @Override
+    public void drawBitmap(Bitmap art, Rect cut, Rect at, Paint paint) {
+        touch(at.left, at.top, at.right, at.bottom, 1f);
+        super.drawBitmap(art, cut, at, paint);
+    }
+
+    @Override
+    public void drawBitmap(Bitmap art, Matrix matrix, Paint paint) {
+        box.set(0f, 0f, art.getWidth(), art.getHeight());
+        matrix.mapRect(box);
+        touch(box.left, box.top, box.right, box.bottom, 1f);
+        super.drawBitmap(art, matrix, paint);
+    }
+
+    @Override
+    public void drawRect(float left, float top, float right, float bottom, Paint paint) {
+        touch(left, top, right, bottom, edgeOf(paint));
+        super.drawRect(left, top, right, bottom, paint);
+    }
+
+    @Override
+    public void drawRect(RectF rect, Paint paint) {
+        touch(rect.left, rect.top, rect.right, rect.bottom, edgeOf(paint));
+        super.drawRect(rect, paint);
+    }
+
+    @Override
+    public void drawRect(Rect rect, Paint paint) {
+        touch(rect.left, rect.top, rect.right, rect.bottom, edgeOf(paint));
+        super.drawRect(rect, paint);
+    }
+
+    @Override
+    public void drawRoundRect(RectF rect, float rx, float ry, Paint paint) {
+        touch(rect.left, rect.top, rect.right, rect.bottom, edgeOf(paint));
+        super.drawRoundRect(rect, rx, ry, paint);
+    }
+
+    @Override
+    public void drawRoundRect(float left, float top, float right, float bottom, float rx, float ry, Paint paint) {
+        touch(left, top, right, bottom, edgeOf(paint));
+        super.drawRoundRect(left, top, right, bottom, rx, ry, paint);
+    }
+
+    @Override
+    public void drawCircle(float x, float y, float radius, Paint paint) {
+        touch(x - radius, y - radius, x + radius, y + radius, edgeOf(paint));
+        super.drawCircle(x, y, radius, paint);
+    }
+
+    @Override
+    public void drawOval(RectF oval, Paint paint) {
+        touch(oval.left, oval.top, oval.right, oval.bottom, edgeOf(paint));
+        super.drawOval(oval, paint);
+    }
+
+    @Override
+    public void drawArc(RectF oval, float start, float sweep, boolean center, Paint paint) {
+        touch(oval.left, oval.top, oval.right, oval.bottom, edgeOf(paint));
+        super.drawArc(oval, start, sweep, center, paint);
+    }
+
+    @Override
+    public void drawPath(Path path, Paint paint) {
+        path.computeBounds(box, true);
+        touch(box.left, box.top, box.right, box.bottom, edgeOf(paint));
+        super.drawPath(path, paint);
+    }
+
+    @Override
+    public void drawLine(float x1, float y1, float x2, float y2, Paint paint) {
+        touch(x1, y1, x2, y2, edgeOf(paint));
+        super.drawLine(x1, y1, x2, y2, paint);
+    }
+
+    @Override
+    public void drawLines(float[] points, int offset, int count, Paint paint) {
+        touchAll();
+        super.drawLines(points, offset, count, paint);
+    }
+
+    @Override
+    public void drawLines(float[] points, Paint paint) {
+        touchAll();
+        super.drawLines(points, paint);
+    }
+
+    @Override
+    public void drawPoint(float x, float y, Paint paint) {
+        touch(x, y, x, y, edgeOf(paint));
+        super.drawPoint(x, y, paint);
+    }
+
+    @Override
+    public void drawPoints(float[] points, int offset, int count, Paint paint) {
+        touchAll();
+        super.drawPoints(points, offset, count, paint);
+    }
+
+    @Override
+    public void drawPoints(float[] points, Paint paint) {
+        touchAll();
+        super.drawPoints(points, paint);
+    }
+
+    @Override
+    public void drawText(String text, float x, float y, Paint paint) {
+        float wide = paint.measureText(text), size = paint.getTextSize();
+        touch(x - wide, y - size * 1.4f, x + wide, y + size * 0.7f, edgeOf(paint) + size * 0.2f);
+        super.drawText(text, x, y, paint);
+    }
+
+    @Override
+    public void drawText(String text, int start, int end, float x, float y, Paint paint) {
+        drawText(text.substring(start, end), x, y, paint);
+    }
+
+    @Override
+    public void drawColor(int color) {
+        touchAll();
+        super.drawColor(color);
+    }
+
+    @Override
+    public void drawColor(int color, PorterDuff.Mode mode) {
+        touchAll();
+        super.drawColor(color, mode);
+    }
+
+    @Override
+    public void drawPaint(Paint paint) {
+        touchAll();
+        super.drawPaint(paint);
+    }
+}
+
+final class FilmPainter {
+    private static final int SHEETS = 2;
+
+    final LightView light;
+    private final ExecutorService thread = Executors.newSingleThreadExecutor(task -> new Thread(() -> {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
+        task.run();
+    }, "ReplayPainter"));
+    private final BlockingQueue<HudSheet> free = new ArrayBlockingQueue<>(SHEETS);
+    private final List<HudSheet> sheets = new ArrayList<>();
+    private final Semaphore taken = new Semaphore(0);
+    private volatile boolean hasFailed;
+    private LightFilm film;
+
+    FilmPainter(Context context, Surface target, int width, int height) throws IOException {
+        light = new LightView(context, LightFilm::releaseCurrent, true);
+        try {
+            for (int i = 0; i < SHEETS; i++) sheets.add(HudSheet.create(width, height));
+            free.addAll(sheets);
+            finish(() -> film = new LightFilm(light, target, width, height, true));
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
+            release();
+            throw e;
+        }
+    }
+
+    private interface Work {
+        void run() throws IOException;
+    }
+
+    private void finish(Work work) throws IOException {
+        Future<?> job = thread.submit(() -> {
+            work.run();
+            return null;
+        });
+        try {
+            job.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Cancelled");
+        } catch (ExecutionException e) {
+            throw e.getCause() instanceof IOException
+                    ? (IOException) e.getCause()
+                    : new IOException(String.valueOf(e.getCause()));
+        }
+    }
+
+    HudSheet nextSheet() throws IOException {
+        try {
+            HudSheet sheet = free.poll(20, TimeUnit.SECONDS);
+            if (sheet == null) throw new IOException("Drawing took too long");
+            sheet.wipe();
+            return sheet;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Cancelled");
+        }
+    }
+
+    boolean warmUp(HudSheet sheet) throws IOException {
+        boolean[] drawn = new boolean[1];
+        finish(() -> drawn[0] = film.draw((HudSheet) null));
+        free.add(sheet);
+        return drawn[0];
+    }
+
+    boolean paint(HudSheet sheet, long time) throws IOException {
+        if (hasFailed) return false;
+        thread.execute(() -> {
+            light.takeFrame();
+            taken.release();
+            try {
+                if (!hasFailed && (!film.draw(sheet) || !film.present(time))) hasFailed = true;
+            } catch (RuntimeException e) {
+                hasFailed = true;
+            }
+            free.add(sheet);
+        });
+        try {
+            if (!taken.tryAcquire(20, TimeUnit.SECONDS)) throw new IOException("Drawing took too long");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Cancelled");
+        }
+        return !hasFailed;
+    }
+
+    boolean finishFrames() throws IOException {
+        finish(() -> {
+        });
+        return !hasFailed;
+    }
+
+    void release() {
+        try {
+            thread.execute(() -> {
+                if (film != null) film.release();
+            });
+            thread.shutdown();
+            thread.awaitTermination(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (RuntimeException ignored) {
+        }
+        light.discard();
+        for (HudSheet sheet : sheets) sheet.recycle();
+    }
+}
+
 final class LightFilm {
     private static final int RECORDABLE = 0x3142;
 
@@ -7602,6 +8142,12 @@ final class LightFilm {
         return true;
     }
 
+    boolean draw(HudSheet hud) {
+        if (!draw((Bitmap) null)) return false;
+        if (hud != null) light.coverWith(hud);
+        return true;
+    }
+
     boolean present(long time) {
         if (time >= 0L) EGLExt.eglPresentationTimeANDROID(display, surface, time);
         return EGL14.eglSwapBuffers(display, surface);
@@ -7651,7 +8197,7 @@ final class LightFilm {
                 boolean ready = light.lit();
                 hud.eraseColor(0);
                 view.filmPlayer.filmDraw(pen);
-                if (!film.draw(ready ? hud : null)) return null;
+                if (!film.draw(ready ? hud : (Bitmap) null)) return null;
                 if (ready) return film.readPixels();
             }
             return null;
@@ -7702,7 +8248,7 @@ final class LightTextureView extends TextureView implements TextureView.SurfaceT
         LightFilm now = film;
         if (isDead || now == null) return;
         try {
-            if (now.draw(null)) {
+            if (now.draw((Bitmap) null)) {
                 now.present(-1L);
                 return;
             }

@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.AssetFileDescriptor;
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.BitmapFactory;
 import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
@@ -101,6 +102,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
@@ -2351,8 +2353,8 @@ final class LightScene {
     float blur;
     float time;
     float unit = 1f;
-    float tileWidth = 1f, scroll, cameraLook, depth = 1f, plain = 1f, clouds = 1f, dust = 1f, rays = 1f, glow = 1f,
-            shadows = 1f, reflect = 1f, flashSize = 1f;
+    float tileWidth = 1f, scroll, cameraLook, depth = 1f, plain = 1f, clouds = 1f, dust = 1f, rays = 1f,
+            raySharp = 0.25f, glow = 1f, shadows = 1f, reflect = 1f, flashSize = 1f;
     final float[] horizonColor = {1f, 0.45f, 0.2f, 0f};
     Bitmap plainOther;
     Bitmap plainNext;
@@ -2453,6 +2455,7 @@ final class LightScene {
         clouds = from.clouds;
         dust = from.dust;
         rays = from.rays;
+        raySharp = from.raySharp;
         glow = from.glow;
         shadows = from.shadows;
         reflect = from.reflect;
@@ -2714,11 +2717,13 @@ final class LightScene {
             topColor[i] = style >= 0 && high != null ? high[i] : DAY_TOP[i] + (NIGHT_TOP[i] - DAY_TOP[i]) * night;
         }
         look.applyTo(this);
+        raySharp = 0.25f;
         if (style < 0) return;
+        if (Sky.of(style).rayPower > 1f) raySharp = 1f;
         float softness = Sky.of(style).softness;
         if (Sky.of(style).colorless) grade[0] = 0f;
         power *= softness;
-        rays *= softness;
+        rays *= softness * Sky.of(style).rayPower;
         glow *= softness;
         sunny *= softness;
     }
@@ -3079,7 +3084,7 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private Bitmap unscaledBgDay, unscaledBgNight, unscaledLand;
     private Bitmap unscaledPipeGreen, unscaledPipeDown;
-    private final Bitmap[][] unscaledAllBirdBitmaps = new Bitmap[3][3];
+    private final Bitmap[][] unscaledAllBirdBitmaps = new Bitmap[BIRD_COLORS][3];
     private Bitmap unscaledTextReady, unscaledTextGameOver, unscaledScorePanel, unscaledButtonPlay;
     private Bitmap unscaledButtonScore, unscaledTitle, unscaledCopyright, unscaledButtonSettings;
     private Bitmap unscaledButtonRate, unscaledNewLabel;
@@ -3088,7 +3093,7 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private Bitmap bgDayBitmap, bgNightBitmap, groundBitmap;
     private Bitmap pipeUpBitmap, pipeDownBitmap;
-    private final Bitmap[][] scaledAllBirdBitmaps = new Bitmap[3][3];
+    private final Bitmap[][] scaledAllBirdBitmaps = new Bitmap[BIRD_COLORS][3];
     private final Bitmap[] birdBitmaps = new Bitmap[3];
     private Bitmap getReadyBitmap, gameOverBitmap, scorePanelBitmap, playButtonBitmap;
     private Bitmap scoreButtonBitmap, titleBitmap, copyrightBitmap, settingsButtonBitmap;
@@ -3105,6 +3110,7 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private int birdFrame = 0;
     private int currentBirdColor;
+    static final int BIRD_COLORS = 5;
     private float birdX, birdY, birdVelocityY, birdRotation;
     private float baseBirdX;
     private float gameplayBirdX;
@@ -3707,6 +3713,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     final boolean filmMode;
     private final boolean filmSounds;
     private boolean replayForBoard;
+    private boolean settingReplayMatches = true;
     private boolean settingReplayEnabled = DEFAULT_REPLAY_ENABLED;
     private int settingReplayKeep = DEFAULT_REPLAY_KEEP;
     private boolean settingReplayBest;
@@ -3732,7 +3739,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         void onLoop(int rawId, double atSec, float volume);
     }
 
-    private int settingBirdColor, settingBackground, settingPipeColor, settingGameOverOpacity;
+    private int settingBirdColor, settingProfileBird = -1, settingBackground, settingPipeColor, settingGameOverOpacity;
     private int settingPipeMoveTier1, settingPipeMoveTier2, settingScoreMultiplier;
     private int settingWeatherEffect, settingGoldenPipeChance, settingGoldenPipeBonus;
     private float settingGameSpeed, settingGravity, settingJumpStrength, settingPipeGap;
@@ -3947,6 +3954,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             isNewBest = false;
         }
         settingBirdColor = intPref(stored, PREF_BIRD_COLOR, DEFAULT_BIRD_COLOR);
+        settingProfileBird = intPref(stored, PREF_PROFILE_BIRD, DEFAULT_PROFILE_BIRD);
         settingBackground = intPref(stored, PREF_BACKGROUND, DEFAULT_BACKGROUND);
         settingSoundEnabled = flagPref(stored, PREF_SOUND_ENABLED, DEFAULT_SOUND_ENABLED);
         settingExtraSounds = flagPref(stored, PREF_EXTRA_SOUNDS, true);
@@ -3984,7 +3992,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         settingRainbowBirdEnabled = flagPref(stored, PREF_RAINBOW_BIRD_ENABLED, DEFAULT_RAINBOW_BIRD_ENABLED);
         settingUpsideDownEnabled = flagPref(stored, PREF_UPSIDE_DOWN_ENABLED, DEFAULT_UPSIDE_DOWN_ENABLED);
         settingReversePipesEnabled = flagPref(stored, PREF_REVERSE_PIPES_ENABLED, DEFAULT_REVERSE_PIPES_ENABLED);
-        settingMatchPlay = Math.max(0, Math.min(Arena.STARS, intPref(stored, PREF_MATCH_PLAY, 0)));
+        settingMatchPlay = Math.max(0, Math.min(Arena.HICCUPS, intPref(stored, PREF_MATCH_PLAY, 0)));
         settingActionLeft = flagPref(stored, PREF_ACTION_LEFT, false);
         settingPipeVariation = floatPref(stored, PREF_PIPE_VARIATION, DEFAULT_PIPE_VARIATION);
         settingScoreMultiplier = intPref(stored, PREF_SCORE_MULTIPLIER, DEFAULT_SCORE_MULTIPLIER);
@@ -4006,6 +4014,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         settingWeatherEffect = intPref(stored, PREF_WEATHER_EFFECT, DEFAULT_WEATHER_EFFECT);
         myHandle = Leaderboard.ownHandle(prefs);
         myUid = Leaderboard.uid(prefs);
+        walletSync.shareProfileBird();
         settingCustomSkins = flagPref(stored, PREF_CUSTOM_SKINS, true);
         settingScenery = flagPref(stored, PREF_SCENERY, false);
         settingSceneryMaps = flagPref(stored, PREF_SCENERY_MAPS, false);
@@ -4111,6 +4120,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         settingBoardTab = intPref(stored, PREF_BOARD_TAB, DEFAULT_BOARD_TAB) == 1 ? 1 : 0;
         settingBoardSize = Leaderboard.boardSize(intPref(stored, PREF_BOARD_SIZE, DEFAULT_BOARD_SIZE));
         settingReplayEnabled = flagPref(stored, PREF_REPLAY_ENABLED, DEFAULT_REPLAY_ENABLED);
+        settingReplayMatches = flagPref(stored, SettingsActivity.PREF_REPLAY_MATCHES, true);
         settingReplayKeep = replayKeep(intPref(stored, PREF_REPLAY_KEEP, DEFAULT_REPLAY_KEEP));
         settingReplayBest = intPref(stored, PREF_REPLAY_MODE, DEFAULT_REPLAY_MODE) == REPLAY_MODE_BEST;
         sealSettings();
@@ -4299,6 +4309,16 @@ class GameView extends View implements Choreographer.FrameCallback {
         unscaledAllBirdBitmaps[2][2] = BitmapFactory.decodeResource(getResources(), R.drawable.redbird_downflap,
                 options);
 
+        for (int color = 3; color < BIRD_COLORS; color++) {
+            for (int frame = 0; frame < 3; frame++) {
+                Bitmap plain = SkinArt.skin(SkinArt.CLASSIC_FIRST + color, frame, 0);
+                Bitmap like = unscaledAllBirdBitmaps[0][frame];
+                unscaledAllBirdBitmaps[color][frame] = plain == null || like == null
+                        ? like
+                        : Bitmap.createScaledBitmap(plain, like.getWidth(), like.getHeight(), false);
+            }
+        }
+
         String packageName = getContext().getPackageName();
         int settingsResId = getResources().getIdentifier("settingsbutton", "drawable", packageName);
         if (settingsResId != 0) {
@@ -4356,7 +4376,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             previousPipeDown.recycle();
         }
 
-        for (int color = 0; color < 3; color++) {
+        for (int color = 0; color < BIRD_COLORS; color++) {
             for (int frame = 0; frame < 3; frame++) {
                 scaledAllBirdBitmaps[color][frame] = rescale(scaledAllBirdBitmaps[color][frame],
                         unscaledAllBirdBitmaps[color][frame], scale);
@@ -4656,7 +4676,9 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
         if (sceneFixed) nightBackground = "@night".equals(online.placeText);
 
-        currentBirdColor = (settingBirdColor >= 0 && settingBirdColor <= 2) ? settingBirdColor : random.nextInt(3);
+        currentBirdColor = settingBirdColor >= 0 && settingBirdColor < BIRD_COLORS
+                ? settingBirdColor
+                : random.nextInt(3);
         assignBirdBitmaps();
 
         birdX = baseBirdX;
@@ -5024,6 +5046,7 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private void updateScrolling(float deltaSec) {
         if (gameState == GameState.GAME_OVER || gameState == GameState.PANEL_SLIDING) return;
+        if (gameState == GameState.PLAYING && arena.bends()) deltaSec *= arena.pace;
         backgroundX = (backgroundX - pipeSpeedPerSec * settingBgScrollSpeed * deltaSec) % bgDayBitmap.getWidth();
         groundX = (groundX - pipeSpeedPerSec * settingGroundScrollSpeed * deltaSec) % groundBitmap.getWidth();
         skyLife.scrollBy(-pipeSpeedPerSec * settingGroundScrollSpeed * deltaSec);
@@ -5211,7 +5234,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     }
 
     private boolean canFlapAt(float y) {
-        if (!settingFlapLimitEnabled || settingUpsideDownEnabled) return true;
+        if (!settingFlapLimitEnabled || settingUpsideDownEnabled || arena.hasRoof()) return true;
         return y - hitboxHalfHeight() >= systemBarTop;
     }
 
@@ -5237,7 +5260,13 @@ class GameView extends View implements Choreographer.FrameCallback {
             arena.floatBird(gameDeltaTime);
             return;
         }
-        if (originalMotion()) {
+        if (arena.bends()) {
+            float side = arena.side;
+            float gravity = Math.abs(gravityPerSec) * arena.pull();
+            birdY = moveBird(birdY, side * originalTravel(side * birdVelocityY, gravity, gameDeltaTime));
+            birdVelocityY = side * capFall(side * birdVelocityY + gravity * gameDeltaTime);
+            birdY += arena.driftAfter(0f) * gameDeltaTime;
+        } else if (originalMotion()) {
             float gravity = arena.gravity();
             birdY = moveBird(birdY, originalTravel(birdVelocityY, gravity, gameDeltaTime));
             birdVelocityY = capFall(birdVelocityY + gravity * gameDeltaTime);
@@ -5246,7 +5275,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             birdY = moveBird(birdY, birdVelocityY * gameDeltaTime);
         }
 
-        if (!settingNoClipEnabled && !settingUpsideDownEnabled && settingCeilingEnabled) {
+        if (!settingNoClipEnabled && !settingUpsideDownEnabled && settingCeilingEnabled && !arena.hasRoof()) {
             float halfHeight = birdHalfHeight(birdFrame);
             float ceiling = systemBarTop - halfHeight - halfHeight * CEILING_OVERSHOOT;
             if (birdY < ceiling) {
@@ -5274,7 +5303,7 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private float originalTravel(float velocity, float gravity, float deltaSec) {
         float lead = velocity + gravity * ORIGINAL_STEP_SEC * 0.5f;
-        if (settingMaxFallSpeed <= 0f) return lead * deltaSec + 0.5f * gravity * deltaSec * deltaSec;
+        if (settingMaxFallSpeed <= 0f || gravity <= 0f) return lead * deltaSec + 0.5f * gravity * deltaSec * deltaSec;
         float cap = fallLimit();
         if (lead >= cap) return cap * deltaSec;
         float secondsToCap = (cap - lead) / gravity;
@@ -5309,7 +5338,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         float up = tiltUpLimit();
         float down = tiltDownLimit();
         if (settingTiltStyle == TILT_STYLE_CLASSIC) {
-            float side = settingUpsideDownEnabled ? -1f : 1f;
+            float side = settingUpsideDownEnabled ? -1f : arena.side;
             float gravity = CLASSIC_TILT_PULL_PER_SEC2 * speed * speed;
             float angle = settingOriginalMotion
                     ? birdRotation * side + (birdTiltVelocity - gravity * ORIGINAL_STEP_SEC * 0.5f) * deltaSec
@@ -5454,6 +5483,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             online.onResultPosted();
             return;
         }
+        if (filmMode && filmPlayer.tape != null) return;
         if (clock - birdHitGroundTime > PANEL_SLIDE_DELAY_SEC) {
             gameOverElementsTargetY = computeGameOverPanelTargetY();
             gameOverElementsY = screenHeight;
@@ -5591,10 +5621,11 @@ class GameView extends View implements Choreographer.FrameCallback {
         float stopDecay = (float) Math.pow(PIPE_STOP_DECAY_PER_FRAME, deltaSec * TARGET_FPS);
         float waveLength = PIPE_WAVE_LENGTH * fxScale;
         float direction = settingReversePipesEnabled ? -1 : 1;
+        float travel = pipeSpeedPerSec * (arena.bends() ? arena.travelIn(deltaSec) : deltaSec);
 
         for (int i = 0; i < pipes.size(); i++) {
             Pipe pipe = pipes.get(i);
-            pipe.x -= pipeSpeedPerSec * deltaSec;
+            pipe.x -= travel;
             if (settingMovingPipesEnabled) {
                 pipe.updateAnimation(pipesAreMoving, pipeAnimationCounter, currentPipeMoveRange, pipesAreStopping,
                         stopDecay, waveLength);
@@ -5727,8 +5758,12 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         boolean hitFloor = arena.play != Arena.FLIPS
                 && (settingUpsideDownEnabled ? birdRect.bottom >= groundTop : birdY + halfHeight >= groundTop);
-        boolean hitRoof = settingUpsideDownEnabled && birdY - halfHeight <= systemBarTop;
+        boolean hitRoof = (settingUpsideDownEnabled || arena.hasRoof()) && birdY - halfHeight <= systemBarTop;
         if (hitFloor || hitRoof) {
+            if (arena.play == Arena.BOUNCY) {
+                arena.bounce(hitFloor, halfHeight);
+                return;
+            }
             if (!surviveHit()) {
                 roundEndCause = hitFloor ? "hit the ground" : "hit the ceiling";
                 gameOver();
@@ -5788,6 +5823,7 @@ class GameView extends View implements Choreographer.FrameCallback {
     }
 
     private float gapTopAt(Pipe pipe, float shift, float time) {
+        if (arena.bends()) return pipe.topPipeY + arena.shiftAt(pipe, arena.clockSec + time);
         if (!settingMovingPipesEnabled || !pipesAreMoving || pipesAreStopping) return gapTopOf(pipe);
         float counter = pipeAnimationCounter + pipeAnimationSpeed * TARGET_FPS * time;
         float phase = ((pipe.x - shift) / (PIPE_WAVE_LENGTH * fxScale)) * (float) Math.PI;
@@ -5853,7 +5889,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             return best;
         }
 
-        private boolean pilotWantsLift(float y, float velocity, float top, float halfHeight) {
+        private boolean pilotWantsLift(float y, float velocity, float top, float gap, float down, float halfHeight) {
             if (settingJetpackModeEnabled) {
                 float side = settingUpsideDownEnabled ? -1f : 1f;
                 float aim = (top + pipeGap / 2f) * side;
@@ -5866,12 +5902,15 @@ class GameView extends View implements Choreographer.FrameCallback {
                 else rest = push > 0f ? position + speed * speed / (2f * push) : Float.MAX_VALUE;
                 return rest > aim;
             }
-            float margin = pipeGap * pilotEdge;
-            return settingUpsideDownEnabled ? y < top + halfHeight + margin : y > top + pipeGap - halfHeight - margin;
+            float margin = gap * pilotEdge;
+            return settingUpsideDownEnabled || down < 0f
+                    ? y < top + halfHeight + margin
+                    : y > top + gap - halfHeight - margin;
         }
 
         private float flightCost(boolean liftNow, int waitSteps, float halfWidth, float halfHeight) {
-            boolean flipped = settingUpsideDownEnabled;
+            boolean flipped = settingUpsideDownEnabled, bends = arena.bends();
+            int hops = arena.hops;
             float groundTop = groundTopY();
             float thrust = jetpackThrustPerSec * settingJumpStrength * (flipped ? -1 : 1);
             float y = birdY;
@@ -5885,40 +5924,54 @@ class GameView extends View implements Choreographer.FrameCallback {
             for (int step = 0; step < pilotSteps; step++) {
                 float time = PILOT_STEP_SEC * step;
                 float shift = pipeSpeedPerSec * (settingFixedStepEnabled ? time + PILOT_STEP_SEC : time);
+                float gravity = gravityPerSec, side = 1f;
+                if (bends) {
+                    shift = pipeSpeedPerSec * arena.travelLater(step);
+                    side = arena.sideAfter(shift);
+                    gravity = Math.abs(gravityPerSec) * arena.pullLater(time) * side;
+                }
                 float pilotX = settingDrunkModeEnabled
                         ? baseBirdX + (float) Math.sin(drunkModePhase + 2.0f * (time + PILOT_STEP_SEC)) * drift
                         : birdX;
                 Pipe next = nextPipeAhead(shift, halfWidth, pilotX);
                 float top = next != null ? gapTopAt(next, shift, time) : playAreaCenterY() - pipeGap / 2f;
-                float bottom = top + pipeGap;
+                float bottom = top + pipeGap
+                        + (next != null && bends ? arena.stretchAt(next, arena.clockSec + time) : 0f);
 
                 boolean lift;
                 if (step == 0) lift = liftNow;
                 else if (step <= waitSteps) lift = settingJetpackModeEnabled && liftNow;
-                else lift = pilotWantsLift(y, velocity, top, halfHeight);
+                else lift = pilotWantsLift(y, velocity, top, bottom - top, side, halfHeight);
                 if (settingJetpackModeEnabled) {
                     if (lift) velocity -= thrust * PILOT_STEP_SEC;
                 } else if (lift && sinceFlap > PILOT_FLAP_COOLDOWN_SEC && canFlapAt(y)) {
-                    velocity = flapVelocityPerSec;
+                    velocity = bends ? flapVelocityPerSec * side * arena.liftOf(hops++, time) : flapVelocityPerSec;
                     sinceFlap = 0f;
                 }
-                float nextVelocity = velocity + gravityPerSec * PILOT_STEP_SEC;
-                float cappedVelocity = capFall(nextVelocity);
+                float nextVelocity = velocity + gravity * PILOT_STEP_SEC;
+                float cappedVelocity = side * capFall(side * nextVelocity);
                 if (pixelSteps()) {
                     y = moveBird(y, cappedVelocity * PILOT_STEP_SEC);
                 } else if (cappedVelocity != nextVelocity) {
                     y += cappedVelocity * PILOT_STEP_SEC;
                 } else {
-                    y += velocity * PILOT_STEP_SEC
-                            + gravityPerSec * PILOT_STEP_SEC * (PILOT_STEP_SEC + pilotFrameDelta) / 2f;
+                    y += velocity * PILOT_STEP_SEC + gravity * PILOT_STEP_SEC * (PILOT_STEP_SEC + pilotFrameDelta) / 2f;
                 }
                 velocity = cappedVelocity;
+                if (bends) y += arena.driftAfter(shift) * PILOT_STEP_SEC;
                 sinceFlap += PILOT_STEP_SEC;
 
-                boolean crashed = y + bodyHalf > groundTop || (flipped && y - bodyHalf < systemBarTop);
+                boolean crashed = y + bodyHalf > groundTop
+                        || ((flipped || bends && arena.hasRoof()) && y - bodyHalf < systemBarTop);
+                if (crashed && bends && arena.play == Arena.BOUNCY) {
+                    boolean low = y + bodyHalf > groundTop;
+                    velocity = arena.bounceSpeed(low);
+                    y = low ? groundTop - bodyHalf : systemBarTop + bodyHalf;
+                    crashed = false;
+                }
                 float ceiling = systemBarTop
                         - (fliesOldWay() ? bodyHalf : birdHalfHeight(1)) * (1f + CEILING_OVERSHOOT);
-                if (!flipped && settingCeilingEnabled && y < ceiling) {
+                if (!flipped && settingCeilingEnabled && y < ceiling && !arena.hasRoof()) {
                     y = ceiling;
                     if (velocity < 0f) velocity = 0f;
                 }
@@ -5972,7 +6025,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (longest > 0f) return liftLasts;
             Pipe next = nextPipeAhead(0f, hitboxHalfWidth(), birdX);
             float top = next != null ? gapTopAt(next, 0f, 0f) : playAreaCenterY() - pipeGap / 2f;
-            return pilotWantsLift(birdY, birdVelocityY, top, hitboxHalfHeight());
+            return pilotWantsLift(birdY, birdVelocityY, top, pipeGap, arena.side, hitboxHalfHeight());
         }
 
         private void runAutopilot(float frameDelta) {
@@ -6509,6 +6562,7 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     final class WalletSync {
         private static final String KEY_COIN_EARNED = "coinEarned";
+        private static final String KEY_SHARED_BIRD = "sharedBird";
         private static final String KEY_COIN_NEWS_SEEN = "coinNewsSeen";
         private static final String KEY_COIN_ORDERS = "coinOrders";
         private static final int ORDER_RETRIES = 4;
@@ -6567,6 +6621,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             releaseUnusedSkies();
             skinMaker.uploadIfNeeded();
             loadOutfit();
+            shareProfileBird();
             Map<String, ?> all = prefs.getAll();
             int knownEarned = all.get(KEY_COIN_EARNED) instanceof Integer ? (Integer) all.get(KEY_COIN_EARNED) : -1;
             SharedPreferences.Editor editor = prefs.edit()
@@ -6814,6 +6869,15 @@ class GameView extends View implements Choreographer.FrameCallback {
             forgetLoadedBoards();
             styleDirty = true;
             walletMark++;
+            sendStyle();
+        }
+
+        void shareProfileBird() {
+            if (wallet == null || filmMode) return;
+            int color = Leaderboard.profileBird(settingProfileBird, settingBirdColor);
+            if (prefs.getInt(KEY_SHARED_BIRD, -1) == color) return;
+            prefs.edit().putInt(KEY_SHARED_BIRD, color).apply();
+            styleDirty = true;
             sendStyle();
         }
 
@@ -7069,6 +7133,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                 if (coinAnim <= 0f) {
                     SkyArt.keepOnly(wornSky == null ? -1 : wornSky.effect);
                     HatArt.keepOnly(wornHat == null ? -1 : wornHat.effect);
+                    PipeAndGroundArt.forgetShop();
                     warmedPhases = 0;
                     coinOpen = false;
                     coinClosing = false;
@@ -7175,6 +7240,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         private static final int HIT_RETRY = 16;
 
         private boolean coinTabsRestored;
+        private Paint dotPaint;
+        private int dotTile;
         private int menuPointer = -1;
         private final RectF coinPanel = new RectF();
         private boolean coinPressOutside;
@@ -7330,21 +7397,37 @@ class GameView extends View implements Choreographer.FrameCallback {
             boardAlpha = oldAlpha;
         }
 
+        private void drawPageDots(Canvas canvas, float top, float unit, float pixel) {
+            int half = Math.max(4, Math.round(13f * unit));
+            int dot = Math.max(1, Math.round(2f * pixel));
+            if (dotPaint == null || dotTile != half) {
+                int color = mixColor(BOARD_PANEL, BOARD_PANEL_EDGE, 0.5f);
+                int[] tile = new int[half * half * 4];
+                for (int y = 0; y < Math.min(dot, half); y++) {
+                    for (int x = 0; x < Math.min(dot, half); x++) {
+                        tile[y * half * 2 + x] = color;
+                        tile[(y + half) * half * 2 + x + half] = color;
+                    }
+                }
+                var pattern = new BitmapShader(Bitmap.createBitmap(tile, half * 2, half * 2, Bitmap.Config.ARGB_8888),
+                        Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+                dotPaint = new Paint();
+                dotPaint.setShader(pattern);
+                dotTile = half;
+            }
+            canvas.save();
+            canvas.translate(0f, top);
+            canvas.drawRect(0f, 0f, screenWidth, Math.max(1f, screenHeight - top), dotPaint);
+            canvas.restore();
+        }
+
         private void drawCoinsContent(Canvas canvas, float left, float top, float unit) {
             float width = coinPanel.width();
             float height = coinPanel.height();
             float pixel = pixelSize(unit);
             boardPaint.setColor(boardScreen.withBoardAlpha(BOARD_PANEL));
             canvas.drawRect(0f, 0f, screenWidth, screenHeight + 40f * unit, boardPaint);
-            boardPaint.setColor(boardScreen.withBoardAlpha(mixColor(BOARD_PANEL, BOARD_PANEL_EDGE, 0.5f)));
-            float tile = 26f * unit;
-            int row = 0;
-            for (float y = top + 20f * unit; y < screenHeight; y += tile / 2f, row++) {
-                for (float x = (row % 2) * tile / 2f; x < screenWidth; x += tile) {
-                    canvas.drawRect(roundToPixel(x), roundToPixel(y), roundToPixel(x) + 2f * pixel,
-                            roundToPixel(y) + 2f * pixel, boardPaint);
-                }
-            }
+            drawPageDots(canvas, Math.round(top + 20f * unit), unit, pixel);
 
             float edge = 9f * unit;
             float rowTop = top + 24f * unit;
@@ -7788,6 +7871,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (goal.twist > Challenges.ANY) dailyRounds.startTwist(goal.twist);
             else if (challengeTwist > Challenges.ANY) dailyRounds.endTwist(false);
             SkyArt.keepOnly(wornSky == null ? -1 : wornSky.effect);
+            PipeAndGroundArt.forgetShop();
             warmedPhases = 0;
             coinOpen = false;
             coinClosing = false;
@@ -8469,7 +8553,14 @@ class GameView extends View implements Choreographer.FrameCallback {
         top = Math.round(top);
         right = Math.round(right);
         bottom = Math.round(bottom);
-        boardPaint.setColor(boardScreen.withBoardAlpha(color));
+        int shown = boardScreen.withBoardAlpha(color);
+        boardPaint.setColor(shown);
+        if (shown >>> 24 == 255 && bottom - top < 32f * pixel) {
+            canvas.drawRect(left + 2f * pixel, top, right - 2f * pixel, bottom, boardPaint);
+            canvas.drawRect(left + pixel, top + pixel, right - pixel, bottom - pixel, boardPaint);
+            canvas.drawRect(left, top + 2f * pixel, right, bottom - 2f * pixel, boardPaint);
+            return;
+        }
         canvas.drawRect(left + 2f * pixel, top, right - 2f * pixel, top + pixel, boardPaint);
         canvas.drawRect(left + pixel, top + pixel, right - pixel, top + 2f * pixel, boardPaint);
         canvas.drawRect(left, top + 2f * pixel, right, bottom - 2f * pixel, boardPaint);
@@ -8965,7 +9056,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
 
         private boolean owned(Shop.Item item) {
-            return wallet != null && wallet.owned.contains(item.id);
+            return wallet != null && wallet.canWear(item.id);
         }
 
         private boolean isWorn(Shop.Item item) {
@@ -8980,6 +9071,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
 
         void enter() {
+            PipeAndGroundArt.paintAhead(coinKind);
             selectWornItem();
             kindAge = 0f;
             flipAge = 99f;
@@ -9021,6 +9113,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (kind == coinKind) return;
             fromGroup = Shop.groupOf(coinKind);
             coinKind = kind;
+            PipeAndGroundArt.paintAhead(kind);
             lastKind[Shop.groupOf(kind)] = kind;
             prefs.edit().putInt(KEY_COIN_KIND, kind).apply();
             selectWornItem();
@@ -9348,8 +9441,13 @@ class GameView extends View implements Choreographer.FrameCallback {
             float from = left + 31f * unit, maxWidth = keyLeft - from - 5f * unit;
             drawOutlinedText(canvas, has ? "YOUR OWN SKIN" : "MAKE YOUR OWN SKIN", from, middle - 0.5f * unit,
                     9f * unit, Color.WHITE, Paint.Align.LEFT, maxWidth);
-            boardScreen.drawText(canvas, has ? "Change your design any time" : "Try it free, keep it for 10,000", from,
-                    middle + 9f * unit, 7f * unit, 0xFFE4F4FF, Paint.Align.LEFT, maxWidth);
+            boardScreen.drawText(canvas,
+                    has ? "Change your design any time"
+                            : wallet.freeSkinsLeft() > 0
+                                    ? wallet.freeSkinsLeft() + " free "
+                                            + (wallet.freeSkinsLeft() == 1 ? "save" : "saves") + " left"
+                            : "Keep changing it for 10,000", from, middle + 9f * unit, 7f * unit, 0xFFE4F4FF,
+                    Paint.Align.LEFT, maxWidth);
             drawPixelButton(canvas, keyLeft, middle - 9f * unit, keyLeft + keyWide, middle + 9f * unit, "", unit,
                     isPressed(HIT_PAINT, 1), over, Color.WHITE, BOARD_ORANGE);
             float down = isPressed(HIT_PAINT, 1) ? 2f * pixel : 0f;
@@ -9535,7 +9633,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             canvas.clipRect(left, top, right, bottom);
             for (int layer = 0; layer < 2; layer++) {
                 Bitmap art = layer == 0
-                        ? SkyArt.farIfReady(sky.effect, SkyArt.phaseAt(sky.effect, coinTime))
+                        ? SkyArt.farOnShelf(sky.effect, SkyArt.phaseAt(sky.effect, coinTime), restsOnShelf())
                         : SkyArt.nearIfReady(sky.effect);
                 if (art == null) {
                     if (layer > 0) continue;
@@ -9572,10 +9670,19 @@ class GameView extends View implements Choreographer.FrameCallback {
             }
         }
 
+        private boolean restsOnShelf() {
+            return scrollAge > 0.12f && !dragging;
+        }
+
         private void drawGroundStrip(Canvas canvas, Shop.Item land, float left, float top, float right, float bottom,
                 float pixel, float offset) {
-            Bitmap art = PipeAndGroundArt.groundArt(land.effect, PipeAndGroundArt.groundPhase(land.effect, coinTime));
-            if (art == null) return;
+            Bitmap art = PipeAndGroundArt.groundIfReady(land.effect,
+                    PipeAndGroundArt.groundPhase(land.effect, coinTime), restsOnShelf());
+            if (art == null) {
+                boardPaint.setColor(boardScreen.withBoardAlpha(land.color));
+                canvas.drawRect(left, top, right, bottom, boardPaint);
+                return;
+            }
             spriteTint();
             float tile = PipeAndGroundArt.LAND_WIDE * pixel;
             float start = left - (offset % tile + tile) % tile;
@@ -9597,8 +9704,16 @@ class GameView extends View implements Choreographer.FrameCallback {
             spriteTint();
             Bitmap art = pipe == null
                     ? unscaledPipeGreen
-                    : PipeAndGroundArt.pipeArt(pipe.effect, false, PipeAndGroundArt.pipePhase(pipe.effect, coinTime));
-            if (art == null) return;
+                    : PipeAndGroundArt.pipeIfReady(pipe.effect, false,
+                            PipeAndGroundArt.pipePhase(pipe.effect, coinTime), restsOnShelf());
+            if (art == null) {
+                float to = down ? mouth - rows * pixel : mouth + rows * pixel;
+                boardPaint.setColor(boardScreen.withBoardAlpha(BOARD_DARK));
+                canvas.drawRect(x, Math.min(mouth, to), x + width, Math.max(mouth, to), boardPaint);
+                boardPaint.setColor(boardScreen.withBoardAlpha(pipe.color));
+                canvas.drawRect(x + pixel, Math.min(mouth, to), x + width - pixel, Math.max(mouth, to), boardPaint);
+                return;
+            }
             int grain = pipe == null ? 2 : 1;
             lookSrc.set(0, 0, art.getWidth(), Math.min(art.getHeight(), rows * grain));
             canvas.save();
@@ -9624,8 +9739,8 @@ class GameView extends View implements Choreographer.FrameCallback {
                 if (plain == null) continue;
                 Bitmap art = style == null
                         ? plain
-                        : PipeAndGroundArt.digitArt(style.effect, n % 10,
-                                PipeAndGroundArt.digitPhase(style.effect, coinTime), plain);
+                        : PipeAndGroundArt.digitIfReady(style.effect, n % 10,
+                                PipeAndGroundArt.digitPhase(style.effect, coinTime), plain, restsOnShelf());
                 at -= digitWide(n % 10) * pixel - (i > 0 ? pixel : 0f);
                 boardShape.set(Math.round(at), Math.round(y - 9f * pixel), Math.round(at + digitWide(n % 10) * pixel),
                         Math.round(y + 9f * pixel));
@@ -9942,6 +10057,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                         selectionRing.right + pulse, selectionRing.bottom - at + pulse, pixel,
                         coinKeyFocus && coinFocusAction == HIT_ITEM ? BOARD_ORANGE : COIN_GOLD);
             }
+            if (!drawingOldTab && kindAge > 0.3f) paintNextRows(items, first * across, across * (1 + rowsShown(cellH)));
             for (int i = first * across; i < items.size(); i++) {
                 float cellTop = top + i / across * cellH - at;
                 if (cellTop > bottom) break;
@@ -9961,6 +10077,19 @@ class GameView extends View implements Choreographer.FrameCallback {
                         roundToPixel(thumbTop + thumb), boardPaint);
             }
             canvas.restore();
+        }
+
+        private int rowsShown(float cellH) {
+            return (int) Math.ceil(shelves.height() / Math.max(1f, cellH));
+        }
+
+        private void paintNextRows(List<Shop.Item> items, int from, int count) {
+            if (coinKind != Shop.SKY) return;
+            for (int step = columns * 2 - 1; step >= 0; step--) {
+                int below = from + count + step, above = from - 1 - step;
+                if (below < items.size()) SkyArt.warmShelf(items.get(below).effect);
+                if (above >= 0) SkyArt.warmShelf(items.get(above).effect);
+            }
         }
 
         private void drawSelectionRing(Canvas canvas, float left, float top, float right, float bottom, float pixel,
@@ -10824,7 +10953,8 @@ class GameView extends View implements Choreographer.FrameCallback {
 
     private static final int[] BADGE_SPRITES = {1, 2, 0, 3, 4, -1, 5, 6, 9, 12, 13, 8, 10, 11, 14, 7, 15, 16, 32, 33,
             34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66,
-            67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89};
+            67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93,
+            94, 95};
     private static final int[] MOTION_ICONS = {-1, 18, 23, 22, 19, -1, 24, 20, -1, 21, -1, -1, -1, -1, -1, -1, -1, -1,
             -1, -1, -1, -1, -1, -1, -1, -1};
     private static final int SP_FLY = 46;
@@ -11862,8 +11992,8 @@ class GameView extends View implements Choreographer.FrameCallback {
                 float x = snapToGrid(left + noise(seed, k + 701) * 80f * pixel, pixel);
                 float y = snapToGrid(top + height * (0.04f + 0.3f * noise(seed, k + 711)), pixel);
                 withAlpha(k % 3 == 0 ? 0xFFFFFFFF : k % 3 == 1 ? item.color : 0xFFF07AA8, 1f);
-                canvas.drawRect(x - pixel, y, x + 2f * pixel, y + pixel, lookPaint);
-                canvas.drawRect(x, y - pixel, x + pixel, y + 2f * pixel, lookPaint);
+                canvas.drawRect(x - pixel, y - pixel, x + pixel, y + pixel, lookPaint);
+                canvas.drawRect(x, y, x + 2f * pixel, y + 2f * pixel, lookPaint);
             }
             for (int k = 0; k < 12; k++) {
                 float life = (t * (0.16f + 0.14f * noise(seed, k + 721)) + noise(seed, k + 731)) % 1f;
@@ -12801,8 +12931,13 @@ class GameView extends View implements Choreographer.FrameCallback {
                 int shade = i % 3 == 0 ? item.color : i % 3 == 1 ? 0xFFC8481E : 0xFFF5C84A;
                 boolean flat = (int) (time * 4f + i) % 2 == 0;
                 lookPaint.setColor(boardScreen.withBoardAlpha(shade));
-                canvas.drawRect(fx - pixel, fy, fx + 2f * pixel, fy + pixel, lookPaint);
-                canvas.drawRect(fx, fy - (flat ? 0f : pixel), fx + pixel, fy + 2f * pixel, lookPaint);
+                if (flat) {
+                    canvas.drawRect(fx - pixel, fy, fx + pixel, fy + pixel, lookPaint);
+                    canvas.drawRect(fx, fy + pixel, fx + 2f * pixel, fy + 2f * pixel, lookPaint);
+                } else {
+                    canvas.drawRect(fx, fy - pixel, fx + pixel, fy + pixel, lookPaint);
+                    canvas.drawRect(fx + pixel, fy, fx + 2f * pixel, fy + 2f * pixel, lookPaint);
+                }
             }
         }
 
@@ -13099,6 +13234,9 @@ class GameView extends View implements Choreographer.FrameCallback {
         private boolean filmRecording;
         private boolean recordedHold;
         private byte[] filmExtras;
+        private RivalTape tape;
+        private Runnable keptMatchFilm;
+        private int keptMatchScore;
         private int filmBestBefore;
         private Map<String, Object> packedPrefs;
         private byte[] packedPrefsBytes;
@@ -13157,7 +13295,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             fxRandom.setSeed(roundRandomSeed ^ 0x2545F4914F6CDD1DL);
             if (filmMode) return;
             boolean match = online.inFlight();
-            boolean keepFilm = settingReplayEnabled && !match;
+            boolean keepFilm = settingReplayEnabled && (!match || settingReplayMatches);
+            tape = keepFilm && match ? online.startTape() : null;
             boolean forBoard = match
                     ? online.isCountingDown()
                     : (roundFairMode != FAIR_NONE && settingBoardAutoPost && Leaderboard.isConfigured())
@@ -13280,6 +13419,47 @@ class GameView extends View implements Choreographer.FrameCallback {
                 if (replayLive) recordStep(deltaSec);
             }
             update(deltaSec);
+            if (tape != null && replayLive && gameState == GameState.PLAYING && !isPaused) {
+                online.addToTape(tape, deltaSec);
+            }
+        }
+
+        private void keepMatchFilm() {
+            RivalTape taped = tape;
+            tape = null;
+            if (taped == null || !filmRecording || !replayLive || replayHeader == null || replayEvents == null
+                    || replayCount == 0 || filmExtras == null || keptMatchFilm != null && score <= keptMatchScore) {
+                return;
+            }
+            byte[] header = replayHeader, extras = taped.addTo(filmExtras);
+            if (extras == null) return;
+            int count = replayCount;
+            int points = Math.max(0, score);
+            int bestBefore = filmBestBefore;
+            int flaps = roundFlaps;
+            int mode = roundFairMode, keep = settingReplayKeep;
+            int[] events = Arrays.copyOf(replayEvents, replayCount);
+            float seconds = (float) Math.max(0.0, clock - roundStartClock);
+            long savedAt = System.currentTimeMillis();
+            Context app = getContext().getApplicationContext() != null
+                    ? getContext().getApplicationContext()
+                    : getContext();
+            keptMatchScore = score;
+            keptMatchFilm = () -> {
+                try {
+                    writeFilm(new File(app.getFilesDir(), FILM_DIR), FILM_PREFIX, savedAt, points, bestBefore, flaps,
+                            seconds, mode, Leaderboard.versionName(app), header, extras, events, count, keep);
+                } catch (IOException | RuntimeException e) {
+                    Log.w(TAG, "Match replay could not be saved", e);
+                }
+            };
+        }
+
+        private void saveMatchFilm() {
+            Runnable film = keptMatchFilm;
+            keptMatchFilm = null;
+            keptMatchScore = 0;
+            if (film != null) filmSaver().execute(film);
         }
 
         private void holdMotion() {
@@ -13332,6 +13512,33 @@ class GameView extends View implements Choreographer.FrameCallback {
                 pipe.keptX = pipe.x;
                 float change = pipe.x - pipe.pastX;
                 if (Math.abs(change) < pipe.width) pipe.x += change * amount;
+            }
+            return true;
+        }
+
+        private boolean blendBack(float back, float stepSec) {
+            if (!motionValid || gameState != motionState || settingShowHitboxes) return false;
+            keptBirdX = birdX;
+            keptBirdY = birdY;
+            keptBirdRotation = birdRotation;
+            keptGroundX = groundX;
+            keptBackgroundX = backgroundX;
+            keptPathClock = pathClock;
+            keptPathDistance = pathDistance;
+            if (gameState != GameState.GAME_OVER && gameState != GameState.PANEL_SLIDING) {
+                pathDistance -= pipeSpeedPerSec * stepSec * back;
+            }
+            pathClock -= stepSec * back;
+            birdX += (pastBirdX - birdX) * back;
+            birdY += (pastBirdY - birdY) * back;
+            birdRotation += (pastBirdRotation - birdRotation) * back;
+            groundX = blendWrapped(pastGroundX, groundX, -back, groundBitmap.getWidth());
+            backgroundX = blendWrapped(pastBackgroundX, backgroundX, -back, bgDayBitmap.getWidth());
+            for (int i = 0; i < pipes.size(); i++) {
+                Pipe pipe = pipes.get(i);
+                pipe.keptX = pipe.x;
+                float change = pipe.pastX - pipe.x;
+                if (Math.abs(change) < pipe.width) pipe.x += change * back;
             }
             return true;
         }
@@ -14256,6 +14463,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         byte[] visualState = new byte[0];
         Map<String, Object> settings = new TreeMap<>();
         int[] events = new int[0];
+        private String matchTitle;
 
         boolean isComplete;
 
@@ -14281,7 +14489,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                 film.version = in.readUTF();
                 byte[] header = new byte[checkedLength(in.readInt(), 1 << 20)];
                 in.readFully(header);
-                byte[] extras = new byte[checkedLength(in.readInt(), 1 << 16)];
+                byte[] extras = new byte[checkedLength(in.readInt(), 1 << 21)];
                 in.readFully(extras);
                 int count = checkedLength(in.readInt(), REPLAY_MAX_EVENTS);
                 if (withEvents) {
@@ -14387,6 +14595,22 @@ class GameView extends View implements Choreographer.FrameCallback {
         boolean isClassic() {
             return mode == FAIR_CLASSIC;
         }
+
+        String matchName() {
+            if (matchTitle == null) {
+                matchTitle = "";
+                byte[] all = visualState;
+                for (int i = 0; i + 6 < all.length; i++) {
+                    if (all[i] != 'R' || all[i + 1] != 'I' || all[i + 2] != 'V' || all[i + 3] != '1') continue;
+                    int length = (all[i + 4] & 0xFF) << 8 | all[i + 5] & 0xFF;
+                    if (i + 6 + length <= all.length) {
+                        matchTitle = new String(all, i + 6, length, StandardCharsets.UTF_8);
+                    }
+                    break;
+                }
+            }
+            return matchTitle;
+        }
     }
 
     static Map<String, Object> filmPlaybackPrefs(Recording film, boolean sound, boolean feel) {
@@ -14401,7 +14625,177 @@ class GameView extends View implements Choreographer.FrameCallback {
         return values;
     }
 
+    final class RivalTape {
+        private static final int MARK = 0x52495631, BYTES = 7, LONGEST = 900_000;
+        private static final float FAR = 32000f;
+        private final ByteArrayOutputStream kept = new ByteArrayOutputStream(4096);
+        private float every, sinceSample, seconds;
+        private int samples;
+        String title = "";
+        boolean level;
+        private String[] names = new String[0];
+        private Shop.Item[] skins, hats;
+        private int[] colors, teams;
+        private byte[] data = new byte[0];
+
+        boolean start(List<OnlineScreen.RivalBird> rivals, String matchName, boolean sameSpeed, boolean inTeams) {
+            int count = Math.min(24, rivals.size());
+            every = count < 4 ? 1f / 30f : count < 9 ? 1f / 20f : 1f / 12f;
+            sinceSample = every;
+            try {
+                var out = new DataOutputStream(kept);
+                out.writeInt(MARK);
+                out.writeUTF(matchName);
+                out.writeBoolean(sameSpeed);
+                out.writeFloat(every);
+                out.writeByte(count);
+                for (int i = 0; i < count; i++) {
+                    OnlineScreen.RivalBird rival = rivals.get(i);
+                    boolean own = rival.skin != null && rival.skin.id.startsWith(CustomSkins.ID);
+                    out.writeUTF(rival.name);
+                    out.writeUTF(rival.skin == null || own ? "" : rival.skin.id);
+                    out.writeUTF(rival.hat == null ? "" : rival.hat.id);
+                    out.writeByte(i % 3);
+                    out.writeByte(inTeams ? rival.team : -1);
+                }
+                out.flush();
+                names = new String[count];
+                return true;
+            } catch (IOException | RuntimeException e) {
+                return false;
+            }
+        }
+
+        void add(List<OnlineScreen.RivalBird> rivals, float deltaSec) {
+            sinceSample += deltaSec;
+            if (sinceSample < every || kept.size() > LONGEST) return;
+            sinceSample -= every;
+            samples++;
+            for (int i = 0; i < names.length; i++) {
+                OnlineScreen.RivalBird rival = i < rivals.size() ? rivals.get(i) : null;
+                boolean seen = rival != null && rival.hasPosition && (!rival.onGround || rival.fallenSec < 2.4f);
+                int flags = (seen ? 1 : 0) | (seen && rival.onGround ? 2 : 0)
+                        | (seen && rival.sinceFlap < 0.12f ? 4 : 0);
+                int x = seen ? Math.round(Math.max(-FAR, Math.min(FAR, rival.offsetX * 64f))) : 0;
+                int y = seen
+                        ? Math.round(Math.max(-FAR,
+                                        Math.min(FAR, (rival.y - systemBarTop) / Math.max(0.01f, scale) * 32f)))
+                        : 0;
+                kept.write(flags);
+                kept.write(x >> 8);
+                kept.write(x);
+                kept.write(y >> 8);
+                kept.write(y);
+                kept.write(seen ? Math.round(rival.rotation / 1.5f) : 0);
+                kept.write(seen ? Math.max(1, Math.min(255, Math.round(rival.size * 100f))) : 0);
+            }
+        }
+
+        byte[] addTo(byte[] extras) {
+            var all = new ByteArrayOutputStream(extras.length + kept.size());
+            all.write(extras, 0, extras.length);
+            byte[] own = kept.toByteArray();
+            all.write(own, 0, own.length);
+            return all.toByteArray();
+        }
+
+        boolean load(byte[] extras) {
+            int at = -1;
+            for (int i = 0; i + 4 < extras.length && at < 0; i++) {
+                if (extras[i] == (byte) (MARK >> 24) && extras[i + 1] == (byte) (MARK >> 16)
+                        && extras[i + 2] == (byte) (MARK >> 8) && extras[i + 3] == (byte) MARK) {
+                    at = i + 4;
+                }
+            }
+            if (at < 0) return false;
+            try {
+                var in = new DataInputStream(new ByteArrayInputStream(extras, at, extras.length - at));
+                title = in.readUTF();
+                level = in.readBoolean();
+                every = Math.max(0.01f, Math.min(1f, in.readFloat()));
+                int count = Math.min(24, in.readUnsignedByte());
+                names = new String[count];
+                skins = new Shop.Item[count];
+                hats = new Shop.Item[count];
+                colors = new int[count];
+                teams = new int[count];
+                for (int i = 0; i < count; i++) {
+                    names[i] = in.readUTF();
+                    skins[i] = Shop.item(in.readUTF());
+                    hats[i] = Shop.item(in.readUTF());
+                    colors[i] = in.readByte() & 3;
+                    teams[i] = in.readByte();
+                }
+                data = new byte[in.available()];
+                in.readFully(data);
+                samples = count == 0 ? 0 : data.length / (BYTES * count);
+                return true;
+            } catch (IOException | RuntimeException e) {
+                return false;
+            }
+        }
+
+        private int word(int at) {
+            return data[at] << 8 | data[at + 1] & 0xFF;
+        }
+
+        void setTime(double at) {
+            seconds = (float) Math.max(0.0, at);
+        }
+
+        void draw(Canvas canvas, boolean words) {
+            if (samples == 0) return;
+            float spot = seconds / every;
+            float pixel = birdPixelSize();
+            float oldAlpha = boardAlpha;
+            float u = boardScreen.coinUnit();
+            int first = Math.max(0, Math.min(samples - 1, (int) spot));
+            int next = Math.min(samples - 1, first + 1);
+            float share = clamp01(spot - first);
+            float over = Math.max(0f, seconds - (samples - 1) * every);
+            boardAlpha = 1f;
+            for (int i = names.length - 1; i >= 0; i--) {
+                int a = (first * names.length + i) * BYTES;
+                int b = (next * names.length + i) * BYTES;
+                if ((data[a] & 1) == 0) continue;
+                boolean both = (data[b] & 1) != 0, down = (data[a] & 2) != 0;
+                float ax = word(a + 1);
+                float ay = word(a + 3);
+                float turn = data[a + 5] * 1.5f;
+                float x = both ? ax + (word(b + 1) - ax) * share : ax;
+                float y = both ? ay + (word(b + 3) - ay) * share : ay;
+                if (both) turn += (data[b + 5] * 1.5f - turn) * share;
+                float size = (data[a + 6] & 0xFF) / 100f;
+                float shownX = birdX + x / 64f * 17f * pixel;
+                float shownY = systemBarTop + y / 32f * scale;
+                if (over > 0f && !down) {
+                    if (gameState != GameState.PLAYING) shownX += Math.abs(pipeSpeedPerSec) * over;
+                    shownY += (float) Math.sin(over * 5f + i) * 4f * pixel;
+                }
+                if (shownX < -30f * pixel || shownX > screenWidth + 30f * pixel) continue;
+                if (words) {
+                    if (down || names.length > 9) continue;
+                    drawOutlinedText(canvas, names[i], shownX, shownY - (hats[i] == null ? 11f : 17f) * pixel, 7.2f * u,
+                            teams[i] == 0 ? 0xFFFFB0A0 : teams[i] == 1 ? 0xFFA8D0FF : 0xF0FFFFFF, Paint.Align.CENTER,
+                            60f * u);
+                    continue;
+                }
+                plainBird = skins[i] == null ? colors[i] : -1;
+                float time = (float) (clock % 1000.0) + i * 0.13f;
+                drawStyledBird(canvas, skins[i], hats[i], shownX, shownY, pixel / Math.max(0.1f, arena.size) * size,
+                        down ? 1 : (data[a] & 4) != 0 ? 2 : (int) (time * 9f) % 3, turn,
+                        (names.length > 6 ? 0.45f : 0.6f), time);
+            }
+            plainBird = -1;
+            boardAlpha = oldAlpha;
+        }
+    }
+
     final class FilmPlayer {
+        static final float MATCH_TAIL_SEC = 1.6f;
+        RivalTape tape;
+        double shownAt = -1.0;
+        private double pastTime;
         static final float FILM_TAIL_MAX_SEC = 8f;
         static final float FILM_TAIL_STEP_SEC = 1f / 120f;
         static final float FILM_AFTER_PANEL_SEC = 1.6f;
@@ -14417,6 +14811,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             windowInsetBottom = loaded.insetBottom;
             windowInsetLeft = loaded.insetLeft;
             windowInsetRight = loaded.insetRight;
+            var found = new RivalTape();
+            tape = found.load(loaded.visualState) ? found : null;
             if (screenWidth == loaded.width && screenHeight == loaded.height) applyLayout();
             filmRestart();
         }
@@ -14454,6 +14850,12 @@ class GameView extends View implements Choreographer.FrameCallback {
             backgroundX = f.backgroundX;
             groundX = f.groundX;
             birdFrame = Math.max(0, Math.min(2, f.birdFrame));
+            pipeKit.even = pipeKit.level = false;
+            if (tape != null) {
+                pipeKit.even = true;
+                pipeKit.level = tape.level;
+                settingAutopilotEnabled = false;
+            }
             spawnPipes(f.seed);
             while (pipes.size() > f.pipeX.length && !pipes.isEmpty()) pipes.remove(pipes.size() - 1);
             while (pipes.size() < f.pipeX.length) pipes.add(createPipe(0f));
@@ -14467,7 +14869,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                 pipe.isGolden = f.pipeGolden[i];
                 paintPipe(pipe, i < f.pipeColor.length ? f.pipeColor[i] : settingPipeColor);
             }
-            currentBirdColor = Math.max(0, Math.min(2, f.birdColor));
+            currentBirdColor = Math.max(0, Math.min(BIRD_COLORS - 1, f.birdColor));
             assignBirdBitmaps();
             nightBackground = f.isNight;
             dayNightCycleProgress = f.dayNight;
@@ -14550,6 +14952,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         float filmStep() {
             Recording f = playback;
             if (f == null || !isReady) return 0f;
+            shownAt = -1.0;
             if (filmLeadLeft > 0f) {
                 float deltaSec = Math.min(FILM_TAIL_STEP_SEC, filmLeadLeft);
                 filmLeadLeft -= deltaSec;
@@ -14569,6 +14972,8 @@ class GameView extends View implements Choreographer.FrameCallback {
                     if (kind == MARK_HOLD_ON) isScreenPressed = true;
                     else if (kind == MARK_HOLD_OFF) isScreenPressed = false;
                     else if (kind == MARK_START) handleGameplayTap();
+                    else if ((kind & 0xFF) == MARK_ACT) arena.act();
+                    else if ((kind & 0xFF) == MARK_HIT) arena.receive(kind >> 8 & 0xFF);
                     continue;
                 }
                 int bits = value ^ filmLastBits;
@@ -14579,13 +14984,17 @@ class GameView extends View implements Choreographer.FrameCallback {
                 return deltaSec;
             }
             if (filmFinished()) return 0f;
+            if (tape != null && gameState == GameState.PLAYING) settingAutopilotEnabled = arena.play != Arena.FLIPS;
             filmTail += FILM_TAIL_STEP_SEC;
             filmAdvance(FILM_TAIL_STEP_SEC);
             return FILM_TAIL_STEP_SEC;
         }
 
         private void filmAdvance(float deltaSec) {
+            roundRecorder.holdMotion();
+            pastTime = filmTime;
             update(deltaSec);
+            arena.age(deltaSec);
             soundPlayer.fadeWeatherSounds(deltaSec);
             filmTime += deltaSec;
             if (filmDieIn >= 0f) {
@@ -14595,14 +15004,14 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
 
         private boolean filmEnding() {
-            return filmTail >= FILM_TAIL_MAX_SEC - 0.8f
+            return filmTail >= (tape == null ? FILM_TAIL_MAX_SEC : MATCH_TAIL_SEC) - 0.8f
                     || gameState == GameState.PANEL_SLIDING && panelFinishedSlidingTime >= 0
                             && clock - panelFinishedSlidingTime >= FILM_AFTER_PANEL_SEC - 0.8f;
         }
 
         private boolean filmFinished() {
             if (playback == null || filmIndex < playback.events.length) return false;
-            if (filmTail >= FILM_TAIL_MAX_SEC) return true;
+            if (filmTail >= (tape == null ? FILM_TAIL_MAX_SEC : MATCH_TAIL_SEC)) return true;
             return gameState == GameState.PANEL_SLIDING && panelFinishedSlidingTime >= 0
                     && clock - panelFinishedSlidingTime >= FILM_AFTER_PANEL_SEC;
         }
@@ -14645,8 +15054,17 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
 
         void filmDraw(Canvas canvas) {
+            filmDraw(canvas, filmTime);
+        }
+
+        void filmDraw(Canvas canvas, double at) {
             if (!isReady) return;
+            double step = filmTime - pastTime;
+            float back = step > 0.0 && step < 0.1 ? (float) ((filmTime - at) / step) : 0f;
+            boolean blends = back > 0.02f && back <= 1f && roundRecorder.blendBack(back, (float) step);
+            if (tape != null) tape.setTime((blends ? at : filmTime) - FILM_LEAD_SEC);
             drawFrame(canvas);
+            if (blends) roundRecorder.restoreMotion();
         }
     }
 
@@ -16675,13 +17093,29 @@ class GameView extends View implements Choreographer.FrameCallback {
     final Arena arena = new Arena();
 
     final class Arena {
-        static final int POWERS = 1, LASERS = 2, FLIPS = 3, COLORS = 4, STARS = 5;
+        static final int POWERS = 1, LASERS = 2, FLIPS = 3, COLORS = 4, STARS = 5, BOUNCY = 6, LIFTS = 7, BREATHING = 8,
+                DANCE = 9, STAIRS = 10, SNACKS = 11, VENTS = 12, STOP_GO = 13, MIXTAPE = 14, FLIP_FLOP = 15,
+                VANISHING = 16, HICCUPS = 17;
         static final int SHIELD = 1, TINY = 2, DRILL = 3, WEIGHT = 4, BIG = 5, NIGHT = 6, SWAP = 7, FIRE = 8,
                 SWITCH = 9, JAM = 10, MAGNET = 11, KINDS = 12, HURT = 18, NOBODY = 63;
         private static final int TOOK_A = 1, TOOK_B = 2, TOOK_C = 4, CROSSED = 8, BITS = 90;
         private static final float REACH = 250f, FULL_CHARGE = 3f, CHARGE_SEC = 1.15f, BUBBLE = 16f, BEAM_SEC = 0.22f,
                 TOSS_SEC = 0.5f;
         private static final float FLOAT_PULL = 640f, FLOAT_LIMIT = 270f;
+        private static final float CALM_SEC = 3f;
+        private static final float GO_SEC = 2.6f;
+        private static final float EASE_SEC = 0.4f;
+        private static final float TRACK_SEC = 5.5f;
+        private static final float BEAT_SEC = 0.5f;
+        private static final float PACE_STEP = 1f / 240f;
+        private static final float VENT_FROM = 0.28f;
+        private static final float VENT_TO = 0.74f;
+        private static final float VENT_SPEED = 72f;
+        private static final int FLIP_EVERY = 5, SNACKS_TO_GROW = 8, PLAN_STEPS = 200;
+        private static final int TINY_TRACK = 1, GIANT_TRACK = 2, FAST_TRACK = 3, SLOW_TRACK = 4, MOON_TRACK = 5,
+                HEAVY_TRACK = 6, LIFT_TRACK = 7, TRACKS = 8;
+        private final String[] trackNames = {"NORMAL", "TINY BIRD", "GIANT BIRD", "FAST", "SLOW", "MOON", "HEAVY",
+                "PIPE LIFTS"};
 
         private final float[] lasts = {0f, 14f, 6f, 2.8f, 4.5f, 5f, 4.5f, 0f, 0f, 0f, 1.6f, 6f};
         final String[] names = {"", "SHIELD", "TINY BIRD", "DRILL", "HEAVY", "PUFF UP", "LIGHTS OUT", "COLOR SWAP",
@@ -16689,9 +17123,18 @@ class GameView extends View implements Choreographer.FrameCallback {
         private final int[] tints = {0, 0xFF5EB8FF, 0xFF6FD84A, 0xFFFFB02E, 0xFF8A93A8, 0xFFFF5A48, 0xFF6A6AE0,
                 0xFFFF8C2C, 0xFFFF4E6A, 0, 0xFFFFD84C, 0xFFE8503C};
         private final int[] sides = {0xFF3C9CF4, 0xFFFF8C2C};
+        private final String[] bendNotes = {"The ground and the sky bounce you back", "Every gap rides up and down",
+                "The gaps open and close, so time it right", "They hold still when you get close",
+                "Climb up step by step, then dive", "Every pipe makes you bigger, the 8th makes you tiny",
+                "Blue air lifts you, orange air pushes you down", "Fast on green, slow on red",
+                "A new rule every few seconds", "Gravity turns over every 5 pipes", "Remember where the gap was",
+                "Every third flap is a big one"};
 
-        int play, color, passed;
-        float size = 1f;
+        int play, color, passed, cleared, hops;
+        float size = 1f, side = 1f, pace = 1f;
+        private float paceAt, paceDone, bounceAge = 9f, bounceY, hopAge = 9f, plannedAt = -1f;
+        private final float[] planned = new float[PLAN_STEPS];
+        private int lastBeat, lastTrack;
         final float[] left = new float[KINDS];
         final int[] slots = new int[2];
         private long seed;
@@ -16732,7 +17175,14 @@ class GameView extends View implements Choreographer.FrameCallback {
             dressed = 0;
             passed = 0;
             color = 0;
-            size = 1f;
+            size = play == SNACKS ? snackSize(0) : 1f;
+            side = pace = 1f;
+            cleared = 0;
+            hops = 0;
+            paceAt = paceDone = 0f;
+            plannedAt = -1f;
+            bounceAge = hopAge = 9f;
+            lastBeat = lastTrack = 0;
             charge = FULL_CHARGE;
             cool = 0f;
             down = -1f;
@@ -16771,6 +17221,257 @@ class GameView extends View implements Choreographer.FrameCallback {
                 pipe.gateLeft = n > 14 && roll(n, 4) < 0.35f ? 2 : 1;
             } else if (play == COLORS && n >= 1) {
                 pipe.gate = roll(n, 3) < 0.5f ? 1 : 2;
+            }
+            if (play == DANCE) pipe.restBeat = holdBeat(pipe);
+            place(pipe);
+        }
+
+        boolean bends() {
+            return play >= BOUNCY;
+        }
+
+        boolean hasRoof() {
+            return play == BOUNCY || side < 0f;
+        }
+
+        private void place(Pipe pipe) {
+            pipe.shift = bends() ? shiftAt(pipe, clockSec) : 0f;
+            pipe.stretch = bends() ? stretchAt(pipe, clockSec) : 0f;
+        }
+
+        private float wave(float turns) {
+            return (float) Math.sin(turns * Math.PI * 2.0);
+        }
+
+        float stretchAt(Pipe pipe, float time) {
+            if (play == BREATHING) return pipeGap * (0.12f + 0.30f * wave(time / 2.7f + pipe.number * 0.37f));
+            if (play == MIXTAPE && trackAt(time) == GIANT_TRACK) return pipeGap * 0.16f * trackShare(time);
+            return 0f;
+        }
+
+        float shiftAt(Pipe pipe, float time) {
+            float stretch = stretchAt(pipe, time), move = 0f;
+            int n = pipe.number;
+            if (play == LIFTS) {
+                move = 31f * Math.min(1f, n / 3f) * wave(time / 3.4f + (n % 2) * 0.5f);
+            } else if (play == MIXTAPE && trackAt(time) == LIFT_TRACK) {
+                move = 26f * trackShare(time) * wave(time / 3.2f + (n % 2) * 0.5f);
+            } else if (play == DANCE) {
+                float beats = time / BEAT_SEC;
+                int beat = (int) beats, rest = pipe.restBeat;
+                float share = clamp01((beats - beat) * BEAT_SEC / 0.13f);
+                float from = hopOf(n, rest - beat + 1);
+                float to = hopOf(n, rest - beat);
+                move = from + (to - from) * share * share * (3f - 2f * share);
+            } else if (play == STAIRS) {
+                int step = n % 9;
+                boolean up = roll(0, 21) < 0.65f;
+                float stair = step < 7 ? step / 6f : step == 7 ? 0.62f : 0.24f;
+                float height = 88f - 176f * stair;
+                move = (up ? height : -height) * Math.min(1f, (n + 1) / 3f) + playUnits() / 2f - pipe.toY;
+            }
+            if (move == 0f && stretch == 0f) return 0f;
+            float half = (pipeGap + stretch) / 2f / Math.max(0.01f, scale) + 16f;
+            float center = Math.max(half, Math.min(playUnits() - half, pipe.toY + move));
+            return (center - pipe.toY) * scale - stretch / 2f;
+        }
+
+        private float playUnits() {
+            return (groundTopY() - systemBarTop) / Math.max(0.01f, scale);
+        }
+
+        private int holdBeat(Pipe pipe) {
+            float wait = (pipe.x + pipe.width / 2f - birdX - 1.1f * pipeSpacing)
+                    / Math.max(1f, Math.abs(pipeSpeedPerSec));
+            return Math.max(0, (int) ((clockSec + wait) / BEAT_SEC));
+        }
+
+        private float hopOf(int number, int beatsLeft) {
+            return beatsLeft <= 0 ? 0f : (roll(number * 7 + Math.min(6, beatsLeft) * 3, 22) - 0.5f) * 130f;
+        }
+
+        private int trackAt(float time) {
+            int spot = (int) (time / TRACK_SEC);
+            if (time < TRACK_SEC) return 0;
+            int round = (spot - 1) / 3, first = (int) (roll(round, 23) * 6.99f);
+            return 1 + (first + (spot - 1) % 3 * 2 + round * 6) % 7;
+        }
+
+        private float trackShare(float time) {
+            float inside = time % TRACK_SEC;
+            return clamp01(Math.min(inside, TRACK_SEC - inside) / 0.45f);
+        }
+
+        private float paceAt(float time) {
+            if (play == STOP_GO) {
+                if (time < CALM_SEC) return 1f;
+                float part = (time - CALM_SEC) % (2f * (GO_SEC + EASE_SEC));
+                float go = part < GO_SEC ? 1f
+                        : part < GO_SEC + EASE_SEC ? 1f - (part - GO_SEC) / EASE_SEC
+                        : part < 2f * GO_SEC + EASE_SEC ? 0f
+                        : (part - 2f * GO_SEC - EASE_SEC) / EASE_SEC;
+                if (time < CALM_SEC + EASE_SEC) return 1f + 0.55f * (time - CALM_SEC) / EASE_SEC;
+                return 0.62f + 0.93f * go;
+            }
+            if (play == MIXTAPE) {
+                int track = trackAt(time);
+                return track == FAST_TRACK ? 1f + 0.42f * trackShare(time)
+                        : track == SLOW_TRACK ? 1f - 0.32f * trackShare(time)
+                        : 1f;
+            }
+            return 1f;
+        }
+
+        private float distanceTo(float time) {
+            float at = paceAt, done = paceDone;
+            while (at + PACE_STEP <= time) {
+                done += paceAt(at + PACE_STEP / 2f) * PACE_STEP;
+                at += PACE_STEP;
+            }
+            return done + paceAt((at + time) / 2f) * (time - at);
+        }
+
+        float travelIn(float deltaSec) {
+            if (play != STOP_GO && play != MIXTAPE) return deltaSec;
+            return distanceTo(clockSec + deltaSec) - distanceTo(clockSec);
+        }
+
+        float travelLater(int step) {
+            if (plannedAt != clockSec) {
+                plannedAt = clockSec;
+                float at = clockSec, done = 0f;
+                for (int i = 0; i < PLAN_STEPS; i++) {
+                    planned[i] = done;
+                    done += paceAt(at + 1f / 120f) / 60f;
+                    at += 1f / 60f;
+                }
+            }
+            return planned[Math.min(PLAN_STEPS - 1, step + 1)];
+        }
+
+        private int clearedAfter(float moved) {
+            int count = cleared;
+            for (int i = 0; i < pipes.size(); i++) {
+                Pipe pipe = pipes.get(i);
+                if (pipe.x + pipe.width - moved < birdRect.left) count = Math.max(count, pipe.number + 1);
+            }
+            return count;
+        }
+
+        float sideAfter(float moved) {
+            return play == FLIP_FLOP && clearedAfter(moved) / FLIP_EVERY % 2 == 1 ? -1f : 1f;
+        }
+
+        float driftAfter(float moved) {
+            for (int i = 0; i < pipes.size() && play == VENTS; i++) {
+                Pipe pipe = pipes.get(i);
+                if (!hasVent(pipe)) continue;
+                if (birdX >= between(pipe, VENT_FROM) - moved && birdX <= between(pipe, VENT_TO) - moved) {
+                    return (liftsUp(pipe) ? -VENT_SPEED : VENT_SPEED) * scale;
+                }
+            }
+            return 0f;
+        }
+
+        private boolean hasVent(Pipe pipe) {
+            return play == VENTS && pipe.number >= 2 && roll(pipe.number, 24) < 0.8f;
+        }
+
+        private boolean liftsUp(Pipe pipe) {
+            float lower = pipe.toY - pipe.fromY;
+            return Math.abs(lower) > 50f ? lower < 0f == roll(pipe.number, 25) < 0.7f : roll(pipe.number, 25) < 0.5f;
+        }
+
+        float pull() {
+            return pullLater(0f);
+        }
+
+        float pullLater(float later) {
+            if (play != MIXTAPE) return 1f;
+            int track = trackAt(clockSec + later);
+            return track == MOON_TRACK ? 0.62f : track == HEAVY_TRACK ? 1.4f : 1f;
+        }
+
+        float liftOf(int hop, float later) {
+            if (play == HICCUPS) return hop % 3 == 2 ? 1.34f : 1f;
+            if (play != MIXTAPE) return 1f;
+            int track = trackAt(clockSec + later);
+            return track == MOON_TRACK ? 0.82f : track == HEAVY_TRACK ? 1.18f : 1f;
+        }
+
+        float nextLift() {
+            float lift = liftOf(hops, 0f);
+            if (play == HICCUPS) {
+                hopAge = 0f;
+                if (hops % 3 == 2) {
+                    burst(birdX, birdY + 6f * scale, 0xFF9CE8FF, 10);
+                    say(Sounds.BOING, 0.5f);
+                }
+            }
+            hops++;
+            return lift;
+        }
+
+        float bounceSpeed(boolean floor) {
+            return floor ? flapVelocityPerSec * 1.3f : -flapVelocityPerSec * 0.6f;
+        }
+
+        void bounce(boolean floor, float half) {
+            birdY = floor ? groundTopY() - half - 1f : systemBarTop + half + 1f;
+            birdVelocityY = bounceSpeed(floor);
+            bounceY = floor ? groundTopY() : systemBarTop;
+            bounceAge = 0f;
+            kickTilt();
+            if (!filmMode) online.onFlap();
+            burst(birdX, bounceY, 0xFFFFFFFF, 10);
+            say(Sounds.BOING, 0.6f);
+            if (!online.isCatchingUp()) vibrate(Haptics.CONFIRM);
+        }
+
+        private float snackSize(int eaten) {
+            return 0.66f + 0.1f * (eaten % SNACKS_TO_GROW);
+        }
+
+        private float wantedSize() {
+            if (play == SNACKS) return snackSize(passed);
+            int track = play == MIXTAPE ? trackAt(clockSec) : 0;
+            return track == TINY_TRACK ? 0.62f : track == GIANT_TRACK ? 1.32f : 1f;
+        }
+
+        boolean isHidden(Pipe pipe) {
+            if (play != VANISHING || gameState != GameState.PLAYING) return false;
+            float away = (pipe.x - birdX) / Math.max(1f, pipeSpacing);
+            if (away > 0.62f || away < -0.3f) return false;
+            return away < 0.44f || (int) (away * 50f) % 2 == 0;
+        }
+
+        private void stepBends(float deltaSec) {
+            pace = paceAt(clockSec);
+            while (paceAt + PACE_STEP <= clockSec) {
+                paceDone += paceAt(paceAt + PACE_STEP / 2f) * PACE_STEP;
+                paceAt += PACE_STEP;
+            }
+            for (int i = 0; i < pipes.size(); i++) place(pipes.get(i));
+            cleared = clearedAfter(0f);
+            float wanted = sideAfter(0f);
+            if (wanted != side) {
+                side = wanted;
+                birdVelocityY *= 0.35f;
+                flipAge = 0f;
+                down = side;
+                say(side > 0f ? Sounds.BLOOP : Sounds.POP, 0.6f);
+                if (!online.isCatchingUp()) vibrate(Haptics.CONFIRM);
+            }
+            int beat = play == DANCE ? (int) (clockSec / BEAT_SEC) : 0;
+            int track = play == MIXTAPE ? trackAt(clockSec) : 0;
+            if (beat != lastBeat) {
+                lastBeat = beat;
+                say(Sounds.BLIP, beat % 4 == 0 ? 0.3f : 0.16f);
+            }
+            if (track != lastTrack) {
+                lastTrack = track;
+                gotAge = 9f;
+                say(Sounds.TWINKLE, 0.5f);
             }
         }
 
@@ -16892,7 +17593,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             boolean drilled = left[DRILL] > 0f;
             for (int i = 0; i < KINDS; i++) left[i] = Math.max(0f, left[i] - deltaSec);
             if (drilled && left[DRILL] <= 0f && touchesPipe()) left[DRILL] = 0.05f;
-            float wanted = left[TINY] > 0f ? 0.62f : left[BIG] > 0f ? 1.4f : 1f;
+            if (bends()) stepBends(deltaSec);
+            float wanted = bends() ? wantedSize() : left[TINY] > 0f ? 0.62f : left[BIG] > 0f ? 1.4f : 1f;
             size += Math.max(-3f * deltaSec, Math.min(3f * deltaSec, wanted - size));
             cool = Math.max(0f, cool - deltaSec);
             if (play == LASERS && left[JAM] <= 0f) charge = Math.min(FULL_CHARGE, charge + deltaSec / CHARGE_SEC);
@@ -17214,6 +17916,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             hurtAge += deltaSec;
             starAge += deltaSec;
             flipAge += deltaSec;
+            bounceAge += deltaSec;
+            hopAge += deltaSec;
             handAge += deltaSec;
             for (int i = 0; i < tossAge.length; i++) tossAge[i] += deltaSec;
             for (int i = 0; i < rivalBeamAge.length; i++) rivalBeamAge[i] += deltaSec;
@@ -17268,6 +17972,8 @@ class GameView extends View implements Choreographer.FrameCallback {
                 Pipe pipe = pipes.get(i);
                 float middle = pipe.x + pipe.width / 2f;
                 float before = between(pipe, 0.5f);
+                if (hasVent(pipe)) drawVent(canvas, pipe);
+                if (play == SNACKS && pipe.number >= passed && !pipe.isScored) drawSnack(canvas, pipe, middle);
                 if (pipe.gate != 0 && middle > -edge && middle < screenWidth + edge) {
                     if (play == LASERS) drawDoor(canvas, pipe, middle);
                     else drawCurtain(canvas, pipe, middle);
@@ -17297,6 +18003,105 @@ class GameView extends View implements Choreographer.FrameCallback {
                 }
             }
             boardAlpha = oldAlpha;
+        }
+
+        private void drawVent(Canvas canvas, Pipe pipe) {
+            float from = between(pipe, VENT_FROM);
+            float to = between(pipe, VENT_TO);
+            float pixel = grain() * 1.5f;
+            if (to < 0f || from > screenWidth) return;
+            boolean up = liftsUp(pipe);
+            float top = systemBarTop, tall = groundTopY() - top;
+            int light = up ? 0xFFE4FAFF : 0xFFFFE9B8;
+            int deep = up ? 0xFF58C4F4 : 0xFFFF9238;
+            boardPaint.setColor(up ? 0x3858C4F4 : 0x3CFF9238);
+            canvas.drawRect(from, top, to, top + tall, boardPaint);
+            float cell = 13f * pixel;
+            int columns = Math.max(2, (int) ((to - from) / cell));
+            float clockwise = coinClock() * (up ? -86f : 104f) * scale;
+            for (int column = 0; column < columns; column++) {
+                float x = from + (to - from) * (column + 0.5f) / columns;
+                float gap = 74f * scale;
+                float start = noise(pipe.number * 5 + column, 26) * gap;
+                float y = ((start + clockwise * (0.85f + 0.3f * noise(column, 27))) % gap + gap) % gap - gap / 2f;
+                for (; y < tall; y += gap) {
+                    float at = Math.round((top + y) / pixel) * pixel;
+                    if (at < top + 5f * pixel || at > top + tall - 5f * pixel) continue;
+                    int way = up ? 1 : -1;
+                    wornEffects.drawBlock(canvas, x, at, pixel, light, 0.95f);
+                    wornEffects.drawBlock(canvas, x - pixel, at + way * pixel, pixel, light, 0.9f);
+                    wornEffects.drawBlock(canvas, x + pixel, at + way * pixel, pixel, light, 0.9f);
+                    wornEffects.drawBlock(canvas, x - 2f * pixel, at + way * 2f * pixel, pixel, deep, 0.9f);
+                    wornEffects.drawBlock(canvas, x + 2f * pixel, at + way * 2f * pixel, pixel, deep, 0.9f);
+                }
+            }
+        }
+
+        private void drawSnack(Canvas canvas, Pipe pipe, float x) {
+            if (x < -20f * scale || x > screenWidth + 20f * scale || x < birdX) return;
+            float pixel = grain();
+            float bob = Math.round(Math.sin(coinClock() * 3f + pipe.number)) * pixel;
+            float y = gapTopOf(pipe) + (pipeGap + pipe.stretch) / 2f + bob;
+            wornEffects.drawPiece(canvas,
+                    ArenaArt.snack(pipe.number % SNACKS_TO_GROW == SNACKS_TO_GROW - 1 ? 3 : pipe.number % 3), x, y,
+                    2f * pixel, 1f, 0);
+        }
+
+        void drawNews(Canvas canvas, float u) {
+            if (!bends() || gameState != GameState.PLAYING) return;
+            String words = "";
+            int tint = 0xFF48D89C;
+            float share = -1f;
+            boolean blink = false;
+            if (play == MIXTAPE) {
+                float inside = clockSec % TRACK_SEC;
+                boolean soon = TRACK_SEC - inside < 1.3f;
+                blink = soon;
+                words = soon ? "NEXT: " + trackNames[trackAt(clockSec + 1.4f)] : trackNames[trackAt(clockSec)];
+                share = 1f - inside / TRACK_SEC;
+                tint = 0xFFFF9A3C;
+            } else if (play == STOP_GO && clockSec > CALM_SEC) {
+                float period = GO_SEC + EASE_SEC;
+                float part = (clockSec - CALM_SEC) % (2f * period);
+                boolean go = part < period;
+                words = go ? "GO!" : "SLOW";
+                share = 1f - part % period / period;
+                blink = share < 0.24f;
+                tint = go ? 0xFF48D89C : 0xFFFF5468;
+            } else if (play == FLIP_FLOP) {
+                int until = FLIP_EVERY - cleared % FLIP_EVERY;
+                words = until == 1 ? "FLIP COMING" : "FLIP IN " + until;
+                blink = until == 1;
+                tint = 0xFF7C8CFF;
+                share = until / (float) FLIP_EVERY;
+            }
+            if (!words.isEmpty()) {
+                float pixel = pixelSize(u);
+                float wide = 104f * u;
+                float x = screenWidth / 2f - wide / 2f;
+                float y = scoreMiddle() + 21f * u;
+                boolean lit = blink && beat(6f, 2) == 0;
+                drawPixelRect(canvas, x, y, x + wide, y + 23f * u, pixel, BOARD_DARK);
+                drawPixelRect(canvas, x + pixel, y + pixel, x + wide - pixel, y + 23f * u - pixel, pixel,
+                        lit ? 0xFFFFE27A : 0xFFFFF7E0);
+                boardScreen.drawText(canvas, words, screenWidth / 2f, y + 12.4f * u, 9.6f * u, BOARD_DARK,
+                        Paint.Align.CENTER, wide - 8f * u);
+                drawPixelMeter(canvas, x + 6f * u, y + 15f * u, x + wide - 6f * u, y + 19.6f * u, clamp01(share), tint,
+                        pixel);
+            }
+            if (play != HICCUPS || online.isWatching()) return;
+            float pixel = grain(), y = birdY - 20f * scale;
+            for (int i = 0; i < 3; i++) {
+                boolean full = i < hops % 3 || hops > 0 && hops % 3 == 0 && hopAge < 0.3f;
+                float x = birdX + (i - 1) * 5f * pixel, big = i == 2 ? 4f : 3f;
+                wornEffects.drawBlock(canvas, x, y, (big + 1f) * pixel, BOARD_DARK, 0.9f);
+                wornEffects.drawBlock(canvas, x, y, (big - 1f) * pixel,
+                        full ? i == 2 ? 0xFFFF7A5A : 0xFF9CE8FF : 0xFFFFF7E0, 1f);
+            }
+            if (hops > 0 && hops % 3 == 0 && hopAge < 0.45f) {
+                drawOutlinedText(canvas, "HIC!", birdX, birdY - (28f + 20f * hopAge) * scale, 10f * u, 0xFFFFE27A,
+                        Paint.Align.CENTER, 0f);
+            }
         }
 
         private void drawStar(Canvas canvas, float x, float y, boolean big, int offset) {
@@ -17383,7 +18188,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             boardAlpha = 1f;
             if (alive) drawAura(canvas, birdX, birdY, left, color, size, false);
             boardAlpha = oldAlpha;
-            boolean turned = play == FLIPS && down < 0f && gameState != GameState.WAITING
+            boolean turned = (side < 0f || play == FLIPS && down < 0f) && gameState != GameState.WAITING
                     && gameState != GameState.TRANSITION_TO_WAITING;
             if (turned) {
                 canvas.save();
@@ -17478,6 +18283,15 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (blockedAge < 0.4f) {
                 wornEffects.drawPixelRing(canvas, birdX, birdY, (28f + 60f * blockedAge) * scale, 1f, 2f * pixel,
                         0xFF9CE8FF, 1f - blockedAge * 2.5f, 28);
+            }
+            if (bounceAge < 0.32f) {
+                float wide = (14f + 60f * bounceAge) * scale;
+                for (int i = 0; i < 7; i++) {
+                    float x = birdX + (i - 3) * wide / 3f;
+                    float lift = (3 - Math.abs(i - 3)) * 3f * scale * (1f - bounceAge / 0.32f);
+                    wornEffects.drawBlock(canvas, x, bounceY + (bounceY > screenHeight / 2f ? -lift : lift), 2f * pixel,
+                            0xFFFFF4B0, 1f - bounceAge / 0.32f);
+                }
             }
             if (flipAge < 0.3f) {
                 wornEffects.drawPixelRing(canvas, birdX, birdY, (16f + 70f * flipAge) * scale, 0.45f, pixel,
@@ -17578,6 +18392,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         void drawControls(Canvas canvas, float u, boolean watching, String aimed) {
             if (play == 0) return;
             drawActive(canvas, u);
+            drawNews(canvas, u);
             if (hurtAge < 0.5f) {
                 float strong = 1f - hurtAge * 2f;
                 for (int i = 0; i < 3; i++) {
@@ -17712,6 +18527,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             }
             if (play == COLORS) return keys ? "X or RIGHT switches your color" : "The button switches your color";
             if (play == FLIPS) return "The ground and the ceiling are safe";
+            if (bends()) return bendNotes[play - BOUNCY];
             return play == STARS ? "Big stars are worth 3" : "";
         }
     }
@@ -17727,6 +18543,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                 PALE = 0xFF8A7560;
         private static final long DUEL_WAIT_MS = 4000L, ROYALE_WAIT_MS = 18000L, LONELY_MS = 180000L;
         private static final int HITS = 80;
+        private static final float PAGE_SEC = 0.34f, SAID_SEC = 11f;
 
         private static final float MARK_EVERY = 0.11f, LEAST_LAG = 0.24f, SMOOTH_STOP_SEC = 0.16f;
         private static final long RIVAL_LATE_MS = 11000L, RIVAL_SILENT_MS = 9000L, FEED_LOST_MS = 20000L;
@@ -17760,6 +18577,14 @@ class GameView extends View implements Choreographer.FrameCallback {
         private Leaderboard.MatchConnection connection;
         private Leaderboard.SeatKeeper seatKeeper;
 
+        private final List<SaidLine> said = new ArrayList<>();
+        private String myWords = "", sayText = "";
+        private Shop.Item[] myLook;
+        private int myWordCount;
+        private int pageBefore = OFF, pageWay = 1;
+        private float pageAge = 9f, askAge;
+        private boolean askingLeave, isPassive;
+        private Leaderboard.Room roomBefore;
         private int phase = OFF, currentTab, buttonCount, pressed = -1, focused = -1, page;
         private float heldSec;
         private boolean arrowRepeated;
@@ -17847,6 +18672,11 @@ class GameView extends View implements Choreographer.FrameCallback {
             boolean isShown;
         }
 
+        private final class SaidLine {
+            String uid = "", name = "", text = "";
+            float age;
+        }
+
         private final class Threat {
             int kind, seat;
             String name = "";
@@ -17857,6 +18687,10 @@ class GameView extends View implements Choreographer.FrameCallback {
             Leaderboard.Seat seat;
             String name = "";
             Shop.Item skin, hat;
+            Shop.Item[] look;
+            String said = "";
+            int saidNumber;
+            float shownPlace = -1f;
             float y, velocityY, targetY, offsetX, wingClock, fallenSec, bubbleSec = 9f, rotation, sinceFlap = 1f;
             boolean isOut, isBot, hasPosition, lost, hasLeft, onGround, isGone;
             int score, lastEmote, bubbleLine, cpuPipes, team;
@@ -17952,7 +18786,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
 
         private float gravityInUnits() {
-            if (arena.play == Arena.FLIPS) return 0f;
+            if (arena.play == Arena.FLIPS || arena.bends()) return 0f;
             return gravityPerSec / Math.max(0.01f, scale);
         }
 
@@ -18123,6 +18957,18 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (kind == Arena.SWAP) noteDeed(Arena.SWITCH, arena.color);
         }
 
+        RivalTape startTape() {
+            var tape = new RivalTape();
+            return tape.start(rivals, Leaderboard.MATCH_NAMES[room.mode], sameSpeedForAll(), isMode(Leaderboard.TEAMS))
+                    ? tape
+                    : null;
+        }
+
+        void addToTape(RivalTape tape, float deltaSec) {
+            if (isWatching()) return;
+            tape.add(rivals, deltaSec);
+        }
+
         void noteDeed(int kind, int target) {
             if (!inRound || !isAlive || isFinished || kind == 0) return;
             RivalBird victim = rivalAt(target);
@@ -18208,7 +19054,10 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         private void showDeeds(RivalBird rival, float deltaSec) {
             for (int i = 0; i < rival.marks.length; i++) rival.marks[i] = Math.max(0f, rival.marks[i] - deltaSec);
-            float grown = rival.marks[Arena.TINY] > 0f ? 0.62f : rival.marks[Arena.BIG] > 0f ? 1.4f : 1f;
+            float grown = arena.bends() ? arena.size
+                    : rival.marks[Arena.TINY] > 0f ? 0.62f
+                    : rival.marks[Arena.BIG] > 0f ? 1.4f
+                    : 1f;
             rival.size += (grown - rival.size) * Math.min(1f, deltaSec * 8f);
             rival.firedAgo += deltaSec;
             for (int i = 0; i < rival.deeds.size(); i++) {
@@ -18591,7 +19440,13 @@ class GameView extends View implements Choreographer.FrameCallback {
             for (int i = 0; i < count; i++) {
                 if (Leaderboard.MATCH_ORDER[i] == from) at = i;
             }
-            return Leaderboard.MATCH_ORDER[((at + step) % count + count) % count];
+            boolean mixed = oldestVersion() <= Leaderboard.FEWER_MODES_VERSION;
+            for (int tries = 0; tries < count; tries++) {
+                at = ((at + step) % count + count) % count;
+                if (!mixed || Leaderboard.MATCH_ORDER[at] < Leaderboard.BOUNCY_WORLD || step == 0) break;
+                step = step < 0 ? -1 : 1;
+            }
+            return Leaderboard.MATCH_ORDER[at];
         }
 
         private int roomyMap(int from, int step) {
@@ -18599,12 +19454,16 @@ class GameView extends View implements Choreographer.FrameCallback {
             return ((Math.min(from, count - 1) + step) % count + count) % count;
         }
 
-        private int mapsEveryoneHas() {
+        private int oldestVersion() {
             int oldest = Integer.MAX_VALUE;
             if (room != null && !againstBots) {
                 for (Leaderboard.Seat seat : room.players) oldest = Math.min(oldest, seat.version);
             }
-            return Leaderboard.mapsKnownTo(oldest);
+            return oldest;
+        }
+
+        private int mapsEveryoneHas() {
+            return Leaderboard.mapsKnownTo(oldestVersion());
         }
 
         private float teamPoints(int team) {
@@ -18773,6 +19632,12 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         private void showPage(int next) {
             if (next != FLY && next != DONE) closeConnection();
+            boolean turns = visibility > 0.4f && next != phase && next != FLY && phase != FLY && phase != OFF
+                    && !isClosing;
+            pageBefore = turns ? phase : OFF;
+            pageWay = next > phase ? 1 : -1;
+            pageAge = turns ? 0f : 9f;
+            askingLeave = false;
             phase = next;
             age = 0f;
             pressed = -1;
@@ -18839,9 +19704,11 @@ class GameView extends View implements Choreographer.FrameCallback {
                 else askLeave();
                 return true;
             }
-            if (friendToRemove != null) friendToRemove = null;
+            if (askingLeave) askingLeave = false;
+            else if (friendToRemove != null) friendToRemove = null;
             else if (isInviting) isInviting = false;
             else if (phase == HUB) closeScreen();
+            else if (asksBeforeLeaving()) askToLeaveRoom();
             else leaveRoom(null);
             invalidate();
             return true;
@@ -18886,6 +19753,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                         room.startsAt > 0L ? Math.max(0L, clockMs()) : 0L);
             }
             leaveMatch();
+            roomBefore = room;
             room = null;
             againstBots = false;
             showPage(HUB);
@@ -18902,6 +19770,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             isLeaving = false;
             rivals.clear();
             standings.clear();
+            roundRecorder.saveMatchFilm();
             if (gameState == GameState.PLAYING) takeReplay();
             isPaused = false;
             resetGame();
@@ -19089,8 +19958,9 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         private void beginRound() {
             currentSeed = againstBots ? seedSource.nextLong() : Leaderboard.matchSeed(room.code, room.startsAt);
-            currentTwist = Leaderboard.matchTwist(room.mode, currentSeed);
-            currentView = Leaderboard.matchView(room.mode, currentSeed);
+            int specials = Leaderboard.specialsKnownTo(oldestVersion());
+            currentTwist = Leaderboard.matchTwist(room.mode, currentSeed, specials);
+            currentView = Leaderboard.matchView(room.mode, currentSeed, specials);
             myTeam = 0;
             placeText = Leaderboard.matchMap(room.map, currentSeed, mapsEveryoneHas());
             if (!againstBots) Leaderboard.clearChat(getContext(), room.code);
@@ -19136,7 +20006,8 @@ class GameView extends View implements Choreographer.FrameCallback {
                     rival.seat = seat;
                     rival.name = seat.name;
                     if (seat.outfit != null) {
-                        rival.skin = CustomSkins.withOwnersSkin(Shop.itemsFromIds(seat.outfit), seat.uid)[Shop.SKIN];
+                        rival.look = CustomSkins.withOwnersSkin(Shop.itemsFromIds(seat.outfit), seat.uid);
+                        rival.skin = rival.look[Shop.SKIN];
                         rival.hat = Shop.item(seat.outfit[Shop.HAT]);
                     }
                     rivals.add(rival);
@@ -19161,6 +20032,9 @@ class GameView extends View implements Choreographer.FrameCallback {
             myRank = 0;
             lastEmote = 0;
             saidCount = 0;
+            said.clear();
+            myWordCount = 0;
+            sayText = "";
             claimedWins = 0;
             heldRun = null;
             searchCount = 0;
@@ -19218,10 +20092,10 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         private JSONObject writeState(boolean out) {
             try {
-                float gap = Math.max(1f, pipeGap);
                 Pipe next = gameState == GameState.PLAYING
                         ? autopilot.nextPipeAhead(0f, hitboxHalfWidth(), birdX)
                         : null;
+                float gap = Math.max(1f, pipeGap + (next == null ? 0f : next.stretch));
                 float centre = next == null ? playAreaCenterY() : gapTopOf(next) + gap / 2f;
                 JSONObject state = new JSONObject().put("s",
                         Math.max(bestScore,
@@ -19232,6 +20106,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                         .put("k", lastK = Math.max(lastK, out ? markFinished() : Math.max(0L, clockMs())));
                 if (out) state.put("x", true);
                 if (saidCount > 0) state.put("e", saidCount * 10 + lastEmote);
+                if (out) putWords(state);
                 String path = encodeTrail();
                 if (!path.isEmpty()) state.put("m", path);
                 return state;
@@ -19273,10 +20148,12 @@ class GameView extends View implements Choreographer.FrameCallback {
                 if (settingRivalChat && seat.emote / 10 > rival.lastEmote) {
                     rival.lastEmote = seat.emote / 10;
                     rival.bubbleLine = Math.min(SAYS.length - 1, seat.emote % 10);
+                    rival.said = "";
                     rival.bubbleSec = 0f;
                     vibrate(Haptics.TICK);
                     soundPlayer.playExtra(Sounds.MESSAGE, 0.6f);
                 }
+                hearWords(rival, seat);
                 rival.isGone |= seat.isOut;
                 if (seat.isOut && rival.best == null && !rival.isOut) onRivalFell(rival);
             }
@@ -19300,6 +20177,8 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         void onCrash() {
             long now = Math.max(0L, clockMs());
+            roundRecorder.keepMatchFilm();
+            if (!hasRetries()) roundRecorder.saveMatchFilm();
             Leaderboard.Replay replay = takeReplay();
             replayLive = false;
             if (!inRound || isFinished) return;
@@ -19355,6 +20234,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         private void endRound() {
             if (isFinished) return;
             long now = Math.max(0L, clockMs());
+            if (gameState == GameState.PLAYING && isAlive) roundRecorder.keepMatchFilm();
+            roundRecorder.saveMatchFilm();
             if (gameState == GameState.PLAYING && isAlive) {
                 roundRecorder.commitMark(MARK_END);
                 Leaderboard.Replay replay = takeReplay();
@@ -19424,6 +20305,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             standings.clear();
             standings.addAll(saved);
             for (RivalBird rival : standings) rival.bubbleSec = 9f;
+            myLook = null;
             showPage(DONE);
             doneAge = 0f;
             visibility = 1f;
@@ -19434,6 +20316,9 @@ class GameView extends View implements Choreographer.FrameCallback {
         void update(float deltaSec) {
             time += deltaSec;
             age += deltaSec;
+            pageAge = Math.min(9f, pageAge + deltaSec);
+            for (SaidLine line : said) line.age += deltaSec;
+            askAge += deltaSec;
             arena.age(deltaSec);
             for (int i = 0; i < 2; i++) slideAge[i] = Math.min(9f, slideAge[i] + deltaSec);
             if (phase == LOBBY && room != null) {
@@ -19492,7 +20377,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                 doneAge += deltaSec;
                 for (RivalBird rival : standings) rival.bubbleSec = Math.min(9f, rival.bubbleSec + deltaSec);
                 if (connection != null && doneAge > 2f) connection.rest();
-                if (connection != null && doneAge > 14f) closeConnection();
+                if (connection != null && doneAge > (settingRoomChat ? 45f : 14f)) closeConnection();
             }
         }
 
@@ -19906,18 +20791,21 @@ class GameView extends View implements Choreographer.FrameCallback {
         private void coastRival(RivalBird rival, float deltaSec, float x) {
             float halfWide = hitboxHalfWidth();
             float halfTall = hitboxHalfHeight();
-            float down = settingUpsideDownEnabled ? -1f : 1f;
+            float down = settingUpsideDownEnabled ? -1f : arena.side;
             Pipe next = autopilot.nextPipeAhead(0f, halfWide, x);
-            float top = next != null ? gapTopOf(next) : playAreaCenterY() - pipeGap / 2f;
-            float centre = top + pipeGap / 2f;
-            float goal = centre + rival.targetY * pipeGap * 0.5f + pipeGap * 0.14f * down;
-            float radius = Math.max(1f, pipeGap / 2f - halfTall * 1.25f);
+            float gap = pipeGap + (next == null ? 0f : next.stretch);
+            float top = next != null ? gapTopOf(next) : playAreaCenterY() - gap / 2f;
+            float centre = top + gap / 2f;
+            float goal = centre + rival.targetY * gap * 0.5f + gap * 0.14f * down;
+            float radius = Math.max(1f, gap / 2f - halfTall * 1.25f);
             goal = Math.max(centre - radius, Math.min(centre + radius, goal));
             if ((rival.y - goal) * down > 0f && rival.sinceFlap > 0.16f) {
-                rival.velocityY = flapVelocityPerSec;
+                rival.velocityY = arena.bends() ? flapVelocityPerSec * down : flapVelocityPerSec;
                 rival.sinceFlap = 0f;
             }
-            rival.velocityY = capFall(rival.velocityY + gravityPerSec * deltaSec);
+            rival.velocityY = arena.bends()
+                    ? down * capFall(down * rival.velocityY + Math.abs(gravityPerSec) * deltaSec)
+                    : capFall(rival.velocityY + gravityPerSec * deltaSec);
             rival.y += rival.velocityY * deltaSec;
             if (next == null) return;
             float left = next.x - (next.width * settingPipeWidth - next.width) / 2f;
@@ -19953,8 +20841,10 @@ class GameView extends View implements Choreographer.FrameCallback {
                 boardAlpha = special ? Math.min(1f, seen * 1.25f) : 1f;
                 if (special) arena.drawAura(canvas, x, rival.y, rival.marks, rival.side, rival.size, true);
                 boardAlpha = 1f;
-                boolean turned = arena.play == Arena.FLIPS && !rival.onGround && rival.best != null && hasLaunched
-                        && rival.best.flapsUntil(rival.playedTo) % 2 == 0;
+                boolean turned = !rival.onGround
+                        && (arena.side < 0f
+                                || arena.play == Arena.FLIPS && rival.best != null && hasLaunched
+                                        && rival.best.flapsUntil(rival.playedTo) % 2 == 0);
                 if (turned) {
                     canvas.save();
                     canvas.scale(1f, -1f, x, rival.y);
@@ -19993,6 +20883,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                 case A_CLOSE:
                     soundPlayer.playSound(soundSwooshing);
                     if (phase == HUB || phase == DONE) closeScreen();
+                    else if (asksBeforeLeaving()) askToLeaveRoom();
                     else leaveRoom(null);
                     break;
                 case A_TAB:
@@ -20018,7 +20909,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                     buyPass();
                     break;
                 case A_CHAT:
-                    if (boardHost != null) boardHost.askMessage(this::sendChat);
+                    if (boardHost != null) boardHost.askMessage(phase == LOBBY ? this::sendChat : this::sayWords);
                     break;
                 case A_MUTE:
                     if (room != null && arg >= 0 && arg < room.players.size()) toggleMuted(room.players.get(arg));
@@ -20103,6 +20994,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                     break;
                 case A_STAY:
                     isLeaving = false;
+                    askingLeave = false;
                     break;
                 case A_AGAIN:
                     playAgain();
@@ -20169,9 +21061,113 @@ class GameView extends View implements Choreographer.FrameCallback {
             });
         }
 
+        private boolean canTalk() {
+            return !againstBots && settingRoomChat && room != null && !wasCut && (phase == DONE || !isAlive);
+        }
+
+        private void sayWords(String text) {
+            if (!canTalk() || text.isEmpty() || connection == null) {
+                if (!text.isEmpty() && phase == DONE) showNote("The others have left");
+                return;
+            }
+            myWords = text;
+            myWordCount++;
+            noteWords("", "You", text);
+            sayAge = 0f;
+            sayText = text;
+            if (phase == FLY) sendStateIfDue(true);
+            else connection.sendState(finishedState(), true);
+        }
+
+        private void noteWords(String uid, String name, String text) {
+            if (said.size() > 5) said.remove(0);
+            var line = new SaidLine();
+            line.name = name;
+            line.text = text;
+            line.uid = uid;
+            said.add(line);
+        }
+
+        private void hearWords(RivalBird rival, Leaderboard.Seat seat) {
+            if (seat.words.isEmpty() || seat.wordCount == rival.saidNumber) return;
+            rival.saidNumber = seat.wordCount;
+            if (!settingRoomChat || mutedUids.contains(seat.uid)) return;
+            rival.said = seat.words;
+            rival.bubbleSec = 0f;
+            noteWords(seat.uid, rival.name, seat.words);
+            if (phase == FLY && isAlive) return;
+            soundPlayer.playExtra(Sounds.MESSAGE, 0.5f);
+            vibrate(Haptics.TICK);
+        }
+
+        private JSONObject finishedState() {
+            JSONObject state = null;
+            try {
+                state = new JSONObject().put("s", bestScore).put("y", 0).put("k", markFinished()).put("x", true);
+                if (saidCount > 0) state.put("e", saidCount * 10 + lastEmote);
+                putWords(state);
+            } catch (JSONException ignored) {
+            }
+            return state;
+        }
+
+        private void putWords(JSONObject state) throws JSONException {
+            if (myWordCount > 0) state.put("w", new JSONObject().put("x", myWords).put("n", myWordCount));
+        }
+
+        private void drawSaidLines(Canvas canvas, float left, float right, float bottom) {
+            float u = unit;
+            float size = 8.2f * u;
+            float y = bottom;
+            float oldAlpha = boardAlpha;
+            for (int i = said.size() - 1; i >= 0; i--) {
+                SaidLine line = said.get(i);
+                float seen = clamp01(line.age / 0.18f) * clamp01((SAID_SEC - line.age) / 0.6f);
+                if (seen <= 0f) continue;
+                String[] rows = wrapText(line.name + ": " + line.text, size, right - left - 12f * u);
+                float tall = rows.length * 10f * u + 5f * u;
+                y -= tall + 2f * u;
+                if (y < systemBarTop + getPlayableHeight() * 0.45f) break;
+                boardTextPaint.setTextSize(size);
+                float wide = 0f;
+                for (String row : rows) wide = Math.max(wide, boardTextPaint.measureText(row));
+                if (!line.uid.isEmpty() && room != null && !mutedUids.contains(line.uid)) {
+                    spokenText = line.name + " said " + line.text + ". Tap to hide this bird's messages";
+                    addButton(left, y, Math.min(right, left + wide + 12f * u), y + tall, A_MUTE,
+                            room.players.indexOf(room.seatOf(line.uid)));
+                }
+                boardAlpha = oldAlpha * seen;
+                float slide = (1f - overshoot(clamp01(line.age / 0.24f), 1.4f)) * -26f * u;
+                drawPixelRect(canvas, left + slide, y, Math.min(right, left + wide + 12f * u) + slide, y + tall, pixel,
+                        0xC02B1D28);
+                for (int k = 0; k < rows.length; k++) {
+                    boardScreen.drawText(canvas, rows[k], left + 6f * u + slide, y + (10.4f + k * 10f) * u, size,
+                            line.uid.isEmpty() ? 0xFFFFE27A : WHITE, Paint.Align.LEFT, 0f);
+                }
+            }
+            boardAlpha = oldAlpha;
+        }
+
+        private void drawSayRow(Canvas canvas, float left, float right, float top, float bottom) {
+            float u = unit, gap = 2f * u;
+            boolean talks = canTalk();
+            int quick = settingRivalChat ? SAYS.length : 0;
+            float chat = !talks ? 0f : quick == 0 ? right - left : 42f * u;
+            float cell = quick == 0 ? 0f : (right - left - chat - (talks ? gap : 0f)) / quick;
+            for (int i = 0; i < quick; i++) {
+                float at = left + i * cell;
+                drawKey(canvas, at + (i == 0 ? 0f : gap / 2f), top, at + cell - gap / 2f, bottom, SAYS[i], u * 0.72f,
+                        sayAge < 1.2f ? 0xFFE4DEC4 : WHITE, BOARD_DARK, A_SAY, i);
+            }
+            if (talks) drawKey(canvas, right - chat, top, right, bottom, "CHAT", u * 0.8f, BLUE, WHITE, A_CHAT, 0);
+        }
+
         private void toggleMuted(Leaderboard.Seat seat) {
             boolean hidden = mutedUids.add(seat.uid);
             if (!hidden) mutedUids.remove(seat.uid);
+            for (int i = said.size() - 1; i >= 0 && hidden; i--) {
+                if (said.get(i).uid.equals(seat.uid)) said.remove(i);
+            }
             showNote(hidden ? seat.name + " is hidden. Tap again to undo" : "You see " + seat.name + " again");
         }
 
@@ -20301,24 +21297,19 @@ class GameView extends View implements Choreographer.FrameCallback {
             saidCount++;
             sayLine = line;
             sayAge = 0f;
+            sayText = "";
             if (connection != null && phase == FLY) {
                 sendStateIfDue(!isAlive || isFinished);
                 return;
             }
-            JSONObject state = null;
-            try {
-                state = new JSONObject()
-                        .put("s", bestScore)
-                        .put("y", 0)
-                        .put("k", markFinished())
-                        .put("x", true)
-                        .put("e", saidCount * 10 + lastEmote);
-            } catch (JSONException ignored) {
-            }
-            if (connection != null) connection.sendState(state, true);
+            if (connection != null) connection.sendState(finishedState(), true);
         }
 
         private void addButton(float left, float top, float right, float bottom, int action, int arg) {
+            if (isPassive) {
+                spokenText = null;
+                return;
+            }
             if (buttonCount >= HITS) return;
             if (talkBack.isOn) {
                 talkBack.addButton(left, top, right, bottom,
@@ -20845,10 +21836,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             float floor = Math.round(phase == DONE ? resultsFloor(u) : systemBarTop + getPlayableHeight() * 0.86f);
             boardScreen.drawOpenSky(canvas, screenWidth, floor, u, phase == DONE && wonMatch(), null, false);
             boardScreen.drawSandGround(canvas, 0f, screenWidth, floor, u);
-            if (phase == HUB || phase == OFF) drawHub(canvas);
-            else if (phase == BUSY) drawBusy(canvas);
-            else if (phase == LOBBY) drawLobby(canvas);
-            else if (phase == DONE) drawDone(canvas, floor);
+            drawPages(canvas, floor);
             if (noteAge < 3.2f && !noteText.isEmpty()) {
                 float alpha = clamp01(noteAge / 0.15f) * clamp01((3.2f - noteAge) / 0.4f);
                 float oldAlpha = boardAlpha;
@@ -20865,6 +21853,112 @@ class GameView extends View implements Choreographer.FrameCallback {
             if (dimSpring[0] > 0f && nameOverlayOpen) boardScreen.drawNameBackdrop(canvas);
             boardShine = keepShine;
             coinTime = keepTime;
+        }
+
+        private void drawPages(Canvas canvas, float floor) {
+            float open = 1f - (1f - visibility) * (1f - visibility);
+            float turn = clamp01(pageAge / PAGE_SEC), width = screenWidth;
+            float in = 1f - (float) Math.pow(1f - turn, 3.0);
+            float oldAlpha = boardAlpha;
+            isPassive = askingLeave;
+            int keepPressed = pressed, keepFocused = focused;
+            if (turn < 1f && pageBefore != OFF) {
+                float keepAge = age, keepScroll = scrollMax;
+                Leaderboard.Room keepRoom = room;
+                isPassive = true;
+                pressed = focused = -1;
+                age = 9f;
+                if (room == null) room = roomBefore;
+                boardAlpha = oldAlpha * clamp01(1f - turn * 1.9f);
+                canvas.save();
+                canvas.translate(-pageWay * in * width * 0.42f, 0f);
+                drawPage(canvas, pageBefore, floor);
+                canvas.restore();
+                room = keepRoom;
+                age = keepAge;
+                scrollMax = keepScroll;
+                buttonCount = 0;
+                isPassive = askingLeave;
+                pressed = keepPressed;
+                focused = keepFocused;
+            } else {
+                roomBefore = null;
+            }
+            if (isPassive) pressed = focused = -1;
+            boardAlpha = oldAlpha * clamp01(turn * 2.4f);
+            canvas.save();
+            canvas.translate(pageWay * (1f - in) * width * 0.5f, (1f - open) * 34f * unit);
+            drawPage(canvas, phase, floor);
+            canvas.restore();
+            boardAlpha = oldAlpha;
+            if (askingLeave) {
+                isPassive = false;
+                buttonCount = 0;
+                pressed = keepPressed;
+                focused = keepFocused;
+                drawLeaveQuestion(canvas);
+            }
+            isPassive = false;
+        }
+
+        private void drawPage(Canvas canvas, int page, float floor) {
+            if (page == HUB || page == OFF) drawHub(canvas);
+            else if (page == BUSY) drawBusy(canvas);
+            else if (page == LOBBY) drawLobby(canvas);
+            else if (page == DONE) drawDone(canvas, floor);
+        }
+
+        private void askToLeaveRoom() {
+            if (askingLeave) return;
+            askingLeave = true;
+            askAge = 0f;
+            pressed = -1;
+            focused = -1;
+            vibrate(Haptics.PAUSE);
+            invalidate();
+        }
+
+        private boolean asksBeforeLeaving() {
+            return phase == LOBBY && room != null && (!isOpen || room.players.size() > 1);
+        }
+
+        private void drawLeaveQuestion(Canvas canvas) {
+            float u = unit;
+            float middle = (left + right) / 2f;
+            float center = (top + bottom) / 2f;
+            float half = Math.min((right - left) / 2f, 104f * u);
+            float t = clamp01(askAge / 0.26f);
+            float zoom = 0.72f + 0.28f * overshoot(t, 1.9f);
+            float oldAlpha = boardAlpha;
+            boardPaint.setColor(boardScreen.withBoardAlpha(scaleAlpha(0xA81C1220, t)));
+            canvas.drawRect(0f, 0f, screenWidth, screenHeight, boardPaint);
+            boardAlpha = oldAlpha * t;
+            canvas.save();
+            canvas.scale(zoom, zoom, middle, center);
+            float y = center - 46f * u;
+            drawSoftShadow(canvas, middle - half, y, middle + half, y + 92f * u, 10f * u, 0.9f);
+            drawSheet(canvas, middle - half, y, middle + half, y + 92f * u);
+            int others = room == null ? 0 : room.players.size() - 1;
+            boolean host = room != null && !isOpen && Leaderboard.uid(prefs).equals(room.hostUid);
+            boardScreen.drawText(canvas, "ARE YOU SURE?", middle, y + 22f * u, 14f * u, BOARD_ORANGE,
+                    Paint.Align.CENTER, half * 2f - 20f * u);
+            String more = isOpen ? "The match is about to start"
+                    : others == 0 ? "The room closes when you leave"
+                    : host ? "Someone else becomes the host"
+                    : "You need the code to come back";
+            boardScreen.drawText(canvas,
+                    others == 0
+                            ? "You'll leave this room"
+                            : "You'll leave " + others + (others == 1 ? " other bird" : " other birds"), middle,
+                    y + 38f * u, 9f * u, INK, Paint.Align.CENTER, half * 2f - 20f * u);
+            boardScreen.drawText(canvas, more, middle, y + 49f * u, 7.6f * u, PALE, Paint.Align.CENTER,
+                    half * 2f - 20f * u);
+            float keyTop = y + 58f * u, keyLow = y + 80f * u, gap = 5f * u;
+            drawKey(canvas, middle - half + 9f * u, keyTop, middle - gap, keyLow, "STAY", u, LEAF, WHITE, A_STAY, 0);
+            drawKey(canvas, middle + gap, keyTop, middle + half - 9f * u, keyLow, "LEAVE", u, WHITE, BOARD_DARK,
+                    A_LEAVE, 0);
+            canvas.restore();
+            boardAlpha = oldAlpha;
         }
 
         private void closeKey(Canvas canvas) {
@@ -21717,6 +22811,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             Collections.sort(standings,
                     (a, b) -> a.score != b.score ? Integer.compare(b.score, a.score)
                             : a.isOut != b.isOut ? a.isOut ? 1 : -1
+                            : !a.isOut ? 0
                             : Long.compare(b.lastedMs, a.lastedMs));
         }
 
@@ -21797,9 +22892,15 @@ class GameView extends View implements Choreographer.FrameCallback {
             drawPixelRect(canvas, left, y, left + wide_, y + (17f + rows * 10f) * u, pixel, 0x8C2B1D28);
             boardScreen.drawText(canvas, line, left + 6f * u, y + 11.5f * u, 8.6f * u, 0xFFFFE27A, Paint.Align.LEFT,
                     wide_ - 12f * u);
+            for (int i = rows; i < standings.size(); i++) standings.get(i).shownPlace = rows;
+            canvas.save();
+            canvas.clipRect(left, y + 13f * u, left + wide_, y + (16f + rows * 10f) * u);
             for (int i = 0; i < rows; i++) {
                 RivalBird rival = standings.get(i);
-                float at = y + (21.5f + i * 10f) * u;
+                rival.shownPlace = rival.shownPlace < 0f || Math.abs(rival.shownPlace - i) < 0.01f
+                        ? i
+                        : rival.shownPlace + (i - rival.shownPlace) * 0.16f;
+                float at = y + (21.5f + rival.shownPlace * 10f) * u;
                 boardScreen.drawText(canvas, rival.name, left + 6f * u, at, 7.4f * u, rival.isOut ? 0x99FFFFFF : WHITE,
                         Paint.Align.LEFT, wide_ - 34f * u);
                 boardScreen.drawText(canvas,
@@ -21807,6 +22908,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                         left + wide_ - 6f * u, at, 7.4f * u, rival.isOut ? 0x99FFFFFF : 0xFFFFF0C0, Paint.Align.RIGHT,
                         0f);
             }
+            canvas.restore();
         }
 
         private void drawTeams(Canvas canvas, float y, String line) {
@@ -21829,7 +22931,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             float ground = groundTopY();
             float low = screenHeight - systemBarBottom - 5f * u;
             float in = clamp01(watchAge / 0.4f), oldAlpha = boardAlpha;
-            boolean says = !againstBots && settingRivalChat;
+            boolean says = !againstBots && (settingRivalChat || canTalk());
             float tall = says ? 45f * u : 24f * u;
             float y = Math.min(low - tall, ground + Math.max(4f * u, (low - ground - tall) * 0.4f))
                     + (1f - in) * 50f * u;
@@ -21857,7 +22959,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                         Paint.Align.LEFT, room);
                 float say = watched.bubbleSec;
                 if (say < 3f) {
-                    drawSpeechBubble(canvas, SAYS[watched.bubbleLine], birdX, birdY - 16f * birdPixelSize(), u, say);
+                    drawSpeechBubble(canvas, bubbleOf(watched), birdX, birdY - 16f * birdPixelSize(), u, say);
                 }
                 drawKey(canvas, end - leave, y, end, y + 21f * u, "LEAVE", u * 0.85f, WHITE, BOARD_DARK, A_LEAVE, 0);
             } else {
@@ -21867,26 +22969,14 @@ class GameView extends View implements Choreographer.FrameCallback {
                 drawKey(canvas, middle - 30f * u, y, middle + 30f * u, y + 21f * u, "LEAVE", u, WHITE, BOARD_DARK,
                         A_LEAVE, 0);
             }
-            if (says) {
-                float cell = half * 2f / SAYS.length;
-                for (int i = 0; i < SAYS.length; i++) {
-                    float at = middle - half + i * cell;
-                    drawKey(canvas, at + u, y + 26f * u, at + cell - u, y + 42f * u, SAYS[i], u * 0.72f,
-                            sayAge < 1.2f ? 0xFFE4DEC4 : WHITE, BOARD_DARK, A_SAY, i);
-                }
-            }
+            if (says) drawSayRow(canvas, middle - half, middle + half, y + 26f * u, y + 42f * u);
+            drawSaidLines(canvas, middle - half, middle + half, y - 3f * u);
             boardAlpha = oldAlpha;
         }
 
         private void drawNotices(Canvas canvas, float y, float middle, float half) {
             if (againstBots) return;
-            float u = unit, cell = half * 2f / SAYS.length;
-            for (int i = 0; i < SAYS.length; i++) {
-                float left = middle - half + i * cell + u;
-                float right = left + cell - 2f * u;
-                drawKey(canvas, left, y, right, y + 17f * u, SAYS[i], u * 0.72f, sayAge < 1.2f ? 0xFFE4DEC4 : WHITE,
-                        BOARD_DARK, A_SAY, i);
-            }
+            drawSayRow(canvas, middle - half, middle + half, y, y + 17f * unit);
         }
 
         private void drawCut(Canvas canvas) {
@@ -21942,12 +23032,12 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
 
         private float rowHeight() {
-            return (standings.size() < 3 ? 23f : 17f) * unit;
+            return (standings.size() < 3 ? 26f : 21f) * unit;
         }
 
         private float resultsFloor(float unit) {
             if (twoColumns) return systemBarTop + getPlayableHeight() * 0.72f;
-            float need = (108f + (againstBots ? 0f : 25f)) * unit + (standings.size() + 1) * rowHeight();
+            float need = (106f + (againstBots ? 0f : 25f)) * unit + (standings.size() + 1) * rowHeight();
             float height = bottom - top;
             return top + Math.max(height * 0.40f, Math.min(height * 0.62f, height - need));
         }
@@ -22057,12 +23147,31 @@ class GameView extends View implements Choreographer.FrameCallback {
             boardAlpha = oldAlpha * clamp01((after - 0.6f) / 0.2f);
             float say = me ? sayAge : rival.bubbleSec;
             if (say < 3f) {
-                drawSpeechBubble(canvas, SAYS[me ? sayLine : rival.bubbleLine], x, head - 2f * u, u, say);
+                drawSpeechBubble(canvas, bubbleOf(rival), x, head - 2f * u, u, say);
             } else {
-                drawOutlinedText(canvas, me ? Leaderboard.name(prefs) : rival.name, x, head - 3f * u, 9f * u,
-                        me ? 0xFFFFE27A : WHITE, Paint.Align.CENTER, half * 2f + 4f * u);
+                float visible = clamp01((after - 0.6f) / 0.24f);
+                float zoom = Math.max(0.05f, overshoot(visible, 1.8f));
+                canvas.save();
+                canvas.scale(zoom, zoom, x, head - 2f * u);
+                boardScreen.drawNamePlate(canvas, lookOf(rival), me ? Leaderboard.name(prefs) : rival.name,
+                        me ? myUid.hashCode() : seedOf(rival), x - half - 1f * u, head - 16f * u, x + half + 1f * u,
+                        head - 2f * u, u, me,
+                        isMode(Leaderboard.TEAMS) ? TEAM_INK[me ? myTeam : rival.team] : BOARD_DARK);
+                canvas.restore();
             }
             boardAlpha = oldAlpha;
+        }
+
+        private String bubbleOf(RivalBird rival) {
+            String text = rival == null ? sayText : rival.said;
+            if (text.isEmpty()) return SAYS[rival == null ? sayLine : rival.bubbleLine];
+            return text.length() > 22 ? text.substring(0, 20).trim() + "..." : text;
+        }
+
+        private Shop.Item[] lookOf(RivalBird rival) {
+            if (rival != null) return rival.look;
+            if (myLook == null) myLook = Shop.itemsFromIds(Leaderboard.rowLook(getContext()));
+            return myLook;
         }
 
         private int skinOfRival(RivalBird rival, int rank) {
@@ -22107,6 +23216,10 @@ class GameView extends View implements Choreographer.FrameCallback {
             boardAlpha = oldAlpha;
         }
 
+        private int seedOf(RivalBird rival) {
+            return rival.seat == null ? rival.name.hashCode() : rival.seat.uid.hashCode();
+        }
+
         private boolean canAdd(RivalBird rival) {
             if (againstBots || wasCut || rival == null || rival.seat == null || friends == null || !inviteWaiting()
                     || Leaderboard.name(prefs).isEmpty() || askedNow.contains(rival.seat.uid)) {
@@ -22126,12 +23239,21 @@ class GameView extends View implements Choreographer.FrameCallback {
             float count = clamp01((doneAge - 0.8f) / 0.9f);
             int points = me ? bestScore : rival.score;
             boolean hasFocus = usedKeyboard && focused == buttonCount;
-            if (me || i % 2 == 1 || hasFocus) {
-                boardPaint.setColor(boardScreen.withBoardAlpha(me ? BOARD_OWN_ROW
-                                        : hasFocus ? 0x40FF7A3C
-                                        : 0x14543847));
-                canvas.drawRect(left, top, right, top + height, boardPaint);
-            }
+            Shop.Item[] look = lookOf(rival);
+            int seed = me ? myUid.hashCode() : seedOf(rival);
+            float fine = Math.max(1f, Math.round(pixel * 0.5f));
+            float edge = me ? pixel : fine;
+            float boxTop = Math.round(top + 0.8f * u);
+            float boxLow = Math.round(top + height - 0.8f * u);
+            boardScreen.makeRowScrims();
+            drawPixelRect(canvas, left, boxTop, right, boxLow, fine,
+                    me || hasFocus ? BOARD_ORANGE : BoardScreen.ROW_EDGE);
+            drawPixelRect(canvas, left + edge, boxTop + edge, right - edge, boxLow - edge, fine,
+                    me ? BoardScreen.ROW_OWN_TONE : BoardScreen.ROW_TONE);
+            boardScreen.rowBitmap(canvas, look, left + edge, boxTop + edge, right - edge, boxLow - edge, u, seed,
+                    me ? boardScreen.ownScrim : boardScreen.rowScrim);
+            drawGloss(canvas, left + edge, boxTop + edge, right - edge, boxLow - edge, 0.34f);
+            boolean halo = look != null && (look[Shop.ROW] != null || look[Shop.MOTION] != null);
             boolean ask = canAdd(rival) && doneAge > 1f;
             float nameLeft = left + 41f * u;
             float end = right - 6f * u;
@@ -22157,16 +23279,23 @@ class GameView extends View implements Choreographer.FrameCallback {
             boardPaint.setColor(boardScreen.withBoardAlpha(me ? BOARD_ORANGE : i == 0 ? 0xFFE8B53A : 0xFF9A8A66));
             canvas.drawRect(nameLeft, barTop, nameLeft + bar, barTop + 2.4f * u, boardPaint);
             float say = me ? sayAge : rival.bubbleSec;
-            boolean talks = say < 3f;
-            boardScreen.drawText(canvas, me ? Leaderboard.name(prefs) : rival.name, nameLeft, middle + 1f * u, 8.8f * u,
-                    isMode(Leaderboard.TEAMS) ? TEAM_INK[me ? myTeam : rival.team] : me ? BOARD_ORANGE : INK,
-                    Paint.Align.LEFT, (barRight - nameLeft) - (talks && i > 2 ? 46f * u : 0f));
-            String shownPoints = String.valueOf(Math.round(points * count));
-            boardScreen.drawText(canvas, shownPoints, end, middle + 3.8f * u, 11f * u, INK, Paint.Align.RIGHT, 0f);
-            if (talks && i > 2) {
-                boardScreen.drawText(canvas, SAYS[me ? sayLine : rival.bubbleLine], barRight, middle + 1f * u, 7.6f * u,
-                        BLUE, Paint.Align.RIGHT, 44f * u);
+            boolean talks = say < 3f && i > 2;
+            float nameAt = nameLeft;
+            if (look != null && look[Shop.BADGE] != null) {
+                rowStyles.drawBadge(canvas, look[Shop.BADGE].effect, nameLeft + 4.5f * u, middle - 2.2f * u, u * 0.8f);
+                nameAt += 11f * u;
             }
+            boardScreen.drawRowName(canvas, look, me ? Leaderboard.name(prefs) : rival.name, seed, nameAt,
+                    middle + 1f * u, 8.8f * u, Paint.Align.LEFT, (barRight - nameAt) - (talks ? 46f * u : 0f),
+                    isMode(Leaderboard.TEAMS) ? TEAM_INK[me ? myTeam : rival.team] : me ? BOARD_ORANGE : INK);
+            String shownPoints = String.valueOf(Math.round(points * count));
+            boardScreen.boardHalo = halo;
+            boardScreen.drawText(canvas, shownPoints, end, middle + 3.8f * u, 11f * u, INK, Paint.Align.RIGHT, 0f);
+            if (talks) {
+                boardScreen.drawText(canvas, bubbleOf(rival), barRight, middle + 1f * u, 7.6f * u, BLUE,
+                        Paint.Align.RIGHT, 44f * u);
+            }
+            boardScreen.boardHalo = false;
             if (ask) {
                 float half = standings.size() == 1 ? 56f * u : 18f * u;
                 drawKey(canvas, barRight + leftover - half, middle - 7.4f * u, barRight + leftover, middle + 6.4f * u,
@@ -22579,6 +23708,51 @@ class GameView extends View implements Choreographer.FrameCallback {
             return wallet != null && wallet.owned.contains(CustomSkins.ID);
         }
 
+        private void wearCustomSkin() {
+            if (CustomSkins.ID.equals(wallet.wornItems[Shop.SKIN])) return;
+            String[] style = wallet.wornItems.clone();
+            style[Shop.SKIN] = CustomSkins.ID;
+            walletSync.equipStyle(style);
+        }
+
+        private void useFreeSkin() {
+            String design = CustomSkins.pack(cells);
+            if (wallet.skinTries > 0 && design.equals(prefs.getString(CustomSkins.KEY, ""))) {
+                wearCustomSkin();
+                hasChanges = false;
+                saveAge = 0f;
+                showNote("You're wearing it now");
+                return;
+            }
+            if (!hasChanges) {
+                showNote("Paint something first. Then it's yours");
+                vibrate(Haptics.REJECT);
+                return;
+            }
+            isBusy = true;
+            Leaderboard.saveFreeSkin(getContext(), design, wallet.skinTries + 1, GameView.this::post, (status, error) -> {
+                isBusy = false;
+                if (error != null) {
+                    showNote(error);
+                    vibrate(Haptics.REJECT);
+                    return;
+                }
+                prefs.edit().putString(CustomSkins.KEY, design).remove(CustomSkins.KEY_DIRTY).apply();
+                CustomSkins.setDesign("", design);
+                if (wallet == null) return;
+                wallet.skinTries++;
+                wearCustomSkin();
+                if (design.equals(CustomSkins.pack(cells))) hasChanges = false;
+                saveAge = 0f;
+                soundPlayer.playExtra(Sounds.SAVE, 0.8f, soundPoint);
+                vibrate(Haptics.BEST);
+                int left = wallet.freeSkinsLeft();
+                showNote(left == 0
+                                ? "Saved! That was your last free one"
+                                : "Saved! You have " + left + " free " + (left == 1 ? "save" : "saves") + " left");
+            });
+        }
+
         private void saveUndoStep() {
             undoSteps.add(cells.clone());
             if (undoSteps.size() > 40) undoSteps.remove(0);
@@ -22775,6 +23949,10 @@ class GameView extends View implements Choreographer.FrameCallback {
             Shop.Item item = Shop.item(CustomSkins.ID);
             if (!ownsCustomSkin()) {
                 if (wallet == null || item == null) return;
+                if (wallet.freeSkinsLeft() > 0) {
+                    useFreeSkin();
+                    return;
+                }
                 if (wallet.balance < item.price) {
                     showNote(String.format(Locale.US, "You need %,d more coins to use it",
                                     item.price - wallet.balance));
@@ -22794,11 +23972,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             CustomSkins.setDesign("", design);
             hasChanges = false;
             saveAge = 0f;
-            if (!CustomSkins.ID.equals(wallet.wornItems[Shop.SKIN])) {
-                String[] style = wallet.wornItems.clone();
-                style[Shop.SKIN] = CustomSkins.ID;
-                walletSync.equipStyle(style);
-            }
+            wearCustomSkin();
             soundPlayer.playExtra(Sounds.SAVE, 0.8f, soundPoint);
             sendSkin(true);
         }
@@ -23210,8 +24384,10 @@ class GameView extends View implements Choreographer.FrameCallback {
             y += 26f * u;
             Shop.Item item = Shop.item(CustomSkins.ID);
             boolean sale = !ownsCustomSkin();
+            int free = wallet == null ? 0 : wallet.freeSkinsLeft();
             drawKey(canvas, left, y, right, y + 23f * u,
-                    sale
+                    sale && free > 0 ? isBusy ? "SAVING..." : "SAVE AND WEAR, " + free + " FREE LEFT"
+                            : sale
                                     ? confirmingBuy < 2.6f
                                             ? "SURE?"
                                             : "GET IT FOR " + (item == null ? "" : item.priceLabel()) + " COINS"
@@ -25100,7 +26276,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             drawGloss(canvas, left + fine, top + fine, right - fine, bottom - fine, 0.5f);
             Shop.Item hat = look == null ? null : look[Shop.HAT];
             float pixel = Math.max(1f, Math.round(size * 0.82f / SkinArt.WIDE));
-            plainBird = entry.uid == null ? 0 : (entry.uid.hashCode() & 0x7FFFFFFF) % unscaledAllBirdBitmaps.length;
+            plainBird = birdColorOf(entry.uid);
             float bob = roundToPixel((float) Math.sin(boardShine * 3.4f + plainBird * 2f + top * 0.01f) * 0.45f * unit);
             canvas.save();
             canvas.clipRect(left - fine, top - 5f * unit, right + fine, bottom);
@@ -25123,12 +26299,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             float middle = (ct + cb) / 2f;
             Shop.Item[] look = outfitOf(entry);
             int seed = entry.uid == null ? 0 : entry.uid.hashCode();
-            if (rowScrim == null) {
-                rowScrim = fadeGradient(ROW_TONE, 0f, 0.70f, 0.12f, 0.68f, 0.34f, 0.66f, 0.50f, 0.46f, 0.66f, 0.05f,
-                        0.80f, 0.05f, 0.93f, 0.62f, 1f, 0.66f);
-                ownScrim = fadeGradient(ROW_OWN_TONE, 0f, 0.70f, 0.12f, 0.68f, 0.34f, 0.66f, 0.50f, 0.46f, 0.66f, 0.05f,
-                        0.80f, 0.05f, 0.93f, 0.62f, 1f, 0.66f);
-            }
+            makeRowScrims();
             boolean warm = mine || boardRowFlat;
             if (boardRowLift > 0f) {
                 boardPaint.setColor(withBoardAlpha(scaleAlpha(BOARD_LIFT_SHADOW, boardRowLift)));
@@ -25551,10 +26722,9 @@ class GameView extends View implements Choreographer.FrameCallback {
             boardPaint.setColor(withBoardAlpha((Math.round(255f * strength) << 24) | (CHAMPION_SHINE & 0x00FFFFFF)));
             medalPath.reset();
             medalPath.moveTo(x, y - arm);
-            medalPath.quadTo(x, y, x + arm, y);
-            medalPath.quadTo(x, y, x, y + arm);
-            medalPath.quadTo(x, y, x - arm, y);
-            medalPath.quadTo(x, y, x, y - arm);
+            medalPath.lineTo(x + arm, y);
+            medalPath.lineTo(x, y + arm);
+            medalPath.lineTo(x - arm, y);
             medalPath.close();
             canvas.drawPath(medalPath, boardPaint);
         }
@@ -25927,6 +27097,48 @@ class GameView extends View implements Choreographer.FrameCallback {
             return known[2];
         }
 
+        private void drawNamePlate(Canvas canvas, Shop.Item[] look, String name, int seed, float left, float top,
+                float right, float bottom, float unit, boolean mine, int ink) {
+            float pixelSize = pixelSize(unit);
+            drawPixelRect(canvas, left, top, right, bottom, pixelSize, mine ? BOARD_ORANGE : BOARD_DARK);
+            drawPixelRect(canvas, left + pixelSize, top + pixelSize, right - pixelSize, bottom - pixelSize, pixelSize,
+                    ROW_TONE);
+            if (plateScrim == null) {
+                plateScrim = fadeGradient(ROW_TONE, 0f, 0.08f, 0.26f, 0.60f, 0.74f, 0.60f, 1f, 0.08f);
+            }
+            rowBitmap(canvas, look, left + pixelSize, top + pixelSize, right - pixelSize, bottom - pixelSize, unit,
+                    seed, plateScrim);
+            float nameX = (left + right) / 2f;
+            float maxWidth = right - left - 7f * unit;
+            float base = bottom - 4f * unit;
+            if (look != null && look[Shop.BADGE] != null) {
+                rowStyles.drawBadge(canvas, look[Shop.BADGE].effect, left + 7f * unit, (top + bottom) / 2f,
+                        unit * 0.8f);
+                nameX += 4.5f * unit;
+                maxWidth -= 10f * unit;
+            }
+            drawRowName(canvas, look, name, seed, nameX, base, 8.6f * unit, Paint.Align.CENTER, maxWidth, ink);
+        }
+
+        private void drawRowName(Canvas canvas, Shop.Item[] look, String name, int seed, float x, float base,
+                float size, Paint.Align align, float maxWidth, int ink) {
+            if (look != null && look[Shop.NAME] != null) {
+                rowStyles.drawStyledName(canvas, look[Shop.NAME], name, x, base, size, align, maxWidth, seed);
+                return;
+            }
+            boardHalo = look != null && (look[Shop.ROW] != null || look[Shop.MOTION] != null);
+            drawText(canvas, name, x, base, size, ink, align, maxWidth);
+            boardHalo = false;
+        }
+
+        private void makeRowScrims() {
+            if (rowScrim != null) return;
+            rowScrim = fadeGradient(ROW_TONE, 0f, 0.70f, 0.12f, 0.68f, 0.34f, 0.66f, 0.50f, 0.46f, 0.66f, 0.05f, 0.80f,
+                    0.05f, 0.93f, 0.62f, 1f, 0.66f);
+            ownScrim = fadeGradient(ROW_OWN_TONE, 0f, 0.70f, 0.12f, 0.68f, 0.34f, 0.66f, 0.50f, 0.46f, 0.66f, 0.05f,
+                    0.80f, 0.05f, 0.93f, 0.62f, 1f, 0.66f);
+        }
+
         private void drawPodium(Canvas canvas, List<Leaderboard.Entry> entries, LeaderboardAnimation motion,
                 boolean waiting, float unit) {
             float pixelSize = pixelSize(unit);
@@ -26011,7 +27223,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                 boardAlpha = oldAlpha * seen;
                 boardPaint.setColor(withBoardAlpha(scaleAlpha(0x40301828, 0.4f + 0.6f * fallOffset)));
                 canvas.drawRect(x - 6f * pixel, blockTop, x + 6f * pixel, blockTop + pixelSize, boardPaint);
-                plainBird = entry.uid == null ? 0 : (entry.uid.hashCode() & 0x7FFFFFFF) % unscaledAllBirdBitmaps.length;
+                plainBird = birdColorOf(entry.uid);
                 drawStyledBird(canvas, look == null ? null : look[Shop.SKIN], hat, x, birdY, pixel,
                         flap ? (int) (boardShine * 14f) % 3 : 1, 0f, 1f, boardShine);
                 plainBird = -1;
@@ -26024,33 +27236,8 @@ class GameView extends View implements Choreographer.FrameCallback {
                 boardAlpha = oldAlpha * clamp01(visible * 3f);
                 canvas.save();
                 canvas.scale(zoom, zoom, x, plateBottom);
-                float pl = x - column / 2f + unit, pr = x + column / 2f - unit;
-                drawPixelRect(canvas, pl, plateTop, pr, plateBottom, pixelSize, mine ? BOARD_ORANGE : BOARD_DARK);
-                drawPixelRect(canvas, pl + pixelSize, plateTop + pixelSize, pr - pixelSize, plateBottom - pixelSize,
-                        pixelSize, ROW_TONE);
-                int seed = entry.uid == null ? 0 : entry.uid.hashCode();
-                if (plateScrim == null) {
-                    plateScrim = fadeGradient(ROW_TONE, 0f, 0.08f, 0.26f, 0.60f, 0.74f, 0.60f, 1f, 0.08f);
-                }
-                rowBitmap(canvas, look, pl + pixelSize, plateTop + pixelSize, pr - pixelSize, plateBottom - pixelSize,
-                        unit, seed, plateScrim);
-                float nameX = x;
-                float maxWidth = pr - pl - 7f * unit;
-                float base = plateBottom - 4f * unit;
-                if (look != null && look[Shop.BADGE] != null) {
-                    rowStyles.drawBadge(canvas, look[Shop.BADGE].effect, pl + 7f * unit, (plateTop + plateBottom) / 2f,
-                            unit * 0.8f);
-                    nameX += 4.5f * unit;
-                    maxWidth -= 10f * unit;
-                }
-                if (look != null && look[Shop.NAME] != null) {
-                    rowStyles.drawStyledName(canvas, look[Shop.NAME], entry.name, nameX, base, 8.6f * unit,
-                            Paint.Align.CENTER, maxWidth, seed);
-                } else {
-                    boardHalo = look != null && look[Shop.ROW] != null;
-                    drawText(canvas, entry.name, nameX, base, 8.6f * unit, BOARD_DARK, Paint.Align.CENTER, maxWidth);
-                    boardHalo = false;
-                }
+                drawNamePlate(canvas, look, entry.name, entry.uid == null ? 0 : entry.uid.hashCode(),
+                        x - column / 2f + unit, plateTop, x + column / 2f - unit, plateBottom, unit, mine, BOARD_DARK);
                 canvas.restore();
 
                 boardAlpha = oldAlpha * clamp01((age - 0.2f) / 0.2f);
@@ -26300,7 +27487,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             boardPaint.setColor(withBoardAlpha(BOARD_PANEL));
             canvas.drawRect(sl + pixelSize, ground + 5f * unit, sr - pixelSize, sb, boardPaint);
             float pixel = Math.max(1f, Math.round((tight < 50f * unit ? 1.5f : 2.1f) * unit));
-            plainBird = (seed & 0x7FFFFFFF) % unscaledAllBirdBitmaps.length;
+            plainBird = birdColorOf(entry.uid);
             float birdY = center + demoSway(coinTime) * 4f * unit;
             if (look != null && look[Shop.TRAIL] != null) {
                 wornEffects.demoTrail(canvas, look[Shop.TRAIL], x, center, 4f * unit, 62f * pixel, pixel,
@@ -27463,7 +28650,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         boolean blended = roundRecorder.blendMotion();
         talkBack.beginFrame(canvas);
         try {
-            drawFrame(canvas);
+            if (filmMode && filmPlayer.shownAt >= 0.0) filmPlayer.filmDraw(canvas, filmPlayer.shownAt);
+            else drawFrame(canvas);
             drawnHud = hudUnchanged() ? hudFingerprint() : -1L;
         } finally {
             if (blended) roundRecorder.restoreMotion();
@@ -27717,8 +28905,8 @@ class GameView extends View implements Choreographer.FrameCallback {
             worldLight.prepare(smokeBitmap);
             if (wornPipe != null) {
                 int phase = PipeAndGroundArt.pipePhase(wornPipe.effect, pathClock);
-                worldLight.prepare(PipeAndGroundArt.pipeArt(wornPipe.effect, true, phase));
-                worldLight.prepare(PipeAndGroundArt.pipeArt(wornPipe.effect, false, phase));
+                worldLight.prepare(PipeAndGroundArt.pipeIfReady(wornPipe.effect, true, phase, true));
+                worldLight.prepare(PipeAndGroundArt.pipeIfReady(wornPipe.effect, false, phase, true));
             }
         }
 
@@ -27746,6 +28934,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             int count = 0;
             for (int i = 0; i < pipes.size() && !pipesHidden; i++) {
                 Pipe pipe = pipes.get(i);
+                if (arena.isHidden(pipe)) continue;
                 float half = pipe.width * settingPipeWidth / 2f;
                 float middle = pipe.x + pipe.width / 2f;
                 float gapTop = (pipe.getTopPipeY() + pipe.height) * alongY + baseY;
@@ -28270,6 +29459,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         wornEffects.drawWornFlaps(canvas);
         if (litTextColor) worldLight.mark(true);
         online.drawBirds(canvas);
+        if (filmMode && filmPlayer.tape != null) filmPlayer.tape.draw(canvas, false);
         arena.drawBird(canvas);
         if (hatLoose) {
             thrownHat.drawRocketShow(canvas);
@@ -28523,7 +29713,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             float visualWidth = pipe.width * settingPipeWidth;
             float left = pipe.x - (visualWidth - pipe.width) / 2f;
             float right = left + visualWidth;
-            if (right + halfBlur < -margin || left - halfBlur > screenWidth + margin) continue;
+            if (right + halfBlur < -margin || left - halfBlur > screenWidth + margin || arena.isHidden(pipe)) continue;
 
             float topY = pipe.getTopPipeY();
             float bottomY = pipe.getBottomPipeY(pipeGap);
@@ -28588,12 +29778,16 @@ class GameView extends View implements Choreographer.FrameCallback {
             float bottomMouth, float height) {
         int phase = PipeAndGroundArt.pipePhase(style.effect, pathClock);
         float drawnTall = height * PipeAndGroundArt.PIPE_TALL / PipeAndGroundArt.PIPE_FULL;
-        Bitmap art = PipeAndGroundArt.pipeArt(style.effect, true, phase);
+        Bitmap art = filmMode
+                ? PipeAndGroundArt.pipeArt(style.effect, true, phase)
+                : PipeAndGroundArt.pipeNow(style.effect, true, phase);
         if (art != null) {
             pipeDestRect.set(left, topMouth - drawnTall, right, topMouth);
             canvas.drawBitmap(art, null, pipeDestRect, paint);
         }
-        art = PipeAndGroundArt.pipeArt(style.effect, false, phase);
+        art = filmMode
+                ? PipeAndGroundArt.pipeArt(style.effect, false, phase)
+                : PipeAndGroundArt.pipeNow(style.effect, false, phase);
         if (art != null) {
             pipeDestRect.set(left, bottomMouth, right, bottomMouth + drawnTall);
             canvas.drawBitmap(art, null, pipeDestRect, paint);
@@ -28654,9 +29848,10 @@ class GameView extends View implements Choreographer.FrameCallback {
         float groundDrawWidth = groundBitmap.getWidth();
         float groundTop = groundTopY();
         int samples = motionSamples(groundBlurLength);
-        Bitmap land = wornLand == null
-                ? null
-                : PipeAndGroundArt.groundArt(wornLand.effect, PipeAndGroundArt.groundPhase(wornLand.effect, pathClock));
+        int landPhase = wornLand == null ? 0 : PipeAndGroundArt.groundPhase(wornLand.effect, pathClock);
+        Bitmap land = wornLand == null ? null
+                : filmMode ? PipeAndGroundArt.groundArt(wornLand.effect, landPhase)
+                : PipeAndGroundArt.groundNow(wornLand.effect, landPhase);
         if (land == null) land = litTextColor ? unscaledLand : groundBitmap;
 
         for (int sample = 0; sample < samples; sample++) {
@@ -28733,9 +29928,15 @@ class GameView extends View implements Choreographer.FrameCallback {
         wornPipe = pipe;
         wornLand = land;
         wornScore = digits;
+        PipeAndGroundArt.keepWorn(pipe == null ? -1 : pipe.effect, land == null ? -1 : land.effect);
     }
 
-    private static int birdColorOf(String uid) {
+    private int birdColorOf(String uid) {
+        if (uid == null) return 0;
+        if (uid.equals(myUid)) {
+            int picked = Leaderboard.profileBird(settingProfileBird, settingBirdColor);
+            if (picked >= 0) return picked;
+        }
         return Math.abs(uid.hashCode() % 3);
     }
 
@@ -28799,8 +30000,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         float time = (warmedPhases + 0.5f) / 8f;
         if (wornPipe != null) {
             int phase = PipeAndGroundArt.pipePhase(wornPipe.effect, time);
-            PipeAndGroundArt.pipeArt(wornPipe.effect, true, phase);
-            PipeAndGroundArt.pipeArt(wornPipe.effect, false, phase);
+            PipeAndGroundArt.pipeIfReady(wornPipe.effect, true, phase, true);
+            PipeAndGroundArt.pipeIfReady(wornPipe.effect, false, phase, true);
         }
         if (wornSky != null) {
             if (skyHasDayCycle()) {
@@ -28814,13 +30015,13 @@ class GameView extends View implements Choreographer.FrameCallback {
             SkyArt.nearIfReady(wornSky.effect);
         }
         if (wornLand != null) {
-            PipeAndGroundArt.groundArt(wornLand.effect,
-                    PipeAndGroundArt.groundPhase(wornLand.effect, (warmedPhases + 0.5f) / 6f));
+            PipeAndGroundArt.groundIfReady(wornLand.effect,
+                    PipeAndGroundArt.groundPhase(wornLand.effect, (warmedPhases + 0.5f) / 6f), true);
         }
         if (wornScore != null) {
             int phase = PipeAndGroundArt.digitPhase(wornScore.effect, (warmedPhases + 0.5f) / 9f);
             for (int i = 0; i < 10; i++) {
-                PipeAndGroundArt.digitArt(wornScore.effect, i, phase, unscaledNumberBitmaps[i]);
+                PipeAndGroundArt.digitIfReady(wornScore.effect, i, phase, unscaledNumberBitmaps[i], true);
             }
         }
         warmedPhases++;
@@ -29126,7 +30327,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                         drawCoinsTrail(canvas, pixel, id, age, x, y, alpha);
                         break;
                     case Shop.TRAIL_FLAMES:
-                        drawFlamesTrail(canvas, pixel, age, x, y);
+                        drawFlamesTrail(canvas, item, pixel, age, x, y);
                         break;
                     case Shop.TRAIL_STARS:
                         drawStarsTrail(canvas, pixel, id, age, jitter, x, y, alpha);
@@ -29330,11 +30531,21 @@ class GameView extends View implements Choreographer.FrameCallback {
             }
         }
 
-        private void drawFlamesTrail(Canvas canvas, float pixel, float age, float x, float y) {
+        private int flameColor(Shop.Item item, float heat) {
+            if (item.color == 0xFFFF6A1A) {
+                return heat > 0.7f ? 0xFFFFF3B0 : heat > 0.45f ? 0xFFFFBA3B : heat > 0.2f ? 0xFFFF6A1A : 0xFF8A3A2A;
+            }
+            return heat > 0.7f ? mixColor(item.secondColor, Color.WHITE, 0.6f)
+                    : heat > 0.45f ? item.secondColor
+                    : heat > 0.2f ? item.color
+                    : mixColor(item.color, 0xFF1C1430, 0.5f);
+        }
+
+        private void drawFlamesTrail(Canvas canvas, Shop.Item item, float pixel, float age, float x, float y) {
             float heat = clamp01(1f - age / 0.6f);
             if (heat <= 0f) return;
-            int color = heat > 0.7f ? 0xFFFFF0A0 : heat > 0.45f ? 0xFFFFB43B : heat > 0.2f ? 0xFFFF6A1A : 0xFF8A3A2A;
-            drawBlock(canvas, x, y - age * 9f * pixel * effectDirection, (1.5f + 4f * heat) * pixel, color, 0.95f);
+            drawBlock(canvas, x, y - age * 9f * pixel * effectDirection, (1.5f + 4f * heat) * pixel,
+                    flameColor(item, heat), 0.95f);
         }
 
         private void drawStarsTrail(Canvas canvas, float pixel, int id, float age, float jitter, float x, float y,
@@ -30036,7 +31247,10 @@ class GameView extends View implements Choreographer.FrameCallback {
             float tall = art.getHeight() * step;
             float left = Math.round(x - wide / 2f);
             float top = Math.round(y - tall / 2f);
-            if (piecePaint == null) piecePaint = new Paint();
+            if (piecePaint == null) {
+                piecePaint = new Paint();
+                piecePaint.setFilterBitmap(false);
+            }
             piecePaint.setAlpha(Math.round(255f * clamp01(boardAlpha * alpha)));
             boardShape.set(left, top, left + wide, top + tall);
             if (quarters % 4 != 0) {
@@ -30431,7 +31645,7 @@ class GameView extends View implements Choreographer.FrameCallback {
                     drawPetalsFlap(canvas, item, x, y, pixel, age, id, t, left, growth);
                     break;
                 case Shop.FLAP_JET:
-                    drawJetFlap(canvas, x, y, pixel, id, t, left, growth);
+                    drawJetFlap(canvas, item, x, y, pixel, id, t, left, growth);
                     break;
                 case Shop.FLAP_STATIC:
                     drawStaticFlap(canvas, item, x, y, pixel, age, t);
@@ -30539,15 +31753,12 @@ class GameView extends View implements Choreographer.FrameCallback {
             }
         }
 
-        private void drawJetFlap(Canvas canvas, float x, float y, float pixel, int id, float t, float left,
-                float growth) {
+        private void drawJetFlap(Canvas canvas, Shop.Item item, float x, float y, float pixel, int id, float t,
+                float left, float growth) {
             for (int i = 0; i < 7; i++) {
                 float down = (2f + i * 2.4f * (0.4f + growth)) * pixel;
                 float heat = clamp01(1.1f - t * 1.3f - i * 0.1f);
-                int color = heat > 0.7f ? 0xFFFFF6C0
-                        : heat > 0.45f ? 0xFFFFC23C
-                        : heat > 0.2f ? 0xFFFF6A1A
-                        : 0xFF8A3A2A;
+                int color = flameColor(item, heat);
                 drawBlock(canvas, x + (noise(id * 9 + i, 76) - 0.5f) * 5f * pixel, y + down * effectDirection,
                         (5f - 0.5f * i) * pixel * (1f - 0.5f * t), color, left);
             }
@@ -30655,7 +31866,8 @@ class GameView extends View implements Choreographer.FrameCallback {
     }
 
     private static float demoSway(float time) {
-        float t = (time % 0.7f + 0.7f) % 0.7f / 0.7f;
+        float t = time / 0.7f;
+        t -= (float) Math.floor(t);
         return 4f * (t - 0.5f) * (t - 0.5f) * 2f - 1f;
     }
 
@@ -31471,6 +32683,10 @@ class GameView extends View implements Choreographer.FrameCallback {
                     drawGetReady(canvas, Math.round(255f * Math.min(1f, readyLeft)));
                 }
                 if (settingShowScore) drawRoundScore(canvas, online.shownScore(), pixelPaint);
+                if (filmMode && filmPlayer.tape != null) {
+                    filmPlayer.tape.draw(canvas, true);
+                    arena.drawControls(canvas, boardScreen.coinUnit(), true, null);
+                }
                 drawLives(canvas,
                         scoreCenterY + numberBitmaps[0].getHeight() / 2f * (settingShowScore ? settingScoreSize : 1f)
                                 + (settingShowScore && settingShowBest && highScore > 0 ? 18f : 6f) * scale);
@@ -32214,11 +33430,11 @@ class GameView extends View implements Choreographer.FrameCallback {
             float currentX = Math.round(x - (totalWidth / 2f));
             for (int i = count - 1; i >= 0; i--) {
                 Bitmap digitBitmap = numberBitmaps[digitBuffer[i]];
-                Bitmap styled = wornScore == null
-                        ? null
-                        : PipeAndGroundArt.digitArt(wornScore.effect, digitBuffer[i],
-                                PipeAndGroundArt.digitPhase(wornScore.effect, pathClock),
-                                unscaledNumberBitmaps[digitBuffer[i]]);
+                Bitmap plain = unscaledNumberBitmaps[digitBuffer[i]];
+                int shade = wornScore == null ? 0 : PipeAndGroundArt.digitPhase(wornScore.effect, pathClock);
+                Bitmap styled = wornScore == null ? null
+                        : filmMode ? PipeAndGroundArt.digitArt(wornScore.effect, digitBuffer[i], shade, plain)
+                        : PipeAndGroundArt.digitNow(wornScore.effect, digitBuffer[i], shade, plain);
                 if (styled == null && uiLit) {
                     hudRect.set(currentX, y - digitBitmap.getHeight() / 2f, currentX + digitBitmap.getWidth(),
                             y + digitBitmap.getHeight() / 2f);
@@ -33934,7 +35150,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             return;
         }
         if (!canFlapAt(birdY)) return;
-        birdVelocityY = flapVelocityPerSec;
+        birdVelocityY = arena.bends() ? flapVelocityPerSec * arena.side * arena.nextLift() : flapVelocityPerSec;
         if (!filmMode) online.onFlap();
         markFlap();
         roundFlaps++;
@@ -35516,8 +36732,8 @@ class Pipe {
     float x, pastX = Float.NaN, keptX;
     int colorIndex;
     int topPipeY;
-    int number, gate, gateLeft, taken;
-    float fromY, toY, gateAge = 9f;
+    int number, gate, gateLeft, taken, restBeat;
+    float fromY, toY, gateAge = 9f, shift, stretch;
     boolean isScored;
     int width, height;
     public final Paint pipePaint;
@@ -35605,7 +36821,7 @@ class Pipe {
     }
 
     private float getCurrentTopPipeY() {
-        return topPipeY + currentYOffset;
+        return topPipeY + currentYOffset + shift;
     }
 
     public float getTopPipeY() {
@@ -35613,7 +36829,7 @@ class Pipe {
     }
 
     public float getBottomPipeY(int pipeGap) {
-        return getCurrentTopPipeY() + pipeGap;
+        return getCurrentTopPipeY() + pipeGap + stretch;
     }
 
     public void setColorFilter(ColorFilter filter) {
@@ -35914,8 +37130,7 @@ final class NamePanel extends FrameLayout {
                 float arm = shine > 0.7f ? dot * 2f : dot;
                 paint.setColor(0xFFFFFBE0);
                 paint.setAlpha(Math.round(255f * shine));
-                canvas.drawRect(sx - arm, sy - dot / 2f, sx + arm, sy + dot / 2f, paint);
-                canvas.drawRect(sx - dot / 2f, sy - arm, sx + dot / 2f, sy + arm, paint);
+                canvas.drawRect(sx - arm / 2f, sy - arm / 2f, sx + arm / 2f, sy + arm / 2f, paint);
             }
             paint.setAlpha(255);
             glowing.shineAt = time;
@@ -36398,12 +37613,12 @@ final class NamePanel extends FrameLayout {
         var rowParams = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Math.round(24f * unit));
         rowParams.topMargin = Math.round(7f * unit);
         ((View) okButton.getParent()).setLayoutParams(rowParams);
-        int gap = Math.round(4f * unit);
+        int gap = Math.round(5f * unit);
         var cancelParams = new LinearLayout.LayoutParams(Math.round(56f * unit), LayoutParams.MATCH_PARENT);
+        cancelParams.rightMargin = gap;
         cancelButton.setLayoutParams(cancelParams);
         var randomParams = new LinearLayout.LayoutParams(Math.round((firstTime ? 98f : 60f) * unit),
                 LayoutParams.MATCH_PARENT);
-        randomParams.leftMargin = firstTime ? 0 : gap;
         randomParams.rightMargin = gap;
         randomButton.setLayoutParams(randomParams);
         okButton.setLayoutParams(new LinearLayout.LayoutParams(Math.round((firstTime ? 74f : 54f) * unit),
@@ -36697,10 +37912,14 @@ final class Challenges {
     static final int FLIPS = 33;
     static final int COLORS = 34;
     static final int STARS = 35;
+    static final int BOUNCY = 36, LIFTS = 37, BREATHING = 38, DANCE = 39, STAIRS = 40, SNACKS = 41, VENTS = 42,
+            STOP_GO = 43, MIXTAPE = 44, FLIP_FLOP = 45, VANISHING = 46, HICCUPS = 47;
     private static final String[] MATCH_TWIST_NAMES = {"Wild pipes", "Heavy bird", "Highway", "Slow and tight",
             "Three lives", "Tiny rush", "Big bird on the moon", "Reverse rush", "Upside down moon", "Roller coaster",
             "Tunnels", "Pipe jam", "Dizzy in the storm", "Full throttle", "Needle eye", "Upside down rush", "Power ups",
-            "Laser birds", "Gravity flip", "Color gates", "Star rush"};
+            "Laser birds", "Gravity flip", "Color gates", "Star rush", "Bouncy world", "Pipe lifts", "Breathing pipes",
+            "Dancing pipes", "Staircase", "Snack time", "Air vents", "Stop and go", "Mixtape", "Flip flop",
+            "Vanishing pipes", "Hiccups"};
 
     private static final Object[][][] TWISTS = {
         {},
@@ -36832,7 +38051,68 @@ final class Challenges {
             {SettingsActivity.PREF_MATCH_PLAY, 4, 0},
             {SettingsActivity.PREF_SPEED_RAMP, 9, SettingsActivity.DEFAULT_SPEED_RAMP}
         },
-        {{SettingsActivity.PREF_MATCH_PLAY, 5, 0}}
+        {{SettingsActivity.PREF_MATCH_PLAY, 5, 0}},
+        {
+            {SettingsActivity.PREF_MATCH_PLAY, 6, 0},
+            {SettingsActivity.PREF_SPEED_RAMP, 6, SettingsActivity.DEFAULT_SPEED_RAMP},
+            {SettingsActivity.PREF_PIPE_VARIATION, 1.1f, SettingsActivity.DEFAULT_PIPE_VARIATION},
+            {SettingsActivity.PREF_PIPE_GAP, 1.08f, SettingsActivity.DEFAULT_PIPE_GAP}
+        },
+        {
+            {SettingsActivity.PREF_MATCH_PLAY, 7, 0},
+            {SettingsActivity.PREF_SPEED_RAMP, 5, SettingsActivity.DEFAULT_SPEED_RAMP},
+            {SettingsActivity.PREF_PIPE_GAP, 1.1f, SettingsActivity.DEFAULT_PIPE_GAP}
+        },
+        {
+            {SettingsActivity.PREF_MATCH_PLAY, 8, 0},
+            {SettingsActivity.PREF_SPEED_RAMP, 5, SettingsActivity.DEFAULT_SPEED_RAMP}
+        },
+        {
+            {SettingsActivity.PREF_MATCH_PLAY, 9, 0},
+            {SettingsActivity.PREF_SPEED_RAMP, 5, SettingsActivity.DEFAULT_SPEED_RAMP},
+            {SettingsActivity.PREF_PIPE_GAP, 1.1f, SettingsActivity.DEFAULT_PIPE_GAP}
+        },
+        {
+            {SettingsActivity.PREF_MATCH_PLAY, 10, 0},
+            {SettingsActivity.PREF_SPEED_RAMP, 5, SettingsActivity.DEFAULT_SPEED_RAMP},
+            {SettingsActivity.PREF_PIPE_SPACING, 0.8f, SettingsActivity.DEFAULT_PIPE_SPACING},
+            {SettingsActivity.PREF_PIPE_GAP, 1.12f, SettingsActivity.DEFAULT_PIPE_GAP}
+        },
+        {
+            {SettingsActivity.PREF_MATCH_PLAY, 11, 0},
+            {SettingsActivity.PREF_SPEED_RAMP, 5, SettingsActivity.DEFAULT_SPEED_RAMP},
+            {SettingsActivity.PREF_PIPE_GAP, 1.18f, SettingsActivity.DEFAULT_PIPE_GAP}
+        },
+        {
+            {SettingsActivity.PREF_MATCH_PLAY, 12, 0},
+            {SettingsActivity.PREF_SPEED_RAMP, 5, SettingsActivity.DEFAULT_SPEED_RAMP},
+            {SettingsActivity.PREF_PIPE_SPACING, 1.15f, SettingsActivity.DEFAULT_PIPE_SPACING},
+            {SettingsActivity.PREF_PIPE_GAP, 1.12f, SettingsActivity.DEFAULT_PIPE_GAP}
+        },
+        {
+            {SettingsActivity.PREF_MATCH_PLAY, 13, 0},
+            {SettingsActivity.PREF_PIPE_GAP, 1.1f, SettingsActivity.DEFAULT_PIPE_GAP}
+        },
+        {
+            {SettingsActivity.PREF_MATCH_PLAY, 14, 0},
+            {SettingsActivity.PREF_PIPE_GAP, 1.15f, SettingsActivity.DEFAULT_PIPE_GAP}
+        },
+        {
+            {SettingsActivity.PREF_MATCH_PLAY, 15, 0},
+            {SettingsActivity.PREF_SPEED_RAMP, 4, SettingsActivity.DEFAULT_SPEED_RAMP},
+            {SettingsActivity.PREF_PIPE_GAP, 1.15f, SettingsActivity.DEFAULT_PIPE_GAP},
+            {SettingsActivity.PREF_PIPE_SPACING, 1.1f, SettingsActivity.DEFAULT_PIPE_SPACING}
+        },
+        {
+            {SettingsActivity.PREF_MATCH_PLAY, 16, 0},
+            {SettingsActivity.PREF_SPEED_RAMP, 5, SettingsActivity.DEFAULT_SPEED_RAMP},
+            {SettingsActivity.PREF_PIPE_GAP, 1.15f, SettingsActivity.DEFAULT_PIPE_GAP}
+        },
+        {
+            {SettingsActivity.PREF_MATCH_PLAY, 17, 0},
+            {SettingsActivity.PREF_SPEED_RAMP, 5, SettingsActivity.DEFAULT_SPEED_RAMP},
+            {SettingsActivity.PREF_PIPE_GAP, 1.22f, SettingsActivity.DEFAULT_PIPE_GAP}
+        }
     };
 
     static final Goal[] EASY_POOL = {
@@ -37603,6 +38883,11 @@ final class Shop {
         new Item("b_launch", "Launch day", 31000, 0xFF5C94C0, 0xFFFFFFFF, SKY_BANNER + SkyArt.LAUNCH_DAY),
         new Item("b_pinball", "Pinball", 29000, 0xFF103C84, 0xFFFFFFFF, SKY_BANNER + SkyArt.PINBALL_TABLE),
         new Item("b_thermal", "Heat camera", 30000, 0xFFF84C18, 0xFFFFFFFF, SKY_BANNER + SkyArt.THERMAL_VIEW),
+        new Item("b_slot", "Slot canyon", 33000, 0xFFF89840, 0xFFFFF4C8, SKY_BANNER + SkyArt.SLOT_CANYON),
+        new Item("b_skypool", "Hidden pool", 34000, 0xFF3CC8C0, 0xFFFFF4C8, SKY_BANNER + SkyArt.SKY_POOL),
+        new Item("b_station", "Grand station", 31000, 0xFFE8AC60, 0xFFFFF4C8, SKY_BANNER + SkyArt.GRAND_STATION),
+        new Item("b_break", "After the storm", 32000, 0xFF3C8498, 0xFFFFF4C8, SKY_BANNER + SkyArt.STORM_BREAK),
+        new Item("b_dawntowers", "Towers at dawn", 35000, 0xFFFFC46C, 0xFFFFF4C8, SKY_BANNER + SkyArt.TOWERS_AT_DAWN),
         new Item("b_silent", "Silent film", 29000, 0xFFB4B4B4, 0xFFFFFFFF, SKY_BANNER + SkyArt.SILENT_FILM)
     };
 
@@ -38301,7 +39586,12 @@ final class Shop {
         new Item("p_watchtower", "Watchtower", 17000, 0xFFD0A878, 0, 149),
         new Item("p_chrometube", "Pinball tube", 23500, 0xFFA8B8CC, 0, 150),
         new Item("p_roots", "Rooted soil", 15500, 0xFFA05C34, 0, 151),
-        new Item("p_heatpipe", "Hot pipe", 22500, 0xFFF84C18, 0, 152)
+        new Item("p_heatpipe", "Hot pipe", 22500, 0xFFF84C18, 0, 152),
+        new Item("p_swirl", "Swirled rock", 20000, 0xFFF89840, 0, 153),
+        new Item("p_mossy", "Mossy stone", 21000, 0xFF6CC85C, 0, 154),
+        new Item("p_column", "Station column", 22000, 0xFF2C7470, 0, 155),
+        new Item("p_rigging", "Rope mast", 18500, 0xFFB87444, 0, 156),
+        new Item("p_glasstower", "Glass tower", 24000, 0xFF7CBCE4, 0, 157)
     };
 
     private static final Item[] GROUNDS = {
@@ -38424,7 +39714,12 @@ final class Shop {
         new Item("l_wallwalk", "Wall walk", 14500, 0xFFD0A878, 0, 116),
         new Item("l_pinlights", "Pinball lights", 20000, 0xFF24408C, 0, 117),
         new Item("l_deepsoil", "Ant tunnels", 16500, 0xFF8C5030, 0, 118),
-        new Item("l_coldfloor", "Warm footprints", 17500, 0xFF0C70D0, 0, 119)
+        new Item("l_coldfloor", "Warm footprints", 17500, 0xFF0C70D0, 0, 119),
+        new Item("l_sweptsand", "Swept sand", 14500, 0xFFF8B468, 0, 120),
+        new Item("l_clearpool", "Clear pool", 19000, 0xFF3CC8C8, 0, 121),
+        new Item("l_station", "Station floor", 16500, 0xFFD8A070, 0, 122),
+        new Item("l_seafoam", "Sea foam", 18000, 0xFF2C84A4, 0, 123),
+        new Item("l_roofgarden", "Roof garden", 17500, 0xFF7CD05C, 0, 124)
     };
 
     private static final Item[] SCORES = {
@@ -38621,7 +39916,12 @@ final class Shop {
         new Item("k_longwall", "Long wall", 34000, 0xFFD0A878, 0, SkyArt.LONG_WALL),
         new Item("k_pinball", "Pinball", 44000, 0xFF103C84, 0, SkyArt.PINBALL_TABLE),
         new Item("k_ants", "Ant colony", 31000, 0xFFB06C38, 0, SkyArt.ANT_COLONY),
-        new Item("k_thermal", "Heat camera", 45000, 0xFFF84C18, 0, SkyArt.THERMAL_VIEW)
+        new Item("k_thermal", "Heat camera", 45000, 0xFFF84C18, 0, SkyArt.THERMAL_VIEW),
+        new Item("k_slot", "Slot canyon", 47000, 0xFFF89840, 0, SkyArt.SLOT_CANYON),
+        new Item("k_skypool", "Hidden pool", 48000, 0xFF3CC8C0, 0, SkyArt.SKY_POOL),
+        new Item("k_station", "Grand station", 45000, 0xFFE8AC60, 0, SkyArt.GRAND_STATION),
+        new Item("k_break", "After the storm", 46000, 0xFF3C8498, 0, SkyArt.STORM_BREAK),
+        new Item("k_dawntowers", "Towers at dawn", 49000, 0xFFFFC46C, 0, SkyArt.TOWERS_AT_DAWN)
     };
 
     static final Item[] ITEMS = allShelves(NAMES, BANNERS, GLOWS, MOTIONS, BADGES, SKINS, HATS, TRAILS, CRASHES, FLAPS,
@@ -38632,11 +39932,25 @@ final class Shop {
     }
 
     private static final HashMap<String, Item> BY_ID = new HashMap<>();
+    static final String CLASSIC_ID = "s_c";
+    static final Item[] CLASSIC_BIRDS = {
+        new Item(CLASSIC_ID + 0, "Yellow", 0, 0xFFF8B733, 0, SkinArt.CLASSIC_FIRST),
+        new Item(CLASSIC_ID + 1, "Blue", 0, 0xFF4BC1F8, 0, SkinArt.CLASSIC_FIRST + 1),
+        new Item(CLASSIC_ID + 2, "Red", 0, 0xFFFC3800, 0, SkinArt.CLASSIC_FIRST + 2),
+        new Item(CLASSIC_ID + 3, "Green", 0, 0xFF62C83C, 0, SkinArt.CLASSIC_FIRST + 3),
+        new Item(CLASSIC_ID + 4, "Purple", 0, 0xFF9464E8, 0, SkinArt.CLASSIC_FIRST + 4)
+    };
+
+    static boolean isClassicBird(String id) {
+        return id != null && id.length() == 4 && id.startsWith(CLASSIC_ID) && id.charAt(3) >= '0'
+                && id.charAt(3) <= '4';
+    }
 
     static {
         for (Item item : ITEMS) BY_ID.put(item.id, item);
         BY_ID.put(ONLINE_PASS.id, ONLINE_PASS);
         BY_ID.put(COIN_GIFT.id, COIN_GIFT);
+        for (Item item : CLASSIC_BIRDS) BY_ID.put(item.id, item);
     }
 
     private static final Object[] LISTS = new Object[KINDS.length()];
@@ -38829,7 +40143,7 @@ final class Shop {
 }
 
 final class CustomSkins {
-    static final int EFFECT = 1000, LENGTH = 702, COLORS = 15, CELLS = SkinArt.WIDE * SkinArt.TALL;
+    static final int EFFECT = 1000, LENGTH = 702, COLORS = 15, FREE_SAVES = 3, CELLS = SkinArt.WIDE * SkinArt.TALL;
     static final String ID = "s_custom", KEY = "skinDesign", KEY_DIRTY = "skinDirty";
     private static final List<String> OWNERS = new ArrayList<>();
     private static final Map<String, String> DESIGNS = new HashMap<>();
@@ -39113,6 +40427,7 @@ final class SkinArt {
     static final int WIDE = 17;
     static final int TALL = 12;
     static final int PHASES = 8;
+    static final int CLASSIC_FIRST = 173;
     private static final String[][] FRAMES = {
         {
             "......000000.....",
@@ -39341,7 +40656,12 @@ final class SkinArt {
         {CLAY, 0xFFFF9C84, 0xFFE8604C, 0xFFFFC83C, 0xFF5CB8F0, 0xFF2C84CC, 0xFFFFA02C, 0xFFB83C38},
         {MONKEY, 0xFFFFFFFF, 0xFFC0A080, 0xFFE8D0B0, 0xFFA88868, 0xFF8C6C54, 0xFFD88878, 0xFFF09484},
         {HEAT, 0xFFFFE428, 0xFFF84C18, 0xFF1CC878, 0xFFFFA01C, 0xFFF84C18, 0xFF0C70D0, 0xFF0C3CA8},
-        {CHART, 0xFFF8E8B8, 0xFFE8CC90, 0xFFD8AC68, 0xFFF4DCA4, 0xFFC89858, 0xFFB8743C, 0xFFC8302C}
+        {CHART, 0xFFF8E8B8, 0xFFE8CC90, 0xFFD8AC68, 0xFFF4DCA4, 0xFFC89858, 0xFFB8743C, 0xFFC8302C},
+        {PLAIN, 0xFFFAD78C, 0xFFF8B733, 0xFFE0802C, WHITE, 0xFFFAD78C, 0xFFFC3800, 0},
+        {PLAIN, 0xFF54D1FF, 0xFF4BC1F8, 0xFF40A4D2, WHITE, 0xFFFCD884, 0xFFE46018, 0},
+        {PLAIN, 0xFFFC730F, 0xFFFC3800, 0xFFD32F00, WHITE, SHADE, 0xFFF8B733, 0},
+        {PLAIN, 0xFFB4F070, 0xFF62C83C, 0xFF3C9430, WHITE, 0xFFE0F8B8, 0xFFFC8C1C, 0},
+        {PLAIN, 0xFFC8A4FC, 0xFF9464E8, 0xFF6840B4, WHITE, 0xFFE4D4FC, 0xFFFCA82C, 0}
     };
     static final String[][] HATS = {
         {
@@ -40881,9 +42201,9 @@ final class HatArt {
     private static final String[] AVIATOR = {
         "....ooooo....",
         "..ooKkkkCoo..",
-        ".oKkIkkKKCCo.",
-        ".oKHIHkKooooo",
-        "oCKkIkKoHIHHo",
+        ".oKHIkkKKCCo.",
+        ".oKIHkkKooooo",
+        "oCKkkkKoHIHHo",
         "ozzzzzzoHbwbo",
         "oCKKKKCoGcbSo",
         "oWlWlWlWoGGGo",
@@ -41074,9 +42394,9 @@ final class HatArt {
     }
 
     private static void drawPuff(int x, int y, int size, int color) {
-        for (int j = -size; j <= size; j++) {
+        for (int j = -size; j <= (size == 1 ? 0 : size); j++) {
             for (int i = -size; i <= size; i++) {
-                if (i * i + j * j <= size * size + (size > 1 ? 1 : 0)) setPixelBehind(x + i, y + j, color);
+                if (size == 1 || i * i + j * j <= size * size + (size > 1 ? 1 : 0)) setPixelBehind(x + i, y + j, color);
             }
         }
     }
@@ -41224,12 +42544,11 @@ final class HatArt {
         }
         if (frame % 16 < 5) {
             int tick = frame % 16;
-            setPixel(4, 3, 0xFFFFFFFF);
+            setPixel(3, 2, 0xFFFFFFFF);
             if (tick > 0 && tick < 4) {
                 setPixel(4, 2, 0xFFFFFFFF);
-                setPixel(4, 4, 0xFFFFFFFF);
                 setPixel(3, 3, 0xFFFFFFFF);
-                setPixel(5, 3, 0xFFFFFFFF);
+                setPixel(4, 3, 0xFFFFFFFF);
             }
         }
     }
@@ -42019,7 +43338,8 @@ final class PipeAndGroundArt {
             SPICE_JARS = 122, SPEAKERS = 123, TEA_TIN = 124, WOVEN_BAND = 125, RIVER_LOG = 126, BOWLING_PINS = 127,
             PANCAKES = 128, MAP_SCROLL = 129, CHALK_STICK = 130, RIBBON_CABLE = 131, WOOD_TUB = 132, PAINTED_ROCK = 133,
             BARREL = 134, COASTER = 135, BOOSTER = 136, LIFT_SHAFT = 137, CLAY_ROLL = 138, WATCHTOWER = 139,
-            CHROME_TUBE = 140, ROOTS = 141, HEAT_PIPE = 142;
+            CHROME_TUBE = 140, ROOTS = 141, HEAT_PIPE = 142, SWIRL_ROCK = 143, MOSSY_STONE = 144, IRON_COLUMN = 145,
+            ROPE_MAST = 146, GLASS_TOWER = 147;
     private static final int[][] PIPES = {{PLAIN, 0xFF4A9CF0, 0, 0}, {PLAIN, 0xFFE8504A, 0, 0},
             {PLAIN, 0xFFA068E0, 0, 0}, {PLAIN, 0xFFF584B4, 0, 0}, {PLAIN, 0xFFF59A3C, 0, 0}, {PLAIN, 0xFF4A5078, 0, 0},
             {PLAIN, 0xFFDCE4EE, 0, 0}, {STEEL, 0xFF96A2B4, 0xFFE4ECF6, 0xFF5C6678}, {BRICK, 0xFFC4603C, 0xFFE8C8A8, 0},
@@ -42092,7 +43412,10 @@ final class PipeAndGroundArt {
             {COASTER, 0xFFF0F4FA, 0xFFE83028, 0xFFF8F0E0}, {BOOSTER, 0xFFF4F6FA, 0xFF1C5CA8, 0xFFF06C2C},
             {LIFT_SHAFT, 0xFFB85C44, 0xFF9C4834, 0xFF2C5CA8}, {CLAY_ROLL, 0xFFE8604C, 0xFFFFC83C, 0xFF3C9CE4},
             {WATCHTOWER, 0xFFD0A878, 0xFFB08C60, 0xFF7C5C44}, {CHROME_TUBE, 0xFFA8B8CC, 0xFFFF5C48, 0xFFFFD84C},
-            {ROOTS, 0xFFA05C34, 0xFFB87840, 0xFF6C3420}, {HEAT_PIPE, 0xFFFFA01C, 0xFFF84C18, 0xFF8CE034}};
+            {ROOTS, 0xFFA05C34, 0xFFB87840, 0xFF6C3420}, {HEAT_PIPE, 0xFFFFA01C, 0xFFF84C18, 0xFF8CE034},
+            {SWIRL_ROCK, 0xFFFFB058, 0xFFE8783C, 0xFFB84C28}, {MOSSY_STONE, 0xFFD8C89C, 0xFFB0A480, 0xFF5C6450},
+            {IRON_COLUMN, 0xFF2C7470, 0xFF185054, 0xFFE8B048}, {ROPE_MAST, 0xFFB87444, 0xFF985834, 0xFF6C3C28},
+            {GLASS_TOWER, 0xFF7CBCE4, 0xFF4C88BC, 0xFF244C7C}};
     private static final int SPECKLE = 1, PLANKS = 2, BRICKS = 3, WATER = 4, MAGMA = 5, FLOWERS = 6, STARRY = 7,
             ROAD = 8, RIPPLE = 9, GRID = 10, SPECTRUM = 11, GILDED = 12, ICING = 13, CARPET = 14, RAILS = 15,
             PIANO = 16, POND = 17, PITCH = 18, RINK = 19, GEMS = 20, COMB = 21, MOSAIC = 22, CONVEYOR = 23, DANCE = 24,
@@ -42109,7 +43432,8 @@ final class PipeAndGroundArt {
             TEA_ROWS = 96, STRIPED_EARTH = 97, RIVER_STONES = 98, BOWLING_LANE = 99, GINGHAM = 100, PARCHMENT = 101,
             CHALK_LEDGE = 102, COOLING_FANS = 103, WARM_STONES = 104, ASH_FLOOR = 105, VINE_ROWS = 106,
             BOARD_PATH = 107, LAUNCH_PAD = 108, BASEMENT = 109, CLAY_SLAB = 110, WALL_WALK = 111, PIN_LIGHTS = 112,
-            DEEP_SOIL = 113, COLD_FLOOR = 114;
+            DEEP_SOIL = 113, COLD_FLOOR = 114, SWEPT_SAND = 115, CLEAR_POOL = 116, STATION_FLOOR = 117, SEA_FOAM = 118,
+            ROOF_GARDEN = 119;
     private static final int[][] LANDS = {
         {SPECKLE, 0xFFFFD87A, 0xFFE8923C, 0xFFF5B04A, 0xFF9A4E22, 0xFFA86A3C, 0xFFD8A878, 0xFFC08A5C},
         {SPECKLE, 0xFFFFFFFF, 0xFFDCEEFA, 0xFFF4FBFF, 0xFF8CB4D4, 0xFFA8C8E0, 0xFFD4E6F2, 0xFFFFFFFF},
@@ -42230,7 +43554,12 @@ final class PipeAndGroundArt {
         {WALL_WALK, 0xFFFFF0C8, 0xFFE0BC8C, 0xFFB08C60, 0xFF5C4030, 0xFF8C6848, 0xFFC09868, 0xFFD0A878},
         {PIN_LIGHTS, 0xFFFFFFFF, 0xFF24408C, 0xFF142C64, 0xFF040C1C, 0xFF2C3C5C, 0xFF0C2458, 0xFFFFD84C},
         {DEEP_SOIL, 0xFFD8FF8C, 0xFF7CCC48, 0xFF4C9438, 0xFF3C1C18, 0xFF5C2C20, 0xFF8C5030, 0xFFA8683C},
-        {COLD_FLOOR, 0xFFFFE428, 0xFF8CE034, 0xFF1CC878, 0xFF081C5C, 0xFF0C3CA8, 0xFF0C70D0, 0xFFFFA01C}
+        {COLD_FLOOR, 0xFFFFE428, 0xFF8CE034, 0xFF1CC878, 0xFF081C5C, 0xFF0C3CA8, 0xFF0C70D0, 0xFFFFA01C},
+        {SWEPT_SAND, 0xFFFFF0C0, 0xFFF8B468, 0xFFC8703C, 0xFF8C3C24, 0xFFC46C38, 0xFFE08C48, 0xFFF8B468},
+        {CLEAR_POOL, 0xFFFFFFFF, 0xFF6CECDC, 0xFF2CB8BC, 0xFF0C5C70, 0xFF2C94A0, 0xFF1C9CB0, 0xFF3CC8C8},
+        {STATION_FLOOR, 0xFFFFFFFF, 0xFFFFD04C, 0xFFA86C48, 0xFF5C3830, 0xFF8C5844, 0xFFD8A070, 0xFFB87850},
+        {SEA_FOAM, 0xFFFFFFFF, 0xFF8CDCE8, 0xFF3C8CA8, 0xFF0C2C4C, 0xFF2C6484, 0xFF1C6488, 0xFF2C84A4},
+        {ROOF_GARDEN, 0xFFFFFFFF, 0xFF6C9CC0, 0xFF34587C, 0xFF1C3C64, 0xFF3C6488, 0xFF4C789C, 0xFF6C94B4}
     };
     private static final int FLAT = 0, FADE = 1, STRIPE = 2, WHEEL = 3, GLEAM = 4, TUBE = 5, SPOTTY = 6, MOLTEN = 7,
             COSMOS = 8, FROSTED = 9, FILL = 10, SPLIT = 11, BOARD = 12, SHEEN = 13, RISE = 14, CELLS = 15;
@@ -42262,12 +43591,15 @@ final class PipeAndGroundArt {
 
     static {
         for (int pattern : new int[] {CHROME, AUGER, ICE_CORE, HEAT_SHIELD, SLIDE_TUBE, GROTTO_ROCK, REACTOR,
-                BRASS_PIPE, SPEAKERS, RIBBON_CABLE, LIFT_SHAFT, CHROME_TUBE, ROOTS, HEAT_PIPE}) {
+                BRASS_PIPE, SPEAKERS, RIBBON_CABLE, LIFT_SHAFT, CHROME_TUBE, ROOTS, HEAT_PIPE, MOSSY_STONE, IRON_COLUMN,
+                ROPE_MAST, GLASS_TOWER}) {
             MOVING_PIPES.set(pattern);
         }
         for (int pattern : new int[] {SHALLOWS, URCHINS, SEAWALL, BREEZY, GARDEN_SOIL, PLAY_RUG, SCORCHED, POOL_TILES,
                 GLOW_WATER, BLACK_SAND, COMMAND_DECK, GRATING, STAGE_LIGHTS, RIVER_STONES, COOLING_FANS, WARM_STONES,
-                ASH_FLOOR, LAUNCH_PAD, BASEMENT, PIN_LIGHTS, DEEP_SOIL, COLD_FLOOR}) MOVING_GROUNDS.set(pattern);
+                ASH_FLOOR, LAUNCH_PAD, BASEMENT, PIN_LIGHTS, DEEP_SOIL, COLD_FLOOR, CLEAR_POOL, SEA_FOAM, ROOF_GARDEN}) {
+            MOVING_GROUNDS.set(pattern);
+        }
     }
 
     private static final Bitmap[][] PIPE_CACHE = new Bitmap[PIPES.length][];
@@ -42277,8 +43609,195 @@ final class PipeAndGroundArt {
     private PipeAndGroundArt() {
     }
 
+    private static final int PIPE_JOB = 1, LAND_JOB = 2, DIGIT_JOB = 3;
+    private static final int MOST_WAITING = 96, MOST_MOVING = 20, PAINTERS = 2;
+    private static final LinkedHashMap<Integer, Runnable> WAITING = new LinkedHashMap<>();
+    private static final HashSet<Integer> PAINTING = new HashSet<>();
+    private static final int[] PIPE_SEEN = new int[PIPES.length];
+    private static final int[] LAND_SEEN = new int[LANDS.length];
+    private static int seenAt, painters, aheadJob, aheadNext;
+    private static int keptPipe = -1, keptLand = -1;
+
     static void forgetAnimations() {
         for (Bitmap[][] cache : new Bitmap[][][] {PIPE_CACHE, LAND_CACHE}) Arrays.fill(cache, null);
+    }
+
+    static void keepWorn(int pipe, int land) {
+        keptPipe = pipe;
+        keptLand = land;
+    }
+
+    static void forgetShop() {
+        synchronized (WAITING) {
+            WAITING.clear();
+            aheadJob = 0;
+        }
+        for (int i = 0; i < PIPE_CACHE.length; i++) {
+            if (i != keptPipe) PIPE_CACHE[i] = null;
+        }
+        for (int i = 0; i < LAND_CACHE.length; i++) {
+            if (i != keptLand) LAND_CACHE[i] = null;
+        }
+    }
+
+    static void paintAhead(int kind) {
+        synchronized (WAITING) {
+            aheadJob = kind == Shop.PIPE ? PIPE_JOB : kind == Shop.LAND ? LAND_JOB : 0;
+            aheadNext = 0;
+            if (aheadJob != 0) wakePainters();
+        }
+    }
+
+    private static void requestPaint(int key, Runnable work) {
+        synchronized (WAITING) {
+            if (PAINTING.contains(key)) return;
+            WAITING.remove(key);
+            WAITING.put(key, work);
+            if (WAITING.size() > MOST_WAITING) WAITING.remove(WAITING.keySet().iterator().next());
+            wakePainters();
+        }
+    }
+
+    private static void wakePainters() {
+        WAITING.notifyAll();
+        while (painters < PAINTERS) {
+            painters++;
+            var painter = new Thread(PipeAndGroundArt::runPainter, "Pipes and grounds");
+            painter.setPriority(Thread.NORM_PRIORITY - 1);
+            painter.start();
+        }
+    }
+
+    private static void runPainter() {
+        while (true) {
+            int key = 0;
+            Runnable work = null;
+            synchronized (WAITING) {
+                if (WAITING.isEmpty() && !hasMoreAhead()) {
+                    try {
+                        WAITING.wait(3000L);
+                    } catch (InterruptedException ignored) {
+                    }
+                }
+                if (!WAITING.isEmpty()) {
+                    for (int waiting : WAITING.keySet()) key = waiting;
+                    work = WAITING.remove(key);
+                } else if (hasMoreAhead()) {
+                    int style = aheadNext++;
+                    boolean pipe = aheadJob == PIPE_JOB;
+                    key = jobKey(aheadJob, style, false, 0);
+                    if ((pipe ? PIPE_CACHE : LAND_CACHE)[style] != null || PAINTING.contains(key)) continue;
+                    work = pipe ? () -> pipeArt(style, false, 0) : () -> groundArt(style, 0);
+                } else {
+                    painters--;
+                    return;
+                }
+                PAINTING.add(key);
+            }
+            try {
+                work.run();
+                dropOldMoves(PIPE_CACHE, PIPE_SEEN, keptPipe);
+                dropOldMoves(LAND_CACHE, LAND_SEEN, keptLand);
+            } catch (OutOfMemoryError | RuntimeException ignored) {
+            }
+            synchronized (WAITING) {
+                PAINTING.remove(key);
+            }
+        }
+    }
+
+    private static boolean hasMoreAhead() {
+        return aheadJob == PIPE_JOB && aheadNext < PIPES.length || aheadJob == LAND_JOB && aheadNext < LANDS.length;
+    }
+
+    private static int jobKey(int job, int style, boolean down, int phase) {
+        return ((job * 1000 + style) * 2 + (down ? 1 : 0)) * 100 + phase;
+    }
+
+    private static synchronized void dropOldMoves(Bitmap[][] cache, int[] seen, int kept) {
+        int moving = 0, oldest = -1;
+        for (int i = 0; i < cache.length; i++) {
+            Bitmap[] pages = cache[i];
+            if (pages == null || i == kept || pagesIn(pages) < 3) continue;
+            moving++;
+            if (oldest < 0 || seen[i] < seen[oldest]) oldest = i;
+        }
+        if (moving <= MOST_MOVING) return;
+        Bitmap[] pages = cache[oldest], first = new Bitmap[pages.length];
+        for (int i = 0; i < pages.length; i++) {
+            if (pages[i] == null) continue;
+            first[i] = pages[i];
+            break;
+        }
+        cache[oldest] = first;
+    }
+
+    private static int pagesIn(Bitmap[] pages) {
+        int count = 0;
+        for (Bitmap page : pages) {
+            if (page != null) count++;
+        }
+        return count;
+    }
+
+    static Bitmap pipeIfReady(int style, boolean down, int phase, boolean moving) {
+        if (style < 0 || style >= PIPES.length) return null;
+        PIPE_SEEN[style] = ++seenAt;
+        Bitmap[] made = PIPE_CACHE[style];
+        Bitmap found = null;
+        for (int back = 0; back < PHASES && made != null && found == null; back++) {
+            found = made[(phase - back + PHASES) % PHASES * 2 + (down ? 1 : 0)];
+            if (back == 0 && found != null) return found;
+        }
+        if (moving || found == null) {
+            requestPaint(jobKey(PIPE_JOB, style, down, phase), () -> pipeArt(style, down, phase));
+        }
+        return found;
+    }
+
+    static Bitmap groundIfReady(int style, int phase, boolean moving) {
+        if (style < 0 || style >= LANDS.length) return null;
+        LAND_SEEN[style] = ++seenAt;
+        Bitmap[] made = LAND_CACHE[style];
+        Bitmap found = null;
+        for (int back = 0; back < PHASES && made != null && found == null; back++) {
+            found = made[(phase - back + PHASES) % PHASES];
+            if (back == 0 && found != null) return found;
+        }
+        if (moving || found == null) {
+            requestPaint(jobKey(LAND_JOB, style, false, phase), () -> groundArt(style, phase));
+        }
+        return found;
+    }
+
+    static Bitmap digitIfReady(int style, int digit, int phase, Bitmap source, boolean moving) {
+        if (style < 0 || style >= DIGITS.length || source == null) return null;
+        Bitmap[] made = DIGIT_CACHE[style];
+        Bitmap found = null;
+        for (int back = 0; back < PHASES && made != null && found == null; back++) {
+            found = made[(phase - back + PHASES) % PHASES * 10 + digit];
+            if (back == 0 && found != null) return found;
+        }
+        if (moving || found == null) {
+            requestPaint(jobKey(DIGIT_JOB, style, false, phase * 10 + digit),
+                    () -> digitArt(style, digit, phase, source));
+        }
+        return found;
+    }
+
+    static Bitmap pipeNow(int style, boolean down, int phase) {
+        Bitmap ready = pipeIfReady(style, down, phase, true);
+        return ready == null ? pipeArt(style, down, phase) : ready;
+    }
+
+    static Bitmap groundNow(int style, int phase) {
+        Bitmap ready = groundIfReady(style, phase, true);
+        return ready == null ? groundArt(style, phase) : ready;
+    }
+
+    static Bitmap digitNow(int style, int digit, int phase, Bitmap source) {
+        Bitmap ready = digitIfReady(style, digit, phase, source, true);
+        return ready == null ? digitArt(style, digit, phase, source) : ready;
     }
 
     static int pipeCount() {
@@ -44605,6 +46124,89 @@ final class PipeAndGroundArt {
         int color = a;
         double turn = phase * Math.PI / 4.0;
         switch (pattern) {
+            case SWIRL_ROCK: {
+                double flow = y * 0.17 + 1.5 * Math.sin(x * 0.24 + y * 0.05) + 0.9 * Math.sin(y * 0.11 + 2);
+                double band = flow - Math.floor(flow);
+                if (lip) {
+                    return y == 0 || y == 11 ? 0xFF8C3020
+                            : band < 0.3 ? 0xFFFFE4A8
+                            : band < 0.7 ? 0xFFFFC070
+                            : 0xFFF09448;
+                }
+                return band < 0.14 ? 0xFFFFE0A0 : band < 0.42 ? a : band < 0.7 ? b : band < 0.88 ? c : 0xFF8C3020;
+            }
+            case MOSSY_STONE: {
+                if (lip) {
+                    return SkinArt.noise(x / 2, y / 3, 2451) < 40 ? 0xFF98F070
+                            : y > 8 + SkinArt.noise(x, 1, 2452) % 3 ? 0xFF2C8840
+                            : 0xFF5CC84C;
+                }
+                int moss = 5 + SkinArt.noise(x / 2, 3, 2453) % 13;
+                if (v < moss) {
+                    return v == moss - 1 ? 0xFF2C8840 : SkinArt.noise(x, v, 2454) < 40 ? 0xFF8CE868 : 0xFF4CB848;
+                }
+                int fall = Math.floorMod(v - phase * 8 + x % 3 * 9, 64);
+                if (x > 15 && x < 19) return fall < 26 ? 0xFFFFFFFF : x == 17 ? 0xFF7CE0F0 : 0xFFB0F4F8;
+                int row = v / 17;
+                int shift = row % 2 * 9;
+                int tone = SkinArt.noise((x + shift) / 13, row, 2455);
+                if (v % 17 == 0 || (x + shift) % 13 == 0) return c;
+                if (SkinArt.noise(x / 3, v / 3, 2456) < 9) return 0xFF6CC85C;
+                return tone < 35 ? b : tone < 75 ? a : 0xFFF0E4BC;
+            }
+            case IRON_COLUMN: {
+                if (lip) {
+                    return y == 0 || y == 11 ? 0xFFFFE8A8
+                            : y > 3 && y < 8 ? (x + 1) % 6 < 3 ? 0xFFFFE8A8 : 0xFFB07C2C
+                            : c;
+                }
+                int u = v % 64;
+                if (u < 6) return u == 0 ? 0xFFFFF0C0 : u == 5 ? 0xFF8C5C20 : x % 6 == 2 ? 0xFF8C5C20 : c;
+                if (u > 24 && u < 45) {
+                    double far = Math.hypot(x - 12.5, u - 34.5);
+                    if (far < 9.6) {
+                        double hand = phase * Math.PI / 4.0;
+                        double along = (x - 12.5) * Math.sin(hand) - (u - 34.5) * Math.cos(hand);
+                        double off = (x - 12.5) * Math.cos(hand) + (u - 34.5) * Math.sin(hand);
+                        return far > 8 ? c
+                                : along > 0 && along < 6 && Math.abs(off) < 0.8 ? 0xFFD8402C
+                                : far < 1.4 ? 0xFF28343C
+                                : far > 6 && Math.cos(Math.atan2(u - 34.5, x - 12.5) * 12) > 0.75 ? 0xFF28343C
+                                : 0xFFFFF8E0;
+                    }
+                }
+                return x % 5 == 0 ? 0xFF0C3438
+                        : x % 5 == 1 ? 0xFF6CB8A8
+                        : (u == 12 || u == 56) && x % 5 == 3 ? 0xFFFFE8A8
+                        : x % 5 == 2 ? a
+                        : b;
+            }
+            case ROPE_MAST: {
+                if (lip) return y < 2 || y > 9 ? 0xFFFFF0C0 : (x + y * 2) % 9 < 5 ? 0xFFE8B048 : 0xFFB87C2C;
+                int coil = Math.floorMod(v + x / 2, 46);
+                if (coil < 15) return coil % 5 == 0 ? 0xFF8C6440 : (x + coil * 2) % 6 < 3 ? 0xFFF8E4B4 : 0xFFD8B47C;
+                if (coil == 15 || coil == 45) return 0xFF2C1C1C;
+                int light = Math.floorMod(v * 2 + x - phase * 16, 128);
+                int grain = SkinArt.noise(x / 2, v / 11, 2457);
+                return light < 7 ? 0xFFFFE8B0 : grain < 20 ? c : grain < 55 ? b : a;
+            }
+            case GLASS_TOWER: {
+                if (lip) {
+                    return y == 0 ? 0xFFFFFFFF
+                            : y < 4 ? 0xFFFFE090
+                            : y == 4 || y == 11 ? 0xFF1C3C64
+                            : (x + 1) % 5 < 3 ? unlit(0xFFFFE8A8)
+                            : 0xFF2C5884;
+                }
+                int floor = v % 9;
+                int pane = x % 6;
+                int glint = Math.floorMod(v + x * 2 - phase * 18, 144);
+                if (floor == 0) return 0xFFD8ECF8;
+                if (floor == 8 || pane == 0) return c;
+                if (SkinArt.noise(x / 6, v / 9, 2458) < 20) return unlit(floor < 4 ? 0xFFFFF4C8 : 0xFFFFD878);
+                if (glint < 9) return 0xFFFFFFFF;
+                return glint < 14 ? 0xFFC8ECFC : floor < 3 ? a : b;
+            }
             case SILVER_POST: {
                 if (lip) {
                     return y == 2 || y == 9 ? 0xFFFFFFFF : y == 3 || y == 10 ? c : x % 4 == 1 && y > 4 && y < 8 ? c : a;
@@ -45021,6 +46623,18 @@ final class PipeAndGroundArt {
         int deep = y - 2;
         double turn = phase * Math.PI / 4.0;
         switch (pattern) {
+            case SWEPT_SAND:
+                return Math.sin(x * Math.PI / 14.0) * 1.8 + 2 > deep ? 0xFFFFF0C0 : deep > 5 ? dark : light;
+            case CLEAR_POOL:
+                return Math.sin(x * Math.PI / 12.0 + turn) + Math.sin(x * Math.PI / 7.0 - turn) > deep * 0.7 - 1.2
+                        ? 0xFFFFFFFF
+                        : light;
+            case STATION_FLOOR: return deep < 1 ? 0xFFFFFFFF : deep < 5 ? x % 14 < 1 ? 0xFFB88C2C : 0xFFFFD04C : dark;
+            case SEA_FOAM:
+                return Math.sin(x * Math.PI / 21.0 + turn) * 1.6 + Math.sin(x * Math.PI / 6.0 - turn) + 3.4 > deep
+                        ? 0xFFFFFFFF
+                        : light;
+            case ROOF_GARDEN: return deep < 2 ? 0xFFFFE8B0 : deep < 4 ? light : x % 24 < 2 ? 0xFFFFE8B0 : dark;
             case OLD_STREET: return x % 21 == 0 ? dark : deep < 4 ? light : dark;
             case COMMAND_DECK:
                 return deep == 2 || deep == 3 ? Math.floorMod(x - phase * 7, 56) < 8 ? 0xFFFFE0D8 : 0xFFFF3826
@@ -45080,6 +46694,77 @@ final class PipeAndGroundArt {
         int pattern = style[0], dirt = style[6], accent = style[7];
         double turn = phase * Math.PI / 4.0;
         switch (pattern) {
+            case SWEPT_SAND: {
+                double wave = Math.sin(x * Math.PI / 21.0 + deep * 0.5
+                                + 1.2 * Math.sin(x * Math.PI / 42.0 + deep * 0.06));
+                int color = wave > 0.75 ? 0xFFFFE8B0 : wave > 0.2 ? accent : wave > -0.6 ? dirt : 0xFFB8602C;
+                int spot = SkinArt.noise(x / 5, deep / 4, 2461);
+                if (spot < 3 && x % 5 > 0 && x % 5 < 4) return deep % 4 == 0 ? 0xFFFFF0D0 : 0xFF8C4024;
+                return color;
+            }
+            case CLEAR_POOL: {
+                double net = Math.sin(x * Math.PI / 14.0 + 1.6 * Math.sin(deep * 0.21 + turn))
+                        + Math.sin(deep * 0.34 + 1.4 * Math.sin(x * Math.PI / 21.0 - turn));
+                if (deep > 38 + 5 * Math.sin(x * Math.PI / 28.0)) {
+                    return SkinArt.noise(x / 4, deep / 3, 2462) < 40 ? 0xFF5C9484 : 0xFF3C7470;
+                }
+                int u = wrap(x + phase * 21, 168) % 56, v = deep - 20;
+                if (u > 9 && u < 18 && Math.abs(v) < 3 - Math.abs(u - 13) / 2) {
+                    return u > 15 && v == 0 ? 0xFF1C2C3C : 0xFFFF9C3C;
+                }
+                if (u > 5 && u < 10 && Math.abs(v) <= 10 - u && Math.abs(v) < 3) return 0xFFE8702C;
+                return Math.abs(net) < 0.13 ? 0xFFF0FFF4
+                        : Math.abs(net) < 0.32 ? 0xFF9CF8E8
+                        : deep < 16 ? accent
+                        : dirt;
+            }
+            case STATION_FLOOR: {
+                int u = x % 28, v = deep % 28;
+                double far = Math.abs(u - 14) + Math.abs(v - 14);
+                if (u == 0 || v == 0) return 0xFF8C5C44;
+                int sheen = Math.floorMod(x + deep * 2, 84);
+                int color = far < 5 ? 0xFFC8402C
+                        : far < 7 ? 0xFFFFE8B8
+                        : far < 13 ? accent
+                        : far < 14.5 ? 0xFFFFE8B8
+                        : dirt;
+                return sheen < 7 ? SkinArt.mixColors(color, 0xFFFFFFFF, 0.4f)
+                        : sheen < 10 ? SkinArt.mixColors(color, 0xFFFFFFFF, 0.2f)
+                        : color;
+            }
+            case SEA_FOAM: {
+                double swell = Math.sin(x * Math.PI / 28.0 + deep * 0.22 + turn)
+                        + 0.7 * Math.sin(x * Math.PI / 12.0 - deep * 0.3 - turn);
+                float down = Math.min(1f, deep / 50f);
+                double crest = Math.abs(swell - 0.7);
+                int color = crest < 0.09 ? 0xFFFFFFFF
+                        : crest < 0.22 ? 0xFF9CE4EC
+                        : swell > 0.7 ? 0xFF48A8BC
+                        : swell > -0.3 ? accent
+                        : dirt;
+                if (SkinArt.noise((x + phase) / 2, deep / 2, 2463) < 3) color = 0xFFFFECB0;
+                return SkinArt.mixColors(color, 0xFF0C2C4C,
+                        (float) Math.floor(down * 6 + ((x + deep & 1) == 0 ? 0.5 : 0)) / 11f);
+            }
+            case ROOF_GARDEN: {
+                int u = x % 56, v = deep % 28;
+                if (v == 0 || u == 0) return 0xFF1C3C64;
+                if (u > 5 && u < 27 && v > 5 && v < 23) {
+                    if (u == 6 || u == 26 || v == 6 || v == 22) return 0xFFE8B878;
+                    int leaf = SkinArt.noise(x / 2, deep / 2, 2464);
+                    return leaf < 9 ? 0xFFFFE05C : leaf < 14 ? 0xFFFF7C5C : leaf < 50 ? 0xFF7CD05C : 0xFF3C9C54;
+                }
+                if (u > 33 && u < 51 && v > 7 && v < 21) {
+                    double blade = Math.hypot(u - 42, v - 14);
+                    if (blade < 6) {
+                        return blade < 1.6 ? 0xFFFFE8B0
+                                : Math.sin(Math.atan2(v - 14, u - 42) * 3 + turn / 2 * 1.5) > 0.2 ? 0xFFA8D0E8
+                                : 0xFF1C3C64;
+                    }
+                    return u == 34 || u == 50 || v == 8 || v == 20 ? 0xFFC8E4F4 : 0xFF5C88AC;
+                }
+                return (x + deep) % 14 == 0 ? accent : dirt;
+            }
             case OLD_STREET: {
                 int row = deep / 7;
                 int u = wrap(x + row % 2 * 6, 12);
@@ -47144,6 +48829,42 @@ final class Sky {
                 .noClouds()
                 .filledWith(SkyLife.HEAT_SPECKS, 0xFFFFA01C, 0xFF8CE034)
                 .matches("p_heatpipe", "l_coldfloor");
+        sky(SkyArt.SLOT_CANYON).lightFrom(80, 26)
+                .brightRays(2.6f)
+                .animated(8, 6)
+                .noWeather()
+                .noClouds()
+                .filledWith(SkyLife.GOLD_DUST, 0xFFFFF4C0, 0xFFFFC860)
+                .matches("p_swirl", "l_sweptsand");
+        sky(SkyArt.SKY_POOL).lightFrom(72, 16)
+                .brightRays(2.8f)
+                .animated(8, 6)
+                .noWeather()
+                .noClouds()
+                .filledWith(SkyLife.SEED_FLUFF, 0xFFFFFFFF, 0xFFC8FFD0)
+                .matches("p_mossy", "l_clearpool");
+        sky(SkyArt.GRAND_STATION)
+                .lightFrom(72, 34)
+                .brightRays(2.8f)
+                .lampLit(0.15f)
+                .animated(8, 5)
+                .noWeather()
+                .noClouds()
+                .filledWith(SkyLife.PIGEONS, 0xFFF4F0E8, 0xFF8C98A4)
+                .matches("p_column", "l_station");
+        sky(SkyArt.STORM_BREAK).drawsSun(72, 104)
+                .brightRays(1.9f)
+                .animated(8, 6)
+                .noClouds()
+                .filledWith(SkyLife.SEA_SPRAY, 0xFFFFFFFF, 0xFFFFECB0)
+                .matches("p_rigging", "l_seafoam");
+        sky(SkyArt.TOWERS_AT_DAWN)
+                .drawsSun(72, 118)
+                .brightRays(1.8f)
+                .animated(8, 5)
+                .fewClouds()
+                .filledWith(SkyLife.GLIDERS, 0xFFFFFFFF, 0xFF5C94C4)
+                .matches("p_glasstower", "l_roofgarden");
         sky(SkyArt.SLEEPING_GIANT)
                 .drawsSun(30, 44)
                 .animated(8, 2)
@@ -47184,7 +48905,7 @@ final class Sky {
 
     float sunX, sunY;
     boolean colorless, drawsSun, needsDisc, noWeather, noSnow, noClouds, fewClouds;
-    float cloudBrightness, softness = 1f, nightShare = 1f;
+    float cloudBrightness, softness = 1f, rayPower = 1f, nightShare = 1f;
     int phases = 1;
     int life, lifeColor, lifeSecondColor, ownWeather;
     String pipeId, groundId;
@@ -47254,6 +48975,11 @@ final class Sky {
         return this;
     }
 
+    private Sky brightRays(float power) {
+        rayPower = power;
+        return this;
+    }
+
     private Sky noWeather() {
         noWeather = true;
         return this;
@@ -47302,7 +49028,8 @@ final class SkyLife {
             POLLEN = 17, FIREFLIES = 18, DRONES = 19, FILM_DUST = 20, SIGNALS = 21, DRIPS = 22, CURLS = 23, SPICES = 24,
             STREAMERS = 25, TEA_LEAVES = 26, WOOL = 27, DROPS = 28, PINS = 29, CEREAL = 30, INK_GULLS = 31,
             CHALK_DUST = 32, BITS = 33, BIG_FLAKES = 34, FIRE_FLECKS = 35, VINE_LEAVES = 36, BALLOONS = 37,
-            ICE_CHIPS = 38, NOTES = 39, CLAY_BITS = 40, SWALLOWS = 41, RINGS = 42, CRUMBS = 43, HEAT_SPECKS = 44;
+            ICE_CHIPS = 38, NOTES = 39, CLAY_BITS = 40, SWALLOWS = 41, RINGS = 42, CRUMBS = 43, HEAT_SPECKS = 44,
+            GOLD_DUST = 45, SEED_FLUFF = 46, PIGEONS = 47, SEA_SPRAY = 48, GLIDERS = 49;
 
     private static final int CELL = 13, FRAMES = 4, SOFT_CELL = 24;
     private static final int GLOWS = 1, TWINKLES = 2, TURNS = 4, SOFT = 8;
@@ -47337,18 +49064,21 @@ final class SkyLife {
             {30, 12, 34f, -30f, 3f, 1.8f, 1.2f, 6f, 0.9f, TWINKLES}, {12, 5, -12f, -14f, 9f, 1.2f, 1.4f, 1f, 0.9f, 0},
             {14, 6, 12f, -12f, 6f, 0.8f, 1.5f, 0f, 1f, 0}, {12, 4, 0f, -44f, 16f, 1.3f, 1.35f, 5f, 1f, 0},
             {14, 6, -6f, -14f, 7f, 1.4f, 1.4f, 6f, 0.95f, GLOWS}, {34, 14, 34f, -2f, 2f, 1.2f, 1.25f, 0f, 1f, 0},
-            {24, 10, -18f, -6f, 6f, 1.1f, 1.4f, 3f, 0.8f, TWINKLES}};
+            {24, 10, -18f, -6f, 6f, 1.1f, 1.4f, 3f, 0.8f, TWINKLES},
+            {46, 18, 7f, -5f, 9f, 0.7f, 1.2f, 0f, 0.95f, GLOWS | TWINKLES},
+            {24, 10, 11f, -9f, 14f, 0.8f, 1.35f, 0f, 0.95f, 0}, {10, 4, -6f, -34f, 10f, 1f, 1.4f, 6f, 1f, 0},
+            {38, 16, -26f, -30f, 9f, 2.2f, 1.25f, 0f, 0.95f, TWINKLES}, {8, 3, -5f, -30f, 12f, 0.6f, 1.5f, 0f, 1f, 0}};
 
     private static final String[][] SHAPES = {
         {},
-        {"a", "aa/ab", "..a../.aba./abbba/.aba./..a..", "aa/ab"},
+        {"a", "aa/ab", "aaa/aba/aaa", "aa/ab"},
         {"aaaabb", "aaabb", "aaaaaabbb", "aabb"},
-        {"ab/ba", "aa./aab/.bb", ".aa./abba/abba/.aa.", "aa./aab/.bb"},
+        {"ab/ba", "aa./aab/.bb", "aab./abba/abba/.baa", "aa./aab/.bb"},
         {"aa/ab", "aa", ".a/ab/b.", "a./.b"},
         {"a.a.a/.aaa./aabaa/..b../..b../..b../..c.."},
         {"..a../.aab./aaabb/.abb./..c..", ".aa../aaab./.abbc/..b..", "aabb./.aabb/...c.", "..aa./.aab./aabb./.c..."},
         {".aa./aaab/.abb", "aab./.abb", ".a../aab./.ab.", "aabb/.ab."},
-        {"a", "bbb/bab/bbb", "...b.../..bab../.baaab./baaaaab/.baaab./..bab../...b...", "bbb/bab/bbb"},
+        {"a", "bb/ba", ".bbb./baaab/baaab/baaab/.bbb.", "bb/ba"},
         {"a"},
         {
             "aa.aa/aacaa/aacaa/.aca./.b.b.",
@@ -47369,7 +49099,7 @@ final class SkyLife {
             "...........bb/.........bbb./.......bbbb../.....abbb..../...aaab....../.aaaa......../wwaa........./www........../ww..........."
         },
         {"a", "ab", "aa/ab", "ab"},
-        {"bbb/bab/bbb", "bbb/bwb/bbb", "..b../.bab./bawab/.bab./..b..", "bbb/bwb/bbb"},
+        {"bbb/bab/bbb", "bbb/bwb/bbb", "bbbb/baab/baab/bbbb", "bbb/bwb/bbb"},
         {
             "ccccc.ccccc/..a.....a../.aaaaaaaaa./..aawbaaa../...aaaaa.../....a.a....",
             ".ccc...ccc./..a.....a../.aaaaaaaaa./..aabbaaa../...aaaaa.../....a.a....",
@@ -47407,7 +49137,17 @@ final class SkyLife {
                 "a.aaaaa../.aaa..a../...a...../....a....", "a.aaaaaaa/.aaa....."},
         {"a", ".a./a.a/.a.", ".aaa./a...a/a...a/a...a/.aaa.", ".a.b./a...a/...../b...b/.a.b."},
         {"aa/ab", "ab", "a", ".a/ab"},
-        {"aa/aa", "ab/ba", "b", "bb/bb"}
+        {"aa/aa", "ab/ba", "b", "bb/bb"},
+        {"a", ".a/a.", "aa/ab", "b"},
+        {"a.a/aaa/.b.", "aaa/a.a/.b.", "a/b"},
+        {
+            "..a...../.aab..../aabbaaa./..aaaabb",
+            "......../aaa...../.abbaaa./..aaaabb",
+            "......../..aaaaa./.abbaabb/aab.....",
+            "......../aaa...../.abbaaa./..aaaabb"
+        },
+        {"a", ".a/ab", "ab/b.", "a/a"},
+        {"aaaaaaaaa/.a.....b./...bbb...", "aaaaaaaaa/..a....b./...bbb..."}
     };
 
     private int kind, color, secondColor;
@@ -47745,7 +49485,12 @@ final class SkyArt {
     static final int PINBALL_TABLE = 142;
     static final int ANT_COLONY = 143;
     static final int THERMAL_VIEW = 144;
-    static final int COUNT = 145;
+    static final int SLOT_CANYON = 145;
+    static final int SKY_POOL = 146;
+    static final int GRAND_STATION = 147;
+    static final int STORM_BREAK = 148;
+    static final int TOWERS_AT_DAWN = 149;
+    static final int COUNT = 150;
     private static final Bitmap[][] STRIPS = new Bitmap[COUNT][];
     private static final Bitmap[][] FAR = new Bitmap[COUNT][];
     private static final Bitmap[] NEAR = new Bitmap[COUNT];
@@ -47753,7 +49498,8 @@ final class SkyArt {
     private static int[] pixels;
     private static int[][] layers;
     private static int currentLayer;
-    private static final int SHOP_KEEPS = 18;
+    private static final int SHOP_PAGES = 150, MOST_ASKED = 40;
+    private static final int JOB_KINDS = 1_000_000 * PHASES;
     private static final int[] SEEN = new int[COUNT];
     private static final ArrayList<Integer> ASKED = new ArrayList<>();
     private static Thread worker;
@@ -47781,6 +49527,7 @@ final class SkyArt {
     private static void requestInBackground(int job) {
         synchronized (ASKED) {
             if (ASKED.contains(job)) return;
+            if (ASKED.size() >= MOST_ASKED) ASKED.remove(0);
             ASKED.add(job);
             if (worker != null) {
                 ASKED.notifyAll();
@@ -47806,16 +49553,18 @@ final class SkyArt {
                         return;
                     }
                 }
-                job = ASKED.get(0);
+                job = ASKED.get(ASKED.size() - 1);
             }
             try {
-                int style = job % 1000 / PHASES, phase = job % PHASES;
-                if (job >= 3000) {
+                int kind = job / JOB_KINDS;
+                int style = job % JOB_KINDS / PHASES;
+                int phase = job % PHASES;
+                if (kind == 3) {
                     cyclePage(style, phase, CYCLE_SKY);
                     cyclePage(style, phase, CYCLE_LAND);
-                } else if (job < 1000) {
+                } else if (kind == 0) {
                     farLayer(style, phase);
-                } else if (job < 2000) {
+                } else if (kind == 1) {
                     nearLayer(style);
                 } else {
                     horizonStrip(style, phase);
@@ -47834,13 +49583,7 @@ final class SkyArt {
         Bitmap[] pages = FAR[style];
         if (pages == null || pages[phase] == null) requestInBackground(style * PHASES + phase);
         if (pages == null) {
-            int kept = 0, oldest = -1;
-            for (int i = 0; i < COUNT; i++) {
-                if (FAR[i] == null) continue;
-                kept++;
-                if (oldest < 0 || SEEN[i] < SEEN[oldest]) oldest = i;
-            }
-            if (kept > SHOP_KEEPS) release(oldest);
+            makeRoom();
             return null;
         }
         for (int back = 0; back < PHASES; back++) {
@@ -47850,9 +49593,43 @@ final class SkyArt {
         return null;
     }
 
+    private static void makeRoom() {
+        int kept = 0, oldest = -1;
+        for (int i = 0; i < COUNT; i++) {
+            Bitmap[] pages = FAR[i];
+            if (pages == null) continue;
+            if (NEAR[i] != null) kept++;
+            for (Bitmap page : pages) {
+                if (page != null) kept++;
+            }
+            if (oldest < 0 || SEEN[i] < SEEN[oldest]) oldest = i;
+        }
+        if (kept > SHOP_PAGES) release(oldest);
+    }
+
+    static Bitmap farOnShelf(int style, int phase, boolean moving) {
+        if (style < 0 || style >= COUNT) return null;
+        Bitmap[] pages = FAR[style];
+        if (pages != null && !moving) {
+            for (int back = 0; back < PHASES; back++) {
+                Bitmap page = pages[(phase - back + PHASES) % PHASES];
+                if (page == null) continue;
+                SEEN[style] = ++seenAt;
+                return page;
+            }
+        }
+        return farIfReady(style, phase);
+    }
+
+    static void warmShelf(int style) {
+        if (style < 0 || style >= COUNT || FAR[style] != null) return;
+        farIfReady(style, 0);
+        nearIfReady(style);
+    }
+
     static Bitmap nearIfReady(int style) {
         if (style < 0 || style >= COUNT) return null;
-        if (!NEAR_DONE[style]) requestInBackground(1000 + style * PHASES);
+        if (!NEAR_DONE[style]) requestInBackground(JOB_KINDS + style * PHASES);
         return NEAR[style];
     }
 
@@ -47860,7 +49637,7 @@ final class SkyArt {
         if (style < 0 || style >= COUNT) return null;
         int phase = phaseAt(style, time);
         Bitmap[] cuts = STRIPS[style];
-        if (cuts == null || cuts[phase] == null) requestInBackground(2000 + style * PHASES + phase);
+        if (cuts == null || cuts[phase] == null) requestInBackground(2 * JOB_KINDS + style * PHASES + phase);
         if (cuts == null) return null;
         for (int back = 0; back < PHASES; back++) {
             Bitmap cut = cuts[(phase - back + PHASES) % PHASES];
@@ -50322,7 +52099,7 @@ final class SkyArt {
 
     static void prepareCycle(int style, int phase) {
         if (cycleStyle == style && CYCLE_PAGES[phase * 2 + 1] != null) return;
-        requestInBackground(3000 + style * PHASES + phase);
+        requestInBackground(3 * JOB_KINDS + style * PHASES + phase);
     }
 
     private static void paintMountainSunset(int phase) {
@@ -58237,6 +60014,582 @@ final class SkyArt {
         fillBox(0, 201, WIDE, TALL - 201, 0xFF0C70D0);
     }
 
+    private static void drawSunFan(int x, int y, int reach, double from, double to, int count, int color,
+            float strength, int seed) {
+        if (layers != null) return;
+        for (int k = 0; k < count; k++) {
+            double aim = from + (to - from) * (k + 0.5) / count + (SkinArt.noise(k, 1, seed) - 50) * 0.0011;
+            double spread = 0.045 + SkinArt.noise(k, 2, seed) * 0.0009;
+            drawBeamOfLight(x, y, aim, reach * (76 + SkinArt.noise(k, 3, seed) % 25) / 100, spread, color,
+                    strength * (0.6f + SkinArt.noise(k, 4, seed) * 0.004f));
+        }
+    }
+
+    private static double slotBend(double y, double turn) {
+        return 13 * Math.sin(y * 0.034 + turn) + 6 * Math.sin(y * 0.083 + turn * 1.7);
+    }
+
+    private static void drawSlotWall(double open, double grow, double turn, int seed, int[] tones, int top) {
+        for (int y = top; y < TALL; y++) {
+            double middle = 72 + slotBend(y, turn);
+            double half = open + grow * (y - top) / 180.0 + 4 * Math.sin(y * 0.061 + turn * 3)
+                    + 2 * Math.sin(y * 0.17 + seed);
+            for (int x = 0; x < WIDE; x++) {
+                double away = Math.abs(x - middle) - half;
+                if (away < 0) continue;
+                double side = x < middle ? -1 : 1;
+                double near = Math.min(1, (72 - Math.abs(x - 72)) / 26.0);
+                double deep = away * near + 30 * (1 - near);
+                double flow = y * 0.15 + side * away * 0.12 * near
+                        + 2.6 * Math.sin((Math.abs(x - 72) - y * 0.7) * Math.PI / 36.0 + turn)
+                        + 1.3 * Math.sin(y * 0.09 + deep * 0.13 + seed);
+                double band = flow - Math.floor(flow);
+                double tone = Math.min(1, deep / 34.0) * 3.2 + (band < 0.16 ? -0.9 : band > 0.74 ? 0.8 : 0)
+                        + Math.sin(flow * 0.7) * 0.6 + (y - top) / 160.0;
+                int at = (int) Math.floor(tone + ((x + y & 1) == 0 ? 0.3 : -0.1));
+                int color = tones[Math.max(0, Math.min(tones.length - 1, at + 1))];
+                if (away < 1.6) color = tones[0];
+                setPixel(x, y, color);
+            }
+        }
+    }
+
+    private static void paintSlotCanyon(int phase) {
+        fillSky(0xFF5CB4EC, 0xFFFFE6A8, 0xFFFFC870, 0xFFFFA850, 0xFFF08038);
+        useLayer(1);
+        drawDisc(80, 26, 9, 0xFFFFFBE0);
+        glow(80, 26, 54, 0xFFFFF4C0, 0.95f);
+        useLayer(2);
+        int[] far = {0xFFFFF0B0, 0xFFFFD884, 0xFFFFBC5C, 0xFFF89C44, 0xFFE87C34, 0xFFD46428};
+        drawSlotWall(8, 4, 0.6, 3, far, 0);
+        for (int y = 34; y < 186; y++) {
+            for (int x = 0; x < WIDE; x++) {
+                double middle = 72 + slotBend(y, 0.6);
+                if (Math.abs(x - middle) > 13 + 5 * Math.sin(y * 0.061 + 1.8)) continue;
+                double flow = y * 0.13 + 1.8 * Math.sin(x * Math.PI / 24.0 + y * 0.05);
+                double band = flow - Math.floor(flow);
+                if (y - 34 < (x + y) % 3 * 3) continue;
+                setPixel(x, y,
+                        band < 0.2 ? 0xFFFFF6CC : band < 0.55 ? 0xFFFFDC90 : band < 0.8 ? 0xFFFFC874 : 0xFFF8AC58);
+            }
+        }
+        drawLightShaft(84, 58, 16, 190, 13, 0xFFFFF8D0, 0.75f);
+        useLayer(3);
+        int[] middle = {0xFFFFC870, 0xFFF89840, 0xFFE07030, 0xFFC45028, 0xFFA83C24, 0xFF8C3020};
+        drawSlotWall(27, 5, 2.4, 7, middle, 0);
+        for (int y = 170; y < TALL; y++) {
+            for (int x = 0; x < WIDE; x++) {
+                double top = 182 - 7 * Math.exp(-Math.pow((x - 66) / 20.0, 2)) + 3 * Math.sin(x * Math.PI / 36.0);
+                if (y < top) continue;
+                double ripple = Math.sin(x * Math.PI / 9.0 + y * 0.9 + 1.5 * Math.sin(x * Math.PI / 24.0));
+                double lit = 1 - Math.abs(x - 62) / 46.0;
+                int color = lit > 0.35 ? 0xFFFFDC98 : lit > 0 ? 0xFFF8B468 : 0xFFD8803C;
+                setPixel(x, y,
+                        y < top + 1 || ripple > 0.72 ? SkinArt.mixColors(color, 0xFFFFF8D8, 0.5f)
+                                : ripple < -0.7 ? SkinArt.mixColors(color, 0xFFA0441C, 0.35f)
+                                : color);
+            }
+        }
+        for (int k = 0; k < 26; k++) {
+            int fall = (SkinArt.noise(k, 1, 2401) * 2 + phase * 11) % 88;
+            int x = 62 + SkinArt.noise(k, 2, 2401) % 6 + (int) Math.round(Math.sin(fall * 0.1 + k));
+            setPixel(x, 94 + fall, k % 3 == 0 ? 0xFFFFFFFF : 0xFFFFE8A8);
+        }
+        useLayer(4);
+        int[] near = {0xFFE0702C, 0xFFB44824, 0xFF8C3020, 0xFF6C2420, 0xFF501C20, 0xFF3C161C};
+        drawSlotWall(49, 3, 4.4, 11, near, 0);
+        drawLightShaft(96, 50, 0, 196, 9, 0xFFFFF0B8, 0.42f);
+        drawLightShaft(66, 78, 6, 186, 6, 0xFFFFF0B8, 0.34f);
+        int bird = 64 + phase * 2;
+        int beat = phase % 4;
+        fillBox(bird, 84, 3, 1, 0xFF3C161C);
+        for (int i = 1; i < 5; i++) {
+            int lift = beat == 0 ? -i / 2 : beat == 2 ? i / 2 : 0;
+            setPixel(bird - i, 84 + lift, 0xFF3C161C);
+            setPixel(bird + 2 + i, 84 + lift, 0xFF3C161C);
+        }
+    }
+
+    private static void paintSlotCanyonFront() {
+        for (int x = 0; x < WIDE; x++) {
+            int top = 196 - (int) Math.round(4 * Math.sin(x * Math.PI / 24.0) + 2.5 * Math.sin(x * Math.PI / 9.0 + 1));
+            for (int y = top; y < TALL; y++) {
+                double ripple = Math.sin(x * Math.PI / 12.0 + y * 0.8);
+                setPixel(x, y,
+                        y == top ? 0xFFFFC878 : ripple > 0.6 ? 0xFFD8783C : ripple < -0.6 ? 0xFF8C3C24 : 0xFFB4582C);
+            }
+        }
+        for (int k = 0; k < 4; k++) {
+            int x = 9 + k * 36 + SkinArt.noise(k, 1, 2402) % 9;
+            int tall = 11 + SkinArt.noise(k, 2, 2402) % 8;
+            for (int j = 0; j < 9; j++) {
+                double aim = -1.1 + j * 0.28;
+                for (int i = 0; i < tall; i++) {
+                    setPixel(x + (int) Math.round(Math.sin(aim) * i),
+                            196 - (int) Math.round(Math.cos(aim) * i * 0.95 - i * i * 0.012),
+                            j % 3 == 0 ? 0xFFF8D878 : j % 3 == 1 ? 0xFFC89048 : 0xFF8C5C30);
+                }
+            }
+        }
+    }
+
+    private static void drawHangingRoot(int x, int top, int tall, int seed, int phase, int light, int dark) {
+        for (int j = 0; j < tall; j++) {
+            int sway = (int) Math.round(Math.sin(j * 0.09 + seed + phase * Math.PI / 4.0) * j / 26.0);
+            setPixel(x + sway, top + j, j % 5 < 3 ? light : dark);
+            if (j % 6 == seed % 6) {
+                int side = (j / 6 + seed) % 2 == 0 ? -1 : 1;
+                setPixel(x + sway + side, top + j, 0xFF7CD85C);
+                setPixel(x + sway + side * 2, top + j + 1, 0xFF3C9C4C);
+            }
+        }
+    }
+
+    private static void paintSkyPool(int phase) {
+        fillSky(0xFF48B0F0, 0xFF9CE0FC, 0xFFF4FCE8, 0xFF3C6C64, 0xFF1C4C54);
+        useLayer(1);
+        drawDisc(72, 16, 10, 0xFFFFFFE8);
+        glow(72, 16, 62, 0xFFFFFFE0, 0.95f);
+        drawCloud(26, 26, 8, 0xFFFFFFFF, 0xFFCCE8F8);
+        useLayer(2);
+        int[] rock = {0xFFF4E4B4, 0xFFD8C08C, 0xFFB09870, 0xFF84785C, 0xFF5C5C50, 0xFF3C4844, 0xFF28383C};
+        for (int y = 0; y < 170; y++) {
+            for (int x = 0; x < WIDE; x++) {
+                double rim = 45 + 5 * Math.sin(x * Math.PI / 12.0) + 3 * Math.sin(x * Math.PI / 5.0 + 1);
+                double hole = 48 + 4 * Math.sin(y * 0.3);
+                double far = Math.hypot((x - 72) / hole, (y - 6) / rim);
+                if (far < 1) continue;
+                double column = Math.sin(x * Math.PI / 6.0 + 1.4 * Math.sin(y * 0.05 + x * Math.PI / 36.0));
+                double dark = (far - 1) * 1.5 + (y > 60 ? (y - 60) / 62.0 : 0)
+                        - 0.7 * Math.exp(-Math.pow((x - 72) / 26.0, 2))
+                        + (column > 0.6 ? -0.6 : column < -0.7 ? 0.9 : 0) + Math.sin(y * 0.5 + column) * 0.25;
+                int at = (int) Math.floor(dark + 1 + ((x + y & 1) == 0 ? 0.35 : 0));
+                setPixel(x, y,
+                        far < 1.05 ? 0xFF7CD85C
+                                : far < 1.12 && column > -0.2 ? 0xFF3C9C4C
+                                : rock[Math.max(0, Math.min(rock.length - 1, at))]);
+            }
+        }
+        drawLightShaft(72, 72, 8, 168, 34, 0xFFF8FFE0, 0.8f);
+        drawLightShaft(52, 40, 20, 166, 9, 0xFFF8FFE0, 0.7f);
+        drawLightShaft(94, 106, 20, 166, 10, 0xFFF8FFE0, 0.7f);
+        for (int k = 0; k < 4; k++) {
+            int x = 82 + k * 2, y0 = 44;
+            for (int y = y0; y < 158; y++) {
+                boolean shine = (y - phase * 6 + k * 13 + 400) % 24 < 9;
+                setPixel(x, y, shine ? 0xFFFFFFFF : k % 2 == 0 ? 0xFFC8F4FC : 0xFF8CDCF0);
+            }
+        }
+        useLayer(3);
+        drawWater(156, TALL, 0xFF9CFCE8, 0xFF0C8CA0, 0xFFFFFFFF, phase, 2411);
+        for (int y = 157; y < 200; y++) {
+            for (int x = 0; x < WIDE; x++) {
+                double far = Math.hypot((x - 72) / 46.0, (y - 170) / 15.0);
+                if (far > 1.25) continue;
+                float amount = (float) Math.floor((1.25 - far) * 4 + ((x + y & 1) == 0 ? 0.5 : 0)) / 6f;
+                tintPixel(x, y, 0xFFE8FFE0, Math.min(0.75f, amount));
+            }
+        }
+        for (int k = 0; k < 4; k++) {
+            double ring = (phase / 8.0 + k * 0.25) % 1.0;
+            for (int i = 0; i < 40; i++) {
+                double turn = i * Math.PI / 20.0;
+                if (ring < 0.85) {
+                    setPixel(86 + (int) Math.round(Math.cos(turn) * ring * 20),
+                            160 + (int) Math.round(Math.sin(turn) * ring * 5), 0xFFFFFFFF);
+                }
+            }
+        }
+        int[] fish = {28, 170, 52, 178, 112, 174, 128, 184};
+        for (int k = 0; k < 4; k++) {
+            int x = wrap(fish[k * 2] + (int) Math.round(6 * Math.sin((phase + k * 2) * Math.PI / 4.0)), WIDE);
+            int y = fish[k * 2 + 1];
+            fillBox(x, y, 5, 2, 0xFF0C5C74);
+            setPixel(x - 1, y - 1, 0xFF0C5C74);
+            setPixel(x - 1, y + 2, 0xFF0C5C74);
+        }
+        useLayer(4);
+        for (int k = 0; k < 11; k++) {
+            int x = k * 13 + 4 + SkinArt.noise(k, 1, 2412) % 6;
+            int off = Math.abs(x - 72);
+            if (off < 25) continue;
+            int tall = 20 + off / 2 + SkinArt.noise(k, 2, 2412) % 26;
+            for (int j = 0; j < tall; j++) {
+                double half = 5.5 * (1 - j / (double) tall) + 0.6;
+                for (int i = (int) -half; i <= half; i++) {
+                    setPixel(x + i, j, i < -half * 0.3 ? 0xFF7C8470 : i > half * 0.4 ? 0xFF1C3034 : 0xFF3C5450);
+                }
+            }
+        }
+        for (int k = 0; k < 12; k++) {
+            int x = 6 + k * 12 + SkinArt.noise(k, 3, 2413) % 7;
+            drawHangingRoot(x, 0, 58 + SkinArt.noise(k, 4, 2413) * 68 / 100, k, phase, 0xFFB08C5C, 0xFF6C5438);
+        }
+    }
+
+    private static void paintSkyPoolFront() {
+        for (int x = 0; x < WIDE; x++) {
+            int top = 197
+                    - (int) Math.round(5 * Math.abs(Math.sin(x * Math.PI / 24.0 + 0.4))
+                                    + 2 * Math.sin(x * Math.PI / 8.0));
+            for (int y = top; y < TALL; y++) {
+                int tone = SkinArt.noise(x / 3, y / 2, 2414);
+                setPixel(x, y, y < top + 2 ? 0xFF8CE868 : tone < 22 ? 0xFF6C8468 : tone < 60 ? 0xFF3C5C50 : 0xFF284440);
+            }
+        }
+        for (int k = 0; k < 7; k++) {
+            int x = 8 + k * 21 + SkinArt.noise(k, 1, 2415) % 8;
+            int reach = 13 + SkinArt.noise(k, 2, 2415) % 8;
+            for (int j = 0; j < 7; j++) {
+                double aim = -1.35 + j * 0.45;
+                for (int i = 0; i < reach; i++) {
+                    int px = x + (int) Math.round(Math.sin(aim) * i);
+                    int py = 198 - (int) Math.round(Math.cos(aim) * i - i * i * 0.03);
+                    setPixel(px, py, j < 3 ? 0xFF6CD854 : 0xFF3CA848);
+                    if (i % 2 == 0 && i > 2) {
+                        setPixel(px + 1, py + 1, 0xFF2C8840);
+                        setPixel(px - 1, py + 1, 0xFF98F070);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void drawStationWindow(int x, int top, int wide, int bottom) {
+        double middle = x + wide / 2.0;
+        for (int y = top; y < bottom; y++) {
+            double half = wide / 2.0;
+            if (y < top + half) half = Math.sqrt(Math.max(0, half * half - Math.pow(top + half - y, 2)));
+            for (int px = (int) Math.ceil(middle - half - 3); px <= middle + half + 2; px++) {
+                boolean frame = px < middle - half || px >= middle + half;
+                int across = Math.floorMod(px - x, 9);
+                int down = Math.floorMod(y - top, 15);
+                double high = (y - top) / (double) (bottom - top);
+                int glass = high < 0.22 ? 0xFFFFFFF4 : high < 0.45 ? 0xFFFFF8D0 : high < 0.7 ? 0xFFFFE8A0 : 0xFFFFD478;
+                if ((px + y & 1) == 0 && high > 0.16) glass = SkinArt.mixColors(glass, 0xFFFFD884, 0.22f);
+                setPixel(px, y,
+                        frame ? px < middle ? 0xFFE8B070 : 0xFF9C6438 : across == 0 || down == 0 ? 0xFF4C6470 : glass);
+            }
+            if (y < top + 3) {
+                fillBox((int) (middle - half - 3), y - 3, (int) (half * 2 + 6), 3, 0xFFF0C488);
+            }
+        }
+        fillBox(x - 4, bottom, wide + 8, 3, 0xFFF4D098);
+        fillBox(x - 4, bottom + 3, wide + 8, 1, 0xFF8C5834);
+    }
+
+    private static void paintGrandStation(int phase) {
+        fillSky(0xFFB87848, 0xFFD89860, 0xFFE8AC70, 0xFFD89458);
+        useLayer(2);
+        for (int y = 0; y < 190; y++) {
+            for (int x = 0; x < WIDE; x++) {
+                int row = y / 8, shift = row % 2 * 8;
+                boolean seam = y % 8 == 0 || (x + shift) % 16 == 0;
+                int tone = SkinArt.noise((x + shift) / 16, row, 2421);
+                int stone = tone < 34 ? 0xFFC88C58 : tone < 70 ? 0xFFD09860 : 0xFFDCA46C;
+                setPixel(x, y, seam ? 0xFFA86C40 : stone);
+            }
+        }
+        for (int k = 0; k < 3; k++) drawStationWindow(8 + k * 48, 26, 32, 128);
+        for (int k = 0; k < 3; k++) {
+            int x = k * 48 - 3;
+            drawColumn(x, 186, 7, 186, 0xFFFFD8A0, 0xFFD8A068, 0xFF9C643C);
+            fillBox(x - 2, 14, 11, 4, 0xFFFFE4B4);
+            fillBox(x - 1, 18, 9, 2, 0xFFB07848);
+            fillBox(x - 2, 130, 11, 4, 0xFFFFE4B4);
+        }
+        fillBox(0, 0, WIDE, 9, 0xFF3C5C64);
+        for (int x = 0; x < WIDE; x++) {
+            int u = x % 24;
+            int arch = 9 + (int) Math.round(5 * Math.sin(u * Math.PI / 24.0));
+            fillBox(x, 9, 1, 2, 0xFF6C949C);
+            setPixel(x, 11 + arch - 9, 0xFF28444C);
+            if (u % 6 == 0) fillBox(x, 0, 1, 11, 0xFF6C949C);
+        }
+        useLayer(3);
+        fillBox(71, 0, 2, 40, 0xFF28444C);
+        drawDisc(72, 52, 15, 0xFF28444C);
+        drawDisc(72, 52, 13, 0xFFE8B048);
+        drawDisc(72, 52, 11, 0xFFFFF8E4);
+        for (int k = 0; k < 12; k++) {
+            double turn = k * Math.PI / 6.0;
+            setPixel(72 + (int) Math.round(Math.cos(turn) * 9), 52 + (int) Math.round(Math.sin(turn) * 9), 0xFF28444C);
+        }
+        drawLimb(72, 52, 67, 47, 1, 0xFF28444C, 0xFF28444C);
+        double minute = phase * Math.PI / 4.0;
+        drawLimb(72, 52, 72 + (int) Math.round(Math.sin(minute) * 8), 52 - (int) Math.round(Math.cos(minute) * 8), 1,
+                0xFFD8402C, 0xFFD8402C);
+        for (int k = 0; k < 2; k++) {
+            int x = 24 + k * 96;
+            fillBox(x, 0, 1, 74, 0xFF28444C);
+            fillBox(x - 4, 74, 9, 2, 0xFF3C5C64);
+            fillBox(x - 3, 76, 7, 5, 0xFFFFF0B0);
+            fillBox(x - 2, 81, 5, 1, 0xFFE8B048);
+        }
+        useLayer(4);
+        fillBox(0, 186, WIDE, TALL - 186, 0xFF6C4C44);
+        for (int k = 0; k < 2; k++) {
+            int x = k * 72 + 2;
+            fillBox(x, 148, 68, 37, 0xFF14585C);
+            fillBox(x, 148, 68, 2, 0xFF5CB8AC);
+            fillBox(x + 1, 145, 66, 3, 0xFFD8D0B8);
+            fillBox(x, 171, 68, 3, 0xFFE8B048);
+            fillBox(x, 174, 68, 11, 0xFF0C3C44);
+            for (int w = 0; w < 5; w++) {
+                int left = x + 5 + w * 12;
+                fillBox(left, 153, 9, 12, 0xFFE8B048);
+                fillBox(left + 1, 154, 7, 10, w == 2 ? 0xFFFFF0B8 : 0xFFFFE498);
+                fillBox(left + 1, 154, 7, 2, 0xFFB8402C);
+                if ((w + k) % 2 == 0) {
+                    fillBox(left + 3, 159, 3, 5, 0xFF6C3C34);
+                    fillBox(left + 3, 157, 3, 2, 0xFF4C2C2C);
+                }
+            }
+            fillBox(x + 68, 172, 4, 5, 0xFF14282C);
+            for (int w = 0; w < 4; w++) {
+                int middle = x + 10 + w * 16;
+                drawDisc(middle, 186, 4, 0xFF14282C);
+                drawDisc(middle, 186, 2, 0xFF8CA0A4);
+            }
+        }
+        for (int k = 0; k < 7; k++) {
+            int high = (phase * 3 + k * 9) % 58;
+            int puff = 3 + high / 11;
+            drawDisc(120 + (int) Math.round(Math.sin(k * 2 + high * 0.1) * 5), 144 - high, puff,
+                    SkinArt.mixColors(0xFFFFFFFF, 0xFFF0C890, Math.min(1f, high / 58f)));
+        }
+        for (int k = 0; k < 3; k++) {
+            drawLightShaft(28 + k * 48, -14 + k * 48, 60, 196, 13, 0xFFFFF8D0, 0.62f);
+            drawLightShaft(17 + k * 48, -26 + k * 48, 74, 196, 5, 0xFFFFFCE8, 0.5f);
+        }
+    }
+
+    private static void drawTraveler(int x, int base, int coat, int hat, int bag, int step) {
+        int swing = step % 4 == 1 ? 1 : step % 4 == 3 ? -1 : 0;
+        fillBox(x + 1 - swing, base - 6, 2, 6, 0xFF2C2430);
+        fillBox(x + 4 + swing, base - 6, 2, 6, 0xFF2C2430);
+        fillBox(x, base - 16, 7, 11, coat);
+        fillBox(x, base - 16, 2, 11, SkinArt.mixColors(coat, 0xFFFFFFFF, 0.3f));
+        fillBox(x + 1, base - 21, 5, 5, 0xFFE8A878);
+        fillBox(x, base - 22, 7, 2, hat);
+        fillBox(x + 1, base - 25, 5, 3, hat);
+        if (bag != 0) {
+            fillBox(x + 8, base - 8, 7, 6, bag);
+            fillBox(x + 10, base - 10, 3, 2, 0xFF2C2430);
+        }
+    }
+
+    private static void paintGrandStationFront() {
+        fillBox(0, 196, WIDE, TALL - 196, 0xFF8C5C48);
+        fillBox(0, 196, WIDE, 2, 0xFFFFE4B0);
+        fillBox(0, 198, WIDE, 2, 0xFFE8B048);
+        int[] coats = {0xFFC8402C, 0xFF2C5C8C, 0xFF3C7C54, 0xFFE8A83C, 0xFF6C4C7C};
+        for (int k = 0; k < 5; k++) {
+            int x = 6 + k * 29 + SkinArt.noise(k, 1, 2422) % 7;
+            drawTraveler(x, 197, coats[k], k % 2 == 0 ? 0xFF3C2C34 : 0xFF8C6844, k % 2 == 0 ? 0xFF9C5C34 : 0, k);
+        }
+    }
+
+    private static void paintStormBreak(int phase) {
+        fillSky(0xFF1C3C5C, 0xFF3C6C88, 0xFF78A4AC, 0xFFFFD890, 0xFFFFF4C4);
+        useLayer(1);
+        drawDisc(72, 104, 13, 0xFFFFFDE8);
+        glow(72, 104, 66, 0xFFFFF0B0, 0.95f);
+        useLayer(2);
+        for (int row = 0; row < 5; row++) {
+            int[] light = {0xFF5C88A0, 0xFF84A8B4, 0xFFB8C8BC, 0xFFFFE0A8, 0xFFFFF0C8};
+            int[] body = {0xFF2C4C68, 0xFF3C6078, 0xFF587C8C, 0xFF8C9C9C, 0xFFD8B484};
+            int[] dark = {0xFF182C48, 0xFF243C58, 0xFF34546C, 0xFF5C7480, 0xFF9C8C7C};
+            int count = 3 + row % 2;
+            for (int k = 0; k < count; k++) {
+                int x = k * WIDE / count + SkinArt.noise(k, row, 2431) % 18;
+                int y = 10 + row * 18 + SkinArt.noise(k, row, 2432) % 9;
+                if (row > 2 && Math.abs(wrap(x, WIDE) - 72) < 34) continue;
+                drawPuffyCloud(x, y, 27 - row * 3 + SkinArt.noise(k, row, 2433) % 7, k + row * 7 + 40,
+                        new int[] {light[row], body[row], dark[row]});
+            }
+        }
+        for (int k = 0; k < 2; k++) {
+            int x = 14 + k * 104;
+            for (int j = 0; j < 60; j++) {
+                for (int i = 0; i < 20; i++) {
+                    if ((i * 3 + j + phase * 5) % 11 < 3) tintPixel(x + i - j / 4, 92 + j, 0xFF9CC8D8, 0.42f);
+                }
+            }
+        }
+        useLayer(3);
+        drawHills(150, 5, 21, 0xFF7C9CA0, 0xFF5C8490);
+        drawWater(150, TALL, 0xFFFFE8B0, 0xFF1C5C78, 0xFFFFFFFF, phase, 2434);
+        for (int y = 151; y < 200; y++) {
+            double half = 5 + (y - 150) * 0.75;
+            for (int x = (int) -half; x <= half; x++) {
+                if (SkinArt.noise((x + phase * 2 + 80) / 3, y, 2435) < 46) {
+                    setPixel(72 + x, y, Math.abs(x) < half * 0.5 ? 0xFFFFFCE0 : 0xFFFFE09C);
+                }
+            }
+        }
+        drawSunFan(72, 96, 100, -1.15, 1.15, 12, 0xFFFFF8D8, 0.95f, 2436);
+        useLayer(4);
+        int tilt = phase % 8 < 4 ? 0 : 1;
+        drawSailboat(28, 166 + tilt, 13, 0xFFFFF8E8, 0xFFB8402C);
+        for (int row = 0; row < 3; row++) {
+            int base = 176 + row * 9;
+            for (int x = 0; x < WIDE; x++) {
+                double wave = Math.sin(x * Math.PI / 12.0 + row * 2 + phase * Math.PI / 4.0) * 2.4
+                        + Math.sin(x * Math.PI / 36.0 - phase * Math.PI / 4.0 + row) * 2;
+                int top = base + (int) Math.round(wave);
+                for (int y = top; y < base + 12 + (row == 2 ? 60 : 0); y++) {
+                    int far = y - top;
+                    double lit = 1 - Math.abs(x - 72) / 60.0;
+                    int color = row == 0 ? 0xFF3C8498 : row == 1 ? 0xFF28708C : 0xFF1C5878;
+                    if (far == 0) color = lit > 0.2 ? 0xFFFFF4C8 : 0xFFC8ECF0;
+                    else if (far == 1) color = lit > 0.4 ? 0xFFF8D890 : 0xFF6CB0BC;
+                    setPixel(x, y, color);
+                }
+            }
+        }
+    }
+
+    private static void paintStormBreakFront() {
+        int[] tops = new int[WIDE];
+        for (int x = 0; x < WIDE; x++) {
+            double lump = 8 * Math.pow(Math.max(0, Math.sin(x * Math.PI / 48.0 - 0.5)), 0.7)
+                    + 3 * Math.abs(Math.sin(x * Math.PI / 12.0));
+            tops[x] = 201 - (int) Math.round(lump);
+            for (int y = tops[x]; y < TALL; y++) {
+                int tone = SkinArt.noise((x + y / 2) / 5, (y - x / 3) / 4 + 20, 2437);
+                setPixel(x, y,
+                        y == tops[x] ? 0xFFFFE4A8
+                                : y == tops[x] + 1 ? 0xFF9C9C90
+                                : tone < 30 ? 0xFF4C6470
+                                : tone < 66 ? 0xFF344C5C
+                                : 0xFF243848);
+            }
+        }
+        int x = 24, base = 192;
+        for (int j = 0; j < 58; j++) {
+            double half = 4 + (58 - j) * 0.055;
+            for (int i = (int) -half; i <= half; i++) {
+                boolean red = j / 10 % 2 == 1;
+                int light = red ? 0xFFF0604C : 0xFFFFFFFF;
+                int body = red ? 0xFFD03C30 : 0xFFF4ECDC;
+                int dark = red ? 0xFF8C2028 : 0xFFA8B0B8;
+                setPixel(x + i, base - j, i > half * 0.35 ? light : i < -half * 0.4 ? dark : body);
+            }
+        }
+        fillBox(x - 6, base - 60, 13, 2, 0xFF2C3C4C);
+        fillBox(x - 3, base - 68, 7, 8, 0xFFFFF4B8);
+        fillBox(x - 4, base - 68, 1, 8, 0xFF2C3C4C);
+        fillBox(x + 4, base - 68, 1, 8, 0xFF2C3C4C);
+        for (int i = 0; i < 5; i++) fillBox(x - 5 + i, base - 69 - i, 11 - i * 2, 1, 0xFFC03830);
+        fillBox(x - 1, base - 8, 3, 7, 0xFF2C3C4C);
+        fillBox(x - 1, base - 30, 2, 3, 0xFF2C3C4C);
+    }
+
+    private static void drawGlassTower(int x, int base, int wide, int tall, int kind, int phase, int[] tones, int air,
+            float haze) {
+        int light = SkinArt.mixColors(tones[0], air, haze);
+        int body = SkinArt.mixColors(tones[1], air, haze);
+        int dark = SkinArt.mixColors(tones[2], air, haze);
+        int gold = SkinArt.mixColors(0xFFFFE090, air, haze * 0.5f);
+        for (int j = 0; j < tall; j++) {
+            int inset = kind == 0 ? Math.max(0, 7 - j) / 2
+                    : kind == 1 ? j < tall / 4 ? wide / 5 : 0
+                    : kind == 2 ? 0
+                    : Math.max(0, wide / 3 - j / 2);
+            int y = base - tall + j;
+            for (int i = inset; i < wide - (kind == 3 ? 0 : inset); i++) {
+                boolean towardSun = x + wide / 2 < 72 ? i >= wide - inset - 2 : i < inset + 2;
+                boolean floor = j % 4 == 0, post = (i - inset) % 4 == 0;
+                int glint = Math.floorMod(j + i * 2 - phase * 9, 96);
+                int color = floor ? dark : post ? body : SkinArt.noise(i / 4 + x, j / 4, 2441) < 16 ? gold : light;
+                if (!floor && glint < 5) color = SkinArt.mixColors(0xFFFFFFFF, air, haze * 0.6f);
+                setPixel(x + i, y, towardSun ? gold : color);
+            }
+        }
+        if (kind == 0 || kind == 1) {
+            int middle = x + wide / 2;
+            fillBox(middle, base - tall - 15, 1, 15, dark);
+            if (phase % 4 < 2) setPixel(middle, base - tall - 16, 0xFFFF5040);
+        }
+    }
+
+    private static void drawFogBank(int base, int seed, int phase, int light, int body) {
+        for (int x = 0; x < WIDE; x++) {
+            double u = x * Math.PI * 2.0 / WIDE;
+            double top = base - 6 * Math.abs(Math.sin(u * 3 + seed)) - 4 * Math.abs(Math.sin(u * 7 + seed * 2))
+                    - 2 * Math.sin(u * 2 + phase * Math.PI / 4.0);
+            for (int y = (int) top; y < TALL; y++) {
+                double deep = y - top;
+                setPixel(x, y,
+                        deep < 3
+                                ? light
+                                : SkinArt.mixColors(light, body,
+                                        (float) Math.min(1, Math.floor(deep / 5 + ((x + y & 1) == 0 ? 0.5 : 0)) / 6)));
+            }
+        }
+    }
+
+    private static void paintTowersAtDawn(int phase) {
+        fillSky(0xFF2C6CB8, 0xFF6CA8D8, 0xFFB8D4D8, 0xFFFFE0A8, 0xFFFFC46C, 0xFFFFA854);
+        useLayer(1);
+        drawDisc(72, 118, 15, 0xFFFFFBE0);
+        glow(72, 118, 70, 0xFFFFECA0, 0.95f);
+        useLayer(2);
+        drawCloud(20, 38, 9, 0xFFFFF8E8, 0xFFC8D4DC);
+        drawCloud(116, 56, 8, 0xFFFFF4D8, 0xFFD8D0C8);
+        int[] glass = {0xFF6CA8CC, 0xFF3C74A4, 0xFF244C7C};
+        int[][] far = {{2, 14, 84, 2}, {20, 12, 104, 1}, {36, 13, 70, 3}, {54, 9, 48, 2}, {82, 9, 56, 2},
+                {94, 13, 92, 0}, {110, 14, 72, 1}, {128, 12, 100, 3}};
+        for (int[] tower : far) {
+            drawGlassTower(tower[0], 184, tower[1], tower[2], tower[3], phase, glass, 0xFFFFDCA4, 0.52f);
+        }
+        drawFogBank(158, 1, phase, 0xFFFFF4D0, 0xFFFFD89C);
+        drawSunFan(72, 110, 92, -1.2, 1.2, 11, 0xFFFFFAE0, 0.9f, 2442);
+        useLayer(3);
+        int[][] middle = {{-6, 19, 122, 0}, {22, 16, 78, 2}, {102, 17, 96, 3}, {121, 20, 136, 1}};
+        for (int[] tower : middle) {
+            drawGlassTower(tower[0], 196, tower[1], tower[2], tower[3], phase + 3, glass, 0xFFFFD8A0, 0.2f);
+        }
+        drawFogBank(178, 4, phase, 0xFFFFFCE8, 0xFFFFE0B0);
+        useLayer(4);
+        int ship = wrap(20 + phase * 18, WIDE);
+        fillBox(ship, 78, 6, 1, 0xFF3C5C84);
+        fillBox(ship + 2, 77, 2, 3, 0xFF3C5C84);
+        fillBox(ship - 1, 77, 1, 1, 0xFF3C5C84);
+        for (int i = 2; i < 24; i++) {
+            if (i % 3 != 0) tintPixel(ship - i, 78, 0xFFFFFFFF, 0.8f - i * 0.03f);
+        }
+        drawGlassTower(46, 208, 14, 44, 2, phase + 5, glass, 0xFFFFD8A0, 0f);
+        drawGlassTower(84, 208, 15, 56, 0, phase + 1, glass, 0xFFFFD8A0, 0f);
+        drawFogBank(192, 7, phase, 0xFFFFFFFF, 0xFFFFECC8);
+    }
+
+    private static void paintTowersAtDawnFront() {
+        fillBox(0, 196, WIDE, TALL - 196, 0xFF34587C);
+        fillBox(0, 194, WIDE, 2, 0xFFFFE4A8);
+        for (int x = 0; x < WIDE; x += 8) fillBox(x, 187, 1, 7, 0xFF244468);
+        fillBox(0, 186, WIDE, 1, 0xFFFFD890);
+        fillBox(0, 190, WIDE, 1, 0xFF3C6890);
+        for (int k = 0; k < 2; k++) {
+            int x = 16 + k * 76;
+            fillBox(x, 176, 20, 18, 0xFF4C789C);
+            fillBox(x, 176, 20, 2, 0xFFFFE4A8);
+            for (int j = 0; j < 4; j++) fillBox(x + 3, 181 + j * 3, 14, 1, 0xFF244468);
+        }
+        for (int k = 0; k < 3; k++) {
+            int x = 46 + k * 40, tall = 10 + k * 3;
+            fillBox(x - 4, 190, 9, 5, 0xFFB8583C);
+            for (int j = 0; j < 9; j++) {
+                double aim = -1.2 + j * 0.3;
+                for (int i = 0; i < tall; i++) {
+                    setPixel(x + (int) Math.round(Math.sin(aim) * i * 0.8), 190 - (int) Math.round(Math.cos(aim) * i),
+                            j > 4 ? 0xFF3C8C5C : 0xFF7CC868);
+                }
+            }
+        }
+    }
+
     private static void paintFar(int style, int phase) {
         switch (style) {
             case MOUNTAIN_SUNSET:
@@ -58256,6 +60609,21 @@ final class SkyArt {
                 break;
             case APPLE_ORCHARD:
                 paintAppleOrchard(phase);
+                break;
+            case SLOT_CANYON:
+                paintSlotCanyon(phase);
+                break;
+            case SKY_POOL:
+                paintSkyPool(phase);
+                break;
+            case GRAND_STATION:
+                paintGrandStation(phase);
+                break;
+            case STORM_BREAK:
+                paintStormBreak(phase);
+                break;
+            case TOWERS_AT_DAWN:
+                paintTowersAtDawn(phase);
                 break;
             case THERMAL_VIEW:
                 paintThermalView(phase);
@@ -61394,6 +63762,21 @@ final class SkyArt {
             case APPLE_ORCHARD:
                 paintAppleOrchardFront();
                 return true;
+            case SLOT_CANYON:
+                paintSlotCanyonFront();
+                return true;
+            case SKY_POOL:
+                paintSkyPoolFront();
+                return true;
+            case GRAND_STATION:
+                paintGrandStationFront();
+                return true;
+            case STORM_BREAK:
+                paintStormBreakFront();
+                return true;
+            case TOWERS_AT_DAWN:
+                paintTowersAtDawnFront();
+                return true;
             case THERMAL_VIEW:
                 paintThermalViewFront();
                 return true;
@@ -61830,6 +64213,52 @@ final class ArenaArt {
         "..kbBBk..",
         "...kkk..."
     };
+    private static final String[][] SNACKS = {
+        {
+            ".....kk..",
+            "...kkGk..",
+            "..kGGkk..",
+            ".krrrrrk.",
+            "krwrrrrRk",
+            "krwrrrrRk",
+            "krrrrrRRk",
+            ".krrrRRk.",
+            "..kkkkk.."
+        },
+        {
+            "...kkkk..",
+            "..kgkGk..",
+            ".kbbkbbk.",
+            "kbwbbbbBk",
+            "kbbbbbBBk",
+            ".kbbbbBk.",
+            "..kbbBk..",
+            "...kBk...",
+            "....k...."
+        },
+        {
+            ".kkkkkk..",
+            "kttttttk.",
+            "kooooookk",
+            "kowoooook",
+            ".koookok.",
+            ".kooooYk.",
+            "..koook..",
+            "..koYk...",
+            "...kk...."
+        },
+        {
+            "....kk...",
+            "...kGk...",
+            ".kkyyykk.",
+            "kyywyyyYk",
+            "kywyyyyYk",
+            "kyyyyyYYk",
+            "kyyyyYYYk",
+            ".kyyYYYk.",
+            "..kkkkk.."
+        }
+    };
     private static final String[] TINY = {
         ".........",
         "..kkkkk..",
@@ -62185,6 +64614,11 @@ final class ArenaArt {
             }
         }
         return keep(key, colors, wide, tall);
+    }
+
+    static Bitmap snack(int kind) {
+        Bitmap known = ready(250 + kind);
+        return known != null ? known : paint(250 + kind, SNACKS[kind]);
     }
 
     static Bitmap target(int frame) {

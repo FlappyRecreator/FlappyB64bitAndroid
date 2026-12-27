@@ -154,6 +154,8 @@ public class SettingsActivity extends AppCompatActivity {
 
     public static final String PREFS_NAME = "FlappyBirdPrefs";
     public static final String PREF_BIRD_COLOR = "pref_bird_color";
+    public static final String PREF_PROFILE_BIRD = "pref_profile_bird";
+    public static final int DEFAULT_PROFILE_BIRD = -1;
     public static final String PREF_BACKGROUND = "pref_background";
     public static final String PREF_SOUND_ENABLED = "pref_sound_enabled";
     public static final String PREF_WING_ANIMATION_ENABLED = "pref_wing_animation_enabled";
@@ -256,10 +258,12 @@ public class SettingsActivity extends AppCompatActivity {
     public static final String PREF_FIXED_STEP_TIMING = "pref_fixed_step_timing";
     public static final String PREF_FRAME_RATE_LIMIT = "pref_frame_rate_limit";
     public static final String PREF_REPLAY_ENABLED = "pref_replay_enabled";
+    public static final String PREF_REPLAY_MATCHES = "pref_replay_matches";
     public static final String PREF_REPLAY_KEEP = "pref_replay_keep";
     public static final String PREF_REPLAY_RESOLUTION = "pref_replay_resolution";
     public static final String PREF_REPLAY_FPS = "pref_replay_fps";
     public static final String PREF_REPLAY_QUALITY = "pref_replay_quality";
+    public static final String PREF_REPLAY_BITRATE = "pref_replay_bitrate";
     public static final String PREF_REPLAY_SOUND = "pref_replay_sound";
     public static final String PREF_REPLAY_CREDIT = "pref_replay_credit";
     public static final String PREF_REPLAY_MODE = "pref_replay_mode";
@@ -501,13 +505,17 @@ public class SettingsActivity extends AppCompatActivity {
     public static final int DEFAULT_REPLAY_RESOLUTION = 0;
     public static final int DEFAULT_REPLAY_FPS = 60;
     public static final int DEFAULT_REPLAY_QUALITY = 1;
+    public static final int DEFAULT_REPLAY_BITRATE = 40;
+    static final int REPLAY_QUALITY_CUSTOM = 3;
+    static final int REPLAY_BITRATE_MIN = 1;
+    static final int REPLAY_BITRATE_MAX = 300;
     public static final boolean DEFAULT_REPLAY_SOUND = true;
     public static final boolean DEFAULT_REPLAY_CREDIT = true;
     public static final int DEFAULT_REPLAY_MODE = 0;
     static final int REPLAY_MODE_RECENT = 0;
     static final int REPLAY_MODE_BEST = 1;
-    static final int[] REPLAY_KEEPS = {1, 3, 5, 10};
-    static final int[] REPLAY_FPS_CHOICES = {30, 60};
+    static final int[] REPLAY_KEEPS = {1, 3, 5, 10, 20};
+    static final int[] REPLAY_FPS_CHOICES = {30, 60, 120};
     static final int REPLAY_RESOLUTION_ORIGINAL = 0;
     static final int REPLAY_RESOLUTION_1080 = 1;
     static final int REPLAY_RESOLUTION_720 = 2;
@@ -1532,7 +1540,7 @@ public class SettingsActivity extends AppCompatActivity {
         private static final String KEY_COIN_WEEK_BEST = "coinWeekBest";
 
         private static final String KEY_FIRST_GIVEN = "firstGiven";
-        private static final String KEY_FIRST_ASKED = "firstAsked";
+        private static final String KEY_FIRST_ASKED = "firstAsked", KEY_ROW_LOOK = "rowLook";
         private static final String KEY_DROP_GIVEN = "dropGiven_";
         static final String KEY_DROP_ASKED = "dropAsked_";
         private static final String KEY_BIO = "profileBio";
@@ -1557,10 +1565,13 @@ public class SettingsActivity extends AppCompatActivity {
 
         static final int LAST_BIRD = 0, TIME_ATTACK = 1, SQUEEZE = 2, SURPRISE = 3, STANDARD = 4, TURBO = 5,
                 SPECIALS = 6, RACE = 7, THREE_LIVES = 8, TEAMS = 9, LIGHTS_OUT = 10, WILD_PIPES = 11, MOON_JUMP = 12,
-                THICK_FOG = 13, POWER_UPS = 14, LASER_BIRDS = 15, GRAVITY_FLIP = 16, COLOR_GATES = 17, STAR_RUSH = 18;
+                THICK_FOG = 13, POWER_UPS = 14, LASER_BIRDS = 15, GRAVITY_FLIP = 16, COLOR_GATES = 17, STAR_RUSH = 18,
+                BOUNCY_WORLD = 19, HICCUPS = 30;
         static final String[] MATCH_NAMES = {"LAST BIRD", "TIME ATTACK", "SQUEEZE", "SURPRISE", "NORMAL", "TURBO",
                 "SURPRISE", "FIRST TO 15", "THREE LIVES", "TEAM BATTLE", "LIGHTS OUT", "WILD PIPES", "MOON JUMP",
-                "THICK FOG", "POWER UPS", "LASER BIRDS", "GRAVITY FLIP", "COLOR GATES", "STAR RUSH"};
+                "THICK FOG", "POWER UPS", "LASER BIRDS", "GRAVITY FLIP", "COLOR GATES", "STAR RUSH", "BOUNCY WORLD",
+                "PIPE LIFTS", "BREATHING PIPES", "DANCING PIPES", "STAIRCASE", "SNACK TIME", "AIR VENTS", "STOP AND GO",
+                "MIXTAPE", "FLIP FLOP", "VANISHING PIPES", "HICCUPS"};
         static final String[] MATCH_NOTES = {
             "It gets faster. Last one flying wins",
             "90 seconds, as many tries as you want. Best run wins",
@@ -1568,7 +1579,7 @@ public class SettingsActivity extends AppCompatActivity {
             "A random special mode for everyone",
             "Normal speed. Last one flying wins",
             "Fast from the start. Last one flying wins",
-            "One of 28 special rules, picked for everyone",
+            "One of 40 special rules, picked for everyone",
             "Get 15 points in one run before anyone else does",
             "Two crashes are okay. Last one flying wins",
             "Red against blue. The best average wins",
@@ -1580,14 +1591,28 @@ public class SettingsActivity extends AppCompatActivity {
             "Blast the doors open and zap the other birds",
             "You can't flap. Every tap turns gravity around",
             "Match the color of each gate or you crash",
-            "75 seconds. Catch the most stars, crashes don't end it"
+            "75 seconds. Catch the most stars, crashes don't end it",
+            "Boing! Last one flying wins",
+            "Going up, going down. Last one flying wins",
+            "Slip through while they're wide. Last one flying wins",
+            "The pipes dance to the beat. Last one flying wins",
+            "The gaps make stairs. Last one flying wins",
+            "Eat, grow, repeat. Last one flying wins",
+            "Ride the wind between the pipes. Last one flying wins",
+            "The speed keeps changing. Last one flying wins",
+            "Tiny, giant, fast, slow, moon. Last one flying wins",
+            "Up is down, down is up. Last one flying wins",
+            "Look first, then fly blind. Last one flying wins",
+            "Flap, flap, HIC! Last one flying wins"
         };
         static final long STAR_MS = 75000L;
-        static final int[] MATCH_ORDER = {POWER_UPS, LASER_BIRDS, STAR_RUSH, COLOR_GATES, GRAVITY_FLIP, LAST_BIRD,
-                SPECIALS, TIME_ATTACK, RACE, THREE_LIVES, TEAMS, LIGHTS_OUT, WILD_PIPES, THICK_FOG, MOON_JUMP, SQUEEZE,
-                TURBO, STANDARD};
-        private static final int NEW_MODES = 5;
-        private static final int[][] MAPS_BY_VERSION = {{164, 99}, {163, 80}, {162, 28}};
+        static final int[] MATCH_ORDER = {POWER_UPS, LASER_BIRDS, STAR_RUSH, COLOR_GATES, GRAVITY_FLIP, 27, 19, 22, 25,
+                24, 28, 20, 26, 23, 21, 29, 30, LAST_BIRD, SPECIALS, TIME_ATTACK, RACE, THREE_LIVES, TEAMS, LIGHTS_OUT,
+                WILD_PIPES, THICK_FOG, MOON_JUMP, SQUEEZE, TURBO, STANDARD};
+        private static final int NEW_MODES = 17;
+        static final int FEWER_MODES_VERSION = 165;
+        private static final int OLD_SPECIALS = 28;
+        private static final int[][] MAPS_BY_VERSION = {{165, 149}, {164, 99}, {163, 80}, {162, 28}};
         static final int CLEAR = 0, DARK = 1, FOG = 2;
         static final String[] VIEW_NAMES = {"", "Lights out", "Thick fog"};
         static final int RACE_POINTS = 15;
@@ -1610,7 +1635,8 @@ public class SettingsActivity extends AppCompatActivity {
                 "k_raceway", "k_chili", "k_grotto", "k_basalt", "k_silent", "k_flagship", "k_submarine", "k_cafe",
                 "k_market", "k_concert", "k_tea", "k_painted", "k_salmon", "k_bowling", "k_breakfast", "k_treasure",
                 "k_chalk", "k_mainboard", "k_onsen", "k_cavern", "k_vineyard", "k_coaster", "k_launch", "k_apartments",
-                "k_clay", "k_longwall", "k_pinball", "k_ants", "k_thermal"};
+                "k_clay", "k_longwall", "k_pinball", "k_ants", "k_thermal", "k_slot", "k_skypool", "k_station",
+                "k_break", "k_dawntowers"};
         static final int DUEL_SEATS = 2, ROYALE_SEATS = 20, WINS = 5;
         static final long COUNTDOWN_MS = 6000L;
         static final long ATTACK_MS = 90000L;
@@ -1628,7 +1654,9 @@ public class SettingsActivity extends AppCompatActivity {
                 Challenges.SLOW, Challenges.LIVES, Challenges.TINY_RUSH, Challenges.BIG_MOON, Challenges.REVERSE_RUSH,
                 Challenges.FLIPPED_MOON, Challenges.ROLLER, Challenges.TUNNELS, Challenges.CROWDED,
                 Challenges.DIZZY_STORM, Challenges.THROTTLE, Challenges.TINY_TIGHT, Challenges.FLIPPED_RUSH,
-                Challenges.ANY, Challenges.ANY};
+                Challenges.ANY, Challenges.ANY, Challenges.BOUNCY, Challenges.LIFTS, Challenges.BREATHING,
+                Challenges.DANCE, Challenges.STAIRS, Challenges.SNACKS, Challenges.VENTS, Challenges.STOP_GO,
+                Challenges.MIXTAPE, Challenges.FLIP_FLOP, Challenges.VANISHING, Challenges.HICCUPS};
 
         private static ExecutorService crewPool;
         private static final String[][] WAITING_LISTS = {{"d", "r"}, {"f", "t"}, {"e", "s"}};
@@ -4347,6 +4375,26 @@ public class SettingsActivity extends AppCompatActivity {
             return trimmed;
         }
 
+        static int profileBird(int picked, int inRounds) {
+            int color = picked >= 0 ? picked : inRounds;
+            return color >= 0 && color < GameView.BIRD_COLORS ? color : -1;
+        }
+
+        static int profileBird(SharedPreferences preferences) {
+            Map<String, ?> all = preferences.getAll();
+            Object picked = all.get(PREF_PROFILE_BIRD);
+            Object inRounds = all.get(PREF_BIRD_COLOR);
+            return profileBird(picked instanceof Integer ? (Integer) picked : DEFAULT_PROFILE_BIRD,
+                    inRounds instanceof Integer ? (Integer) inRounds : DEFAULT_BIRD_COLOR);
+        }
+
+        private static String[] shownStyle(SharedPreferences preferences, String[] style) {
+            String[] shown = style.clone();
+            int color = profileBird(preferences);
+            if (shown[Shop.SKIN] == null && color >= 0) shown[Shop.SKIN] = Shop.CLASSIC_ID + color;
+            return shown;
+        }
+
         static JSONObject styleJson(String[] ids) throws JSONException {
             var style = new JSONObject();
             if (ids == null) return style;
@@ -4372,6 +4420,28 @@ public class SettingsActivity extends AppCompatActivity {
             return outfitIds;
         }
 
+        static String[] rowLook(Context context) {
+            SharedPreferences preferences = prefs(context);
+            String[] style = shownStyle(preferences, birdLook(context));
+            String[] row = new String[STYLE_KINDS.length()];
+            row[Shop.SKIN] = style[Shop.SKIN];
+            row[Shop.HAT] = style[Shop.HAT];
+            for (String id : stringOr(preferences, KEY_ROW_LOOK).split(",")) {
+                Shop.Item item = Shop.item(id);
+                if (item != null && item.kind < Shop.SKIN) row[item.kind] = id;
+            }
+            return row;
+        }
+
+        private static void keepRowStyle(SharedPreferences preferences, String[] style) {
+            var ids = new StringBuilder();
+            for (int i = 0; i < Shop.SKIN && i < style.length; i++) {
+                if (style[i] != null) ids.append(ids.length() > 0 ? "," : "").append(style[i]);
+            }
+            if (ids.toString().equals(stringOr(preferences, KEY_ROW_LOOK))) return;
+            preferences.edit().putString(KEY_ROW_LOOK, ids.toString()).apply();
+        }
+
         static void keepBirdLook(Context context, String[] style) {
             var ids = new StringBuilder();
             for (int i = Shop.SKIN; i < style.length; i++) {
@@ -4380,6 +4450,7 @@ public class SettingsActivity extends AppCompatActivity {
                 ids.append(style[i]);
             }
             SharedPreferences preferences = prefs(context);
+            keepRowStyle(preferences, style);
             String fresh = ids.toString();
             if (fresh.equals(stringOr(preferences, KEY_BIRD_LOOK))) return;
             preferences.edit()
@@ -4414,6 +4485,15 @@ public class SettingsActivity extends AppCompatActivity {
             int firstNumber;
             final HashMap<String, Integer> limitedNumbers = new HashMap<>();
             boolean newsCode;
+            int skinTries;
+
+            boolean canWear(String id) {
+                return owned.contains(id) || CustomSkins.ID.equals(id) && skinTries > 0;
+            }
+
+            int freeSkinsLeft() {
+                return owned.contains(CustomSkins.ID) ? 0 : Math.max(0, CustomSkins.FREE_SAVES - skinTries);
+            }
 
             int placeNumber(String hat) {
                 Integer place = Shop.FIRST_HAT.equals(hat) ? Integer.valueOf(firstNumber) : limitedNumbers.get(hat);
@@ -4484,10 +4564,11 @@ public class SettingsActivity extends AppCompatActivity {
                     if (Shop.validId(key)) wallet.owned.add(key);
                 }
             }
+            wallet.skinTries = (int) Math.max(0L, Math.min(CustomSkins.FREE_SAVES, asLong(raw.opt("tr"))));
             String[] style = readOutfit(raw.opt("y"));
             if (style != null) {
                 for (int i = 0; i < style.length; i++) {
-                    if (style[i] != null && wallet.owned.contains(style[i])) wallet.wornItems[i] = style[i];
+                    if (style[i] != null && wallet.canWear(style[i])) wallet.wornItems[i] = style[i];
                 }
             }
             JSONObject news = raw.optJSONObject("n");
@@ -5039,6 +5120,30 @@ public class SettingsActivity extends AppCompatActivity {
             });
         }
 
+        static void saveFreeSkin(Context context, String design, int turn, Poster poster, Callback<String> callback) {
+            SharedPreferences preferences = prefs(context);
+            if (!isConfigured()) return;
+            fetchPool().execute(() -> {
+                try {
+                    String token = authToken(preferences, false);
+                    String user = uid(preferences);
+                    var both = new JSONObject()
+                            .put("skins/" + user, new JSONObject().put("d", design).put("t", serverTime()))
+                            .put("wallet/" + user + "/tr", turn);
+                    httpRequest("PATCH",
+                            databaseUrl() + "/.json?print=silent&auth=" + URLEncoder.encode(token, "UTF-8"),
+                            both.toString(), JSON_TYPE);
+                    updateField(user, token);
+                    deliver(poster, callback, POSTED, null);
+                } catch (HttpError e) {
+                    deliver(poster, callback, null,
+                            e.code == 401 || e.code == 403 ? "Wait a few seconds, then save again" : errorText(e));
+                } catch (IOException | JSONException | RuntimeException e) {
+                    deliver(poster, callback, null, "You need the internet to use a free skin");
+                }
+            });
+        }
+
         static void reportSkin(Context context, String uid) {
             runMatchJob(context, null, null, "", (token, user) -> {
                 httpRequest("PUT", roomPath("reports/" + uid + "/" + user, token) + "&print=silent",
@@ -5366,7 +5471,7 @@ public class SettingsActivity extends AppCompatActivity {
                 try {
                     String token = authToken(preferences, false);
                     String user = uid(preferences);
-                    JSONObject look = styleJson(style);
+                    JSONObject look = styleJson(shownStyle(preferences, style));
                     String auth = "auth=" + URLEncoder.encode(token, "UTF-8");
                     String place = databaseUrl() + "/wallet/" + URLEncoder.encode(user, "UTF-8")
                             + "/y.json?print=silent&";
@@ -5515,7 +5620,8 @@ public class SettingsActivity extends AppCompatActivity {
             boolean isLive, isOut;
             int score, birdY, emote;
             long lasted;
-            String path = "";
+            String path = "", words = "";
+            int wordCount;
         }
 
         static final int CHAT_MAX = 60;
@@ -5593,18 +5699,23 @@ public class SettingsActivity extends AppCompatActivity {
             return mixed ^ mixed >>> 29;
         }
 
-        private static int specialAt(long seed) {
-            return (int) ((seed >>> 7 & 0x7FFFFFFFL) % MATCH_SPECIALS.length);
+        static int specialsKnownTo(int version) {
+            return version <= FEWER_MODES_VERSION ? OLD_SPECIALS : MATCH_SPECIALS.length;
         }
 
-        static int matchTwist(int mode, long seed) {
+        private static int specialAt(long seed, int known) {
+            return (int) ((seed >>> 7 & 0x7FFFFFFFL) % known);
+        }
+
+        static int matchTwist(int mode, long seed, int specials) {
+            if (mode >= BOUNCY_WORLD && mode <= HICCUPS) return Challenges.BOUNCY + mode - BOUNCY_WORLD;
             switch (mode) {
                 case LAST_BIRD:
                 case TEAMS: return Challenges.RAMP;
                 case SQUEEZE: return Challenges.SHRINK;
                 case TURBO: return Challenges.FAST;
                 case SURPRISE: return SURPRISES[(int) ((seed >>> 7 & 0x7FFFFFFFL) % SURPRISES.length)];
-                case SPECIALS: return MATCH_SPECIALS[specialAt(seed)];
+                case SPECIALS: return MATCH_SPECIALS[specialAt(seed, specials)];
                 case THREE_LIVES: return Challenges.LIVES;
                 case WILD_PIPES: return Challenges.WILD;
                 case MOON_JUMP: return Challenges.MOON;
@@ -5617,10 +5728,11 @@ public class SettingsActivity extends AppCompatActivity {
             }
         }
 
-        static int matchView(int mode, long seed) {
+        static int matchView(int mode, long seed, int specials) {
             if (mode == LIGHTS_OUT) return DARK;
             if (mode == THICK_FOG) return FOG;
-            return mode == SPECIALS ? Math.max(0, specialAt(seed) - MATCH_SPECIALS.length + 3) : CLEAR;
+            int view = mode == SPECIALS ? specialAt(seed, specials) - OLD_SPECIALS + 3 : CLEAR;
+            return view == DARK || view == FOG ? view : CLEAR;
         }
 
         static int randomMode(Random dice, boolean duel) {
@@ -5732,11 +5844,7 @@ public class SettingsActivity extends AppCompatActivity {
                     .put("t", serverTime())
                     .put("j", serverTime())
                     .put("v", versionCode(context));
-            JSONObject look = styleJson(birdLook(context));
-            var worn = new JSONObject();
-            for (String kind : new String[] {"s", "h"}) {
-                if (look.has(kind)) worn.put(kind, look.opt(kind));
-            }
+            JSONObject worn = styleJson(rowLook(context));
             if (worn.length() > 0) seat.put("y", worn);
             return seat;
         }
@@ -5876,6 +5984,12 @@ public class SettingsActivity extends AppCompatActivity {
             seat.isOut = Boolean.TRUE.equals(entry.opt("x"));
             seat.emote = (int) Math.max(0L, Math.min(9999999L, asLong(entry.opt("e"))));
             seat.path = asString(entry.opt("m"));
+            JSONObject spoken = entry.optJSONObject("w");
+            String words = spoken == null ? "" : asString(spoken.opt("x"));
+            if (!words.isEmpty() && words.length() <= CHAT_MAX && bioAllowed(words)) {
+                seat.words = words;
+                seat.wordCount = (int) Math.max(0L, Math.min(9999L, asLong(spoken.opt("n"))));
+            }
         }
 
         private static Room loadRoom(String code, String token) throws IOException, JSONException {
@@ -6361,7 +6475,8 @@ public class SettingsActivity extends AppCompatActivity {
                             isNew = true;
                         } else if (e.code == 401 || e.code == 403) {
                             lastMessageAt = SystemClock.elapsedRealtime();
-                            if (++refused > 10) sent = true;
+                            if (++refused > 2) state.remove("w");
+                            if (refused > 10) sent = true;
                         }
                         rest = 250L;
                     } catch (IOException e) {
@@ -7525,6 +7640,7 @@ public class SettingsActivity extends AppCompatActivity {
     private static final int UNIT_DEGREES = 4;
     private static final int UNIT_MS = 5;
     private static final int UNIT_SECONDS = 6;
+    private static final int UNIT_MBPS = 7;
 
     private static final int COLOR_PRIMARY = 0xFFFFD23F, COLOR_SKY = 0xFF63D2E0;
 
@@ -10040,7 +10156,7 @@ public class SettingsActivity extends AppCompatActivity {
 
         private void buildScene(int height) {
             int wanted = optionOf(PREF_BIRD_COLOR);
-            if (wanted < 0 || wanted > 2) wanted = 0;
+            if (wanted < 0 || wanted >= GameView.BIRD_COLORS) wanted = 0;
             if (loadedLook != wanted) {
                 loadedLook = wanted;
                 int[][] ids = {
@@ -10048,7 +10164,12 @@ public class SettingsActivity extends AppCompatActivity {
                     {R.drawable.bluebird_upflap, R.drawable.bluebird_midflap, R.drawable.bluebird_downflap},
                     {R.drawable.redbird_upflap, R.drawable.redbird_midflap, R.drawable.redbird_downflap}
                 };
-                for (int i = 0; i < 3; i++) birds[i] = loadArt(ids[loadedLook][i], dp(24));
+                for (int i = 0; i < 3; i++) {
+                    birds[i] = loadedLook < ids.length
+                            ? loadArt(ids[loadedLook][i], dp(24))
+                            : Bitmap.createScaledBitmap(SkinArt.skin(SkinArt.CLASSIC_FIRST + loadedLook, i, 0),
+                                    SkinArt.WIDE * dp(24) / SkinArt.TALL, dp(24), false);
+                }
             }
             if (groundStrip != null || isClosed) return;
             isClosed = true;
@@ -11387,8 +11508,12 @@ public class SettingsActivity extends AppCompatActivity {
     private void buildPages() {
         page(P_BIRD, "Bird", "c_bird", true, "How your bird looks, how big it is and how it leans while it flies.");
         block("Look");
-        choice("row_bird_color", "Bird color", "Skins from the shop are worn over this", "yellow blue red random",
-                "Yellow", "Blue", "Red", "Random");
+        choice("row_bird_color", "Bird color", "Your bird while you play. Skins from the shop are worn over it",
+                "yellow blue red green purple random", "Yellow", "Blue", "Red", "Green", "Purple", "Random");
+        choice("row_profile_bird", "Profile bird",
+                "Your bird on your profile, the leaderboard and online when you don't wear a skin",
+                "avatar picture color yellow blue red green purple", "Same", "Yellow", "Blue", "Red", "Green",
+                "Purple");
         slider("row_bird_hue", "Tint", "Shifts the color. 0 is the normal color", "hue shade recolor");
         toggle("row_rainbow_bird", "Rainbow bird", "Goes through every color while you fly", "colorful");
         toggle("row_bird_trail", "Trail", "Fading copies follow the bird", "tail shadow");
@@ -11811,7 +11936,8 @@ public class SettingsActivity extends AppCompatActivity {
                 .needs(online, meets);
         toggle("row_rival_chat", "Quick messages", "GG, NICE! and the others over birds", "chat emote mute")
                 .needs(online, meets);
-        toggle("row_room_chat", "Room chat", "Typed messages while you wait in a room", "chat talk text mute lobby")
+        toggle("row_room_chat", "Chat", "Typed messages in rooms and after you crash in a match",
+                        "chat talk text mute lobby")
                 .needs(online, meets);
         block("Coins and shop");
         toggle("row_show_coins", "Flight Coins and shop",
@@ -11843,18 +11969,25 @@ public class SettingsActivity extends AppCompatActivity {
         hero.pictureLoaded = true;
         block("Recording");
         toggle("row_replay_enabled", "Record rounds", "Saves your rounds so you can watch them later", "replay");
+        toggle("row_replay_matches", "Record online matches", "Your flight and the other birds, saved with your rounds",
+                        "multiplayer rooms practice replay")
+                .needs(row("row_replay_enabled"), () -> isOn(PREF_REPLAY_ENABLED));
         choice("row_replay_mode", "Which rounds to keep", "Best keeps your top round until you beat it", "replays",
                         "Latest", "Best only")
                 .needs(row("row_replay_enabled"), () -> isOn(PREF_REPLAY_ENABLED));
-        choice("row_replay_keep", "How many", null, "replays rounds kept amount storage", "1", "3", "5", "10")
+        choice("row_replay_keep", "How many", null, "replays rounds kept amount storage", "1", "3", "5", "10", "20")
                 .needs(row("row_replay_mode"),
                         () -> isOn(PREF_REPLAY_ENABLED) && optionOf(PREF_REPLAY_MODE) == REPLAY_MODE_RECENT);
         block("Videos");
         choice("row_replay_resolution", "Video size", "Full is the size of your screen", "resolution", "Full", "1080p",
                 "720p");
-        choice("row_replay_fps", "Video frame rate", null, "fps", "30 fps", "60 fps");
-        choice("row_replay_quality", "Video quality", "Higher makes bigger files", "bitrate", "High", "Very high",
-                "Best");
+        choice("row_replay_fps", "Video frame rate", "120 looks smoothest and makes bigger files", "fps smooth 120hz",
+                "30 fps", "60 fps", "120 fps");
+        choice("row_replay_quality", "Video quality", "Higher makes bigger files. Custom lets you set the bitrate",
+                "bitrate mbps", "High", "Very high", "Best", "Custom");
+        slider("row_replay_bitrate", "Bitrate", "Megabits per second. More looks cleaner and makes bigger files",
+                        "video quality mbps size kbps")
+                .needs(row("row_replay_quality"), () -> optionOf(PREF_REPLAY_QUALITY) == REPLAY_QUALITY_CUSTOM);
         toggle("row_replay_sound", "Sound in videos", "Mixes the game's sounds into saved videos", "audio");
         toggle("row_replay_credit", "Credit on videos", "A small tag with the game's name and version in the corner",
                 "watermark logo");
@@ -13075,8 +13208,11 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     private void createSettings() {
-        new ChoiceSetting(PREF_BIRD_COLOR, DEFAULT_BIRD_COLOR, row("row_bird_color"), new int[] {0, 1, 2, -1},
-                new int[] {0xFFFAD337, 0xFF5AA9F8, 0xFFF26B5E, COLOR_PRIMARY}, null);
+        new ChoiceSetting(PREF_BIRD_COLOR, DEFAULT_BIRD_COLOR, row("row_bird_color"), new int[] {0, 1, 2, 3, 4, -1},
+                new int[] {0xFFFAD337, 0xFF5AA9F8, 0xFFF26B5E, 0xFF62C83C, 0xFF9464E8, COLOR_PRIMARY}, null);
+        new ChoiceSetting(PREF_PROFILE_BIRD, DEFAULT_PROFILE_BIRD, row("row_profile_bird"),
+                new int[] {-1, 0, 1, 2, 3, 4},
+                new int[] {COLOR_PRIMARY, 0xFFFAD337, 0xFF5AA9F8, 0xFFF26B5E, 0xFF62C83C, 0xFF9464E8}, null);
         addWholeNumber(PREF_BIRD_HUE, DEFAULT_BIRD_HUE, 0, 350, 10, 0, 359, UNIT_DEGREES, row("row_bird_hue"));
         toggle(PREF_RAINBOW_BIRD_ENABLED, DEFAULT_RAINBOW_BIRD_ENABLED, row("row_rainbow_bird"));
         toggle(PREF_BIRD_TRAIL_ENABLED, DEFAULT_BIRD_TRAIL_ENABLED, row("row_bird_trail"));
@@ -13350,6 +13486,7 @@ public class SettingsActivity extends AppCompatActivity {
         ToggleSetting replayEnabled = toggle(PREF_REPLAY_ENABLED, DEFAULT_REPLAY_ENABLED, row("row_replay_enabled"));
         replayEnabled.note = "used in the game";
         replayEnabled.randomizable = false;
+        toggle(PREF_REPLAY_MATCHES, true, row("row_replay_matches")).randomizable = false;
         var replayMode = new ChoiceSetting(PREF_REPLAY_MODE, DEFAULT_REPLAY_MODE, row("row_replay_mode"),
                 new int[] {REPLAY_MODE_RECENT, REPLAY_MODE_BEST}, new int[] {COLOR_SKY, COLOR_PRIMARY}, null);
         replayMode.randomizable = false;
@@ -13362,11 +13499,14 @@ public class SettingsActivity extends AppCompatActivity {
                 new int[] {COLOR_PRIMARY, COLOR_SKY, 0xFF9C8CFF}, null);
         replayResolution.randomizable = false;
         var replayFps = new ChoiceSetting(PREF_REPLAY_FPS, DEFAULT_REPLAY_FPS, row("row_replay_fps"),
-                REPLAY_FPS_CHOICES, new int[] {COLOR_SKY, COLOR_PRIMARY}, null);
+                REPLAY_FPS_CHOICES, new int[] {COLOR_SKY, COLOR_PRIMARY, 0xFF9C8CFF}, null);
         replayFps.randomizable = false;
         var replayQuality = new ChoiceSetting(PREF_REPLAY_QUALITY, DEFAULT_REPLAY_QUALITY, row("row_replay_quality"),
-                new int[] {0, 1, 2}, new int[] {COLOR_SKY, COLOR_PRIMARY, 0xFF9C8CFF}, null);
+                new int[] {0, 1, 2, REPLAY_QUALITY_CUSTOM},
+                new int[] {COLOR_SKY, COLOR_PRIMARY, 0xFF9C8CFF, 0xFF9BE15D}, null);
         replayQuality.randomizable = false;
+        addWholeNumber(PREF_REPLAY_BITRATE, DEFAULT_REPLAY_BITRATE, 2, 150, 2, REPLAY_BITRATE_MIN, REPLAY_BITRATE_MAX,
+                UNIT_MBPS, row("row_replay_bitrate")).randomizable = false;
         ToggleSetting replaySound = toggle(PREF_REPLAY_SOUND, DEFAULT_REPLAY_SOUND, row("row_replay_sound"));
         replaySound.randomizable = false;
         toggle(PREF_REPLAY_CREDIT, DEFAULT_REPLAY_CREDIT, row("row_replay_credit")).randomizable = false;
@@ -15340,6 +15480,7 @@ public class SettingsActivity extends AppCompatActivity {
             if (unit == UNIT_DEGREES) return text + " deg";
             if (unit == UNIT_MS) return text + " ms";
             if (unit == UNIT_SECONDS) return text + " s";
+            if (unit == UNIT_MBPS) return text + " Mbps";
             return text;
         }
 
@@ -15353,6 +15494,7 @@ public class SettingsActivity extends AppCompatActivity {
             if (unit == UNIT_DEGREES) return number + " deg";
             if (unit == UNIT_MS) return number + " ms";
             if (unit == UNIT_SECONDS) return number + " s";
+            if (unit == UNIT_MBPS) return number + " Mbps";
             return number;
         }
     }
@@ -15862,7 +16004,7 @@ public class SettingsActivity extends AppCompatActivity {
         private Bitmap sourcePipe;
         private Bitmap sourceGameOver;
         private Bitmap sourceGear;
-        private final Bitmap[][] sourceBirds = new Bitmap[3][3];
+        private final Bitmap[][] sourceBirds = new Bitmap[GameView.BIRD_COLORS][3];
         private final Bitmap[] sourceDigits = new Bitmap[10];
 
         private Bitmap day;
@@ -15872,7 +16014,7 @@ public class SettingsActivity extends AppCompatActivity {
         private Bitmap pipeDown;
         private Bitmap gameOver;
         private Bitmap gear;
-        private final Bitmap[][] birds = new Bitmap[3][3];
+        private final Bitmap[][] birds = new Bitmap[GameView.BIRD_COLORS][3];
         private final Bitmap[] digits = new Bitmap[10];
 
         private boolean spritesLoaded;
@@ -16380,6 +16522,15 @@ public class SettingsActivity extends AppCompatActivity {
                         if (sourceBirds[color][frame] == null) complete = false;
                     }
                 }
+                for (int color = 3; color < GameView.BIRD_COLORS && complete; color++) {
+                    for (int frame = 0; frame < 3; frame++) {
+                        Bitmap plain = SkinArt.skin(SkinArt.CLASSIC_FIRST + color, frame, 0);
+                        Bitmap like = sourceBirds[0][frame];
+                        sourceBirds[color][frame] = plain == null
+                                ? like
+                                : Bitmap.createScaledBitmap(plain, like.getWidth(), like.getHeight(), false);
+                    }
+                }
 
                 String packageName = getContext().getPackageName();
                 int gearId = getResources().getIdentifier("settingsbutton", "drawable", packageName);
@@ -16476,7 +16627,7 @@ public class SettingsActivity extends AppCompatActivity {
                         flip, false);
             }
             pipeDown = Bitmap.createBitmap(pipeUp, 0, 0, pipeUp.getWidth(), pipeUp.getHeight(), flip, true);
-            for (int color = 0; color < 3; color++) {
+            for (int color = 0; color < GameView.BIRD_COLORS; color++) {
                 for (int frame = 0; frame < 3; frame++) {
                     birds[color][frame] = rescale(birds[color][frame], sourceBirds[color][frame], scale);
                 }
@@ -16837,7 +16988,9 @@ public class SettingsActivity extends AppCompatActivity {
                 rollSpeed();
                 applyTuning();
             }
-            birdColorIndex = config.birdColor >= 0 && config.birdColor <= 2 ? config.birdColor : randomBird;
+            birdColorIndex = config.birdColor >= 0 && config.birdColor < GameView.BIRD_COLORS
+                    ? config.birdColor
+                    : randomBird;
 
             backgroundX = (backgroundX - pipeSpeed * config.bgScroll * deltaSec) % day.getWidth();
             groundX = (groundX - pipeSpeed * config.groundScroll * deltaSec) % ground.getWidth();
