@@ -4316,13 +4316,14 @@ public final class Verifier {
         Map<String, Object> wallet = getMap("/wallet/" + enc(user) + ".json");
         Map<String, Object> style = Json.object(wallet.get("y"));
         Map<String, Object> owned = Json.object(wallet.get("o"));
-        if (style == null || owned == null) return null;
+        if (style == null) return null;
+        if (owned == null) owned = new LinkedHashMap<>();
         Map<String, Object> kept = new LinkedHashMap<>();
         for (Map.Entry<String, Object> part : style.entrySet()) {
             String kind = part.getKey();
             Object id = part.getValue();
             if (kind.length() == 1 && Shop.BOARD_KINDS.contains(kind) && id instanceof String && Shop.validId((String) id)
-                    && ((String) id).startsWith(kind + "_") && owned.containsKey(id)) {
+                    && ((String) id).startsWith(kind + "_") && (owned.containsKey(id) || Shop.isClassicBird((String) id) || CustomSkins.ID.equals(id) && Json.number(wallet, "tr") > 0)) {
                 kept.put(kind, id);
             }
         }
@@ -5246,6 +5247,12 @@ final class Matches {
         return false;
     }
 
+    private int specials() {
+        long oldest = Integer.MAX_VALUE;
+        for (Object seat : part("p").values()) oldest = Math.min(oldest, Json.number(Json.object(seat), "v"));
+        return SettingsActivity.Leaderboard.specialsKnownTo((int) Math.max(0L, oldest));
+    }
+
     private boolean isRace() {
         return mode() == SettingsActivity.Leaderboard.RACE;
     }
@@ -5280,7 +5287,7 @@ final class Matches {
         finished = started + (long) (result.seconds * 1000.0) - begins;
         long seed = SettingsActivity.Leaderboard.matchSeed(code, start());
         if (result.seed != seed) return "the run was not from this match";
-        if (result.twist != SettingsActivity.Leaderboard.matchTwist(mode(), seed)) return "the run used other rules than the match";
+        if (result.twist != SettingsActivity.Leaderboard.matchTwist(mode(), seed, specials())) return "the run used other rules than the match";
         if (result.restMode != (isOldMatch() ? SettingsActivity.FAIR_STANDARD : SettingsActivity.FAIR_CLASSIC)) return "the run used other rules than the match";
         if (started < begins - 3000L) return "the run started before the match";
         if (!attack && started > begins + 9000L) return "the run started too late for the match";
