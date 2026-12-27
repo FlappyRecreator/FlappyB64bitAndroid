@@ -28,7 +28,7 @@ Changing the code? [CODE_GUIDE.md](CODE_GUIDE.md) shows you where everything is.
 | The oldest version that can play online | Becomes V1.6.4 as soon as the checker sees that release |
 | Cheaters | Rejected runs are removed, 3 cheating runs in a week is a 14 day ban |
 | Reported skins and old accounts | Cleaned up by the checker |
-| Match rooms and chats | The game deletes chats when a match starts. The checker removes what's left: chats after 20 minutes and rooms after 3 hours |
+| Match rooms and chats | The game deletes chats when a match starts. The checker removes what's left: chats after 20 minutes and rooms after 3 hours. Messages written after a crash are part of the room |
 | Accounts without an `@handle` | Deleted by the checker once the date in `config/handleBy` has passed |
 | The Action's schedule | GitHub stops schedules in quiet repositories, so the Action adds an empty commit when nothing happened for 45 days |
 | Warnings | If the checker fails 6 times in a row, it opens an issue here. It closes the issue when it works again |
@@ -54,7 +54,7 @@ The number `min` under `config` in the database is the oldest version that can p
 
 To require a newer version later, raise `FORCE_VERSION` in `SettingsActivity.java` before you release it. In an emergency, you can also raise `min` in the Firebase console, but only to a version that people can already download.
 
-Match rooms remember which version made them, so a new release can change the match rules without mixing versions. Raise `MATCH_RULES_VERSION` next to it when you do that. V1.6.5 did, so players on V1.6.4 can still use the leaderboard but only get matched with each other.
+Match rooms remember which version made them, so a new release can change the match rules without mixing versions. Raise `MATCH_RULES_VERSION` next to it when you do that. V1.6.5 did, so players on V1.6.4 can still use the leaderboard but only get matched with each other. V1.6.6 didn't need to. It plays with V1.6.5, and only leaves out the new modes and maps while somebody on V1.6.5 is in the room.
 
 ---
 
@@ -140,7 +140,7 @@ If nobody takes over, anyone can still [run their own server](OWN_SERVER.md) or 
 2. Upload the new source files, always together with `verifier/checker.txt`. The checker plays rounds back with the game's real code, so the two have to match.
 3. Run **Actions > Verify leaderboard runs** once and see that it's green.
 4. Raise the version name and code, build the APK with Java 11 and sign it with the same key.
-5. Make a GitHub release with a tag like `V1.6.5` and attach the APK. The game tells players about it on its own.
+5. Make a GitHub release with a tag like `V1.6.6` and attach the APK. The game tells players about it on its own.
 
 ---
 

@@ -48,7 +48,7 @@
         "y": {
           ".validate": "newData.hasChildren()",
           "$kind": {
-            ".validate": "$kind.matches(/^[nbgaishtcfpldk]$/) && newData.isString() && newData.val().length <= 24 && newData.val().matches(/^[nbgaishtcfpldk]_[a-z0-9]+$/) && newData.val().beginsWith($kind + '_') && root.child('wallet').child($uid).child('o').child(newData.val()).val() === true"
+            ".validate": "$kind.matches(/^[nbgaishtcfpldk]$/) && newData.isString() && newData.val().length <= 24 && newData.val().matches(/^[nbgaishtcfpldk]_[a-z0-9]+$/) && newData.val().beginsWith($kind + '_') && (root.child('wallet').child($uid).child('o').child(newData.val()).val() === true || newData.val().matches(/^s_c[0-4]$/) || (newData.val() === 's_custom' && root.child('wallet').child($uid).child('tr').isNumber()))"
           }
         },
         "tv": {
@@ -108,7 +108,7 @@
         "y": {
           ".validate": "newData.hasChildren()",
           "$kind": {
-            ".validate": "$kind.matches(/^[nbgaishtcfpldk]$/) && newData.isString() && newData.val().length <= 24 && newData.val().matches(/^[nbgaishtcfpldk]_[a-z0-9]+$/) && newData.val().beginsWith($kind + '_') && root.child('wallet').child($uid).child('o').child(newData.val()).val() === true"
+            ".validate": "$kind.matches(/^[nbgaishtcfpldk]$/) && newData.isString() && newData.val().length <= 24 && newData.val().matches(/^[nbgaishtcfpldk]_[a-z0-9]+$/) && newData.val().beginsWith($kind + '_') && (root.child('wallet').child($uid).child('o').child(newData.val()).val() === true || newData.val().matches(/^s_c[0-4]$/) || (newData.val() === 's_custom' && root.child('wallet').child($uid).child('tr').isNumber()))"
           }
         },
         "tv": {
@@ -132,7 +132,7 @@
           ".write": "auth != null && auth.uid === $uid && !root.child('banned').child($uid).exists() && root.child('vscores').child($uid).child('s').exists()",
           ".validate": "newData.hasChildren()",
           "$kind": {
-            ".validate": "$kind.matches(/^[nbgaishtcfpldk]$/) && newData.isString() && newData.val().length <= 24 && newData.val().matches(/^[nbgaishtcfpldk]_[a-z0-9]+$/) && newData.val().beginsWith($kind + '_') && root.child('wallet').child($uid).child('o').child(newData.val()).val() === true"
+            ".validate": "$kind.matches(/^[nbgaishtcfpldk]$/) && newData.isString() && newData.val().length <= 24 && newData.val().matches(/^[nbgaishtcfpldk]_[a-z0-9]+$/) && newData.val().beginsWith($kind + '_') && (root.child('wallet').child($uid).child('o').child(newData.val()).val() === true || newData.val().matches(/^s_c[0-4]$/) || (newData.val() === 's_custom' && root.child('wallet').child($uid).child('tr').isNumber()))"
           }
         }
       }
@@ -153,7 +153,7 @@
           ".write": "auth != null && auth.uid === $uid && !root.child('banned').child($uid).exists() && root.child('vweekly').child($uid).child('s').exists()",
           ".validate": "newData.hasChildren()",
           "$kind": {
-            ".validate": "$kind.matches(/^[nbgaishtcfpldk]$/) && newData.isString() && newData.val().length <= 24 && newData.val().matches(/^[nbgaishtcfpldk]_[a-z0-9]+$/) && newData.val().beginsWith($kind + '_') && root.child('wallet').child($uid).child('o').child(newData.val()).val() === true"
+            ".validate": "$kind.matches(/^[nbgaishtcfpldk]$/) && newData.isString() && newData.val().length <= 24 && newData.val().matches(/^[nbgaishtcfpldk]_[a-z0-9]+$/) && newData.val().beginsWith($kind + '_') && (root.child('wallet').child($uid).child('o').child(newData.val()).val() === true || newData.val().matches(/^s_c[0-4]$/) || (newData.val() === 's_custom' && root.child('wallet').child($uid).child('tr').isNumber()))"
           }
         }
       }
@@ -245,6 +245,10 @@
           "$kind": {
             ".validate": "$kind.matches(/^[nbgaishtcfpldk]$/) && newData.isString() && newData.val().length <= 24"
           }
+        },
+        "tr": {
+          ".write": "auth != null && auth.uid === $uid && !root.child('banned').child($uid).exists() && newData.exists() && newData.parent().parent().parent().child('skins').child($uid).child('t').val() === now",
+          ".validate": "newData.isNumber() && newData.val() <= 3 && newData.val() === (data.isNumber() ? data.val() : 0) + 1"
         }
       }
     },
@@ -378,7 +382,7 @@
             "y": {
               ".validate": "newData.hasChildren()",
               "$kind": {
-                ".validate": "$kind.matches(/^[nbgaishtcfpldk]$/) && newData.isString() && newData.val().length <= 24 && newData.val().matches(/^[nbgaishtcfpldk]_[a-z0-9]+$/) && newData.val().beginsWith($kind + '_') && root.child('wallet').child($uid).child('o').child(newData.val()).val() === true"
+                ".validate": "$kind.matches(/^[nbgaishtcfpldk]$/) && newData.isString() && newData.val().length <= 24 && newData.val().matches(/^[nbgaishtcfpldk]_[a-z0-9]+$/) && newData.val().beginsWith($kind + '_') && (root.child('wallet').child($uid).child('o').child(newData.val()).val() === true || newData.val().matches(/^s_c[0-4]$/) || (newData.val() === 's_custom' && root.child('wallet').child($uid).child('tr').isNumber()))"
               }
             },
             "$other": {
@@ -410,6 +414,18 @@
             },
             "m": {
               ".validate": "newData.isString() && newData.val().length <= 440 && newData.val().matches(/^[0-9]{1,4}[.]-?[0-9]{1,6}[.][A-Za-z0-9]*!?$/)"
+            },
+            "w": {
+              ".validate": "newData.hasChildren(['x', 'n']) && newData.parent().child('x').val() === true",
+              "x": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 60 && newData.val().matches(/^[A-Za-z0-9 .,!?'_&+:;()-]+$/) && !newData.val().matches(/(fuck|fukk|fvck|phuk|shit|cunt|bitch|biatch|nigg|niga|nigr|faggot|fagot|whore|slut|asshole|arsehole|dumbass|jackass|dickhead|bigdick|cocksuck|penis|vagina|porn|retard|hitler|nazi|dildo|jizz|twat|wanker|bastard|pussy|blowjob|handjob|orgasm|molest|pedophil|kike|tranny|negro|beaner|wetback|skank|horny|titties|boobies|testicle|clitoris|killyourself|goddam|damn|piss|douche|bollock|kkk)/i) && !newData.val().matches(/^(ass|arse|cum|cock|dick|dik|fuk|fag|tit|hoe|thot|sex|sexy|rape|raped|rapist|coon|spic|pedo|cuck|hell|butt|homo|milf|pimp|nig|wtf|stfu|gtfo|kms|kys|crap|prick|wank|anal|anus|semen|nude|nudes|boob|heil|chink|gook|sht|fck|btch)s?$/i) && !newData.val().matches(/^(ass|arse|cum|cock|dick|dik|fuk|fag|tit|hoe|thot|sex|sexy|rape|raped|rapist|coon|spic|pedo|cuck|hell|butt|homo|milf|pimp|nig|wtf|stfu|gtfo|kms|kys|crap|prick|wank|anal|anus|semen|nude|nudes|boob|heil|chink|gook|sht|fck|btch)s?[^a-z]/i) && !newData.val().matches(/[^a-z](ass|arse|cum|cock|dick|dik|fuk|fag|tit|hoe|thot|sex|sexy|rape|raped|rapist|coon|spic|pedo|cuck|hell|butt|homo|milf|pimp|nig|wtf|stfu|gtfo|kms|kys|crap|prick|wank|anal|anus|semen|nude|nudes|boob|heil|chink|gook|sht|fck|btch)s?$/i) && !newData.val().matches(/[^a-z](ass|arse|cum|cock|dick|dik|fuk|fag|tit|hoe|thot|sex|sexy|rape|raped|rapist|coon|spic|pedo|cuck|hell|butt|homo|milf|pimp|nig|wtf|stfu|gtfo|kms|kys|crap|prick|wank|anal|anus|semen|nude|nudes|boob|heil|chink|gook|sht|fck|btch)s?[^a-z]/i) && !newData.val().matches(/(www|http|[a-z0-9-][.][a-z][a-z]|[0-9][0-9][0-9][0-9][0-9][0-9])/i)"
+              },
+              "n": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= 9999"
+              },
+              "$other": {
+                ".validate": false
+              }
             },
             "$other": {
               ".validate": false
@@ -490,7 +506,7 @@
           "y": {
             ".validate": "newData.hasChildren()",
             "$kind": {
-              ".validate": "$kind.matches(/^[nbgaishtcfpldk]$/) && newData.isString() && newData.val().length <= 24 && newData.val().matches(/^[nbgaishtcfpldk]_[a-z0-9]+$/) && newData.val().beginsWith($kind + '_') && root.child('wallet').child($friend).child('o').child(newData.val()).val() === true"
+              ".validate": "$kind.matches(/^[nbgaishtcfpldk]$/) && newData.isString() && newData.val().length <= 24 && newData.val().matches(/^[nbgaishtcfpldk]_[a-z0-9]+$/) && newData.val().beginsWith($kind + '_') && (root.child('wallet').child($friend).child('o').child(newData.val()).val() === true || newData.val().matches(/^s_c[0-4]$/) || (newData.val() === 's_custom' && root.child('wallet').child($friend).child('tr').isNumber()))"
             }
           },
           "$other": {
@@ -565,7 +581,7 @@
     "skins": {
       "$uid": {
         ".read": "auth != null",
-        ".write": "auth != null && auth.uid === $uid && (!newData.exists() || (!root.child('banned').child(auth.uid).exists() && root.child('wallet').child($uid).child('o').child('s_custom').val() === true && (!data.exists() || now - data.child('t').val() > 15000) && (!root.child('skinwait').child($uid).exists() || root.child('skinwait').child($uid).val() < now)))",
+        ".write": "auth != null && auth.uid === $uid && (!newData.exists() || (!root.child('banned').child(auth.uid).exists() && (root.child('wallet').child($uid).child('o').child('s_custom').val() === true || (newData.parent().parent().child('wallet').child($uid).child('tr').isNumber() && newData.parent().parent().child('wallet').child($uid).child('tr').val() === (root.child('wallet').child($uid).child('tr').isNumber() ? root.child('wallet').child($uid).child('tr').val() : 0) + 1)) && (!data.exists() || now - data.child('t').val() > 15000) && (!root.child('skinwait').child($uid).exists() || root.child('skinwait').child($uid).val() < now)))",
         ".validate": "newData.hasChildren(['d', 't'])",
         "d": {
           ".validate": "newData.isString() && newData.val().length === 702 && newData.val().matches(/^[0-9a-f]+$/)"

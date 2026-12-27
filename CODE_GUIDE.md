@@ -76,6 +76,8 @@ The whole game is in a few large Java files. That's on purpose: the project is b
 |---|---|
 | `ReplayActivity` | The replay list and player |
 | `VideoExporter` | Saves a replay as a video |
+| `FilmPainter` | Draws the next picture of a video on its own thread while the last one is being saved |
+| `HudSheet` | Remembers which parts of the 2D drawing changed, so only those go to the graphics chip |
 | `LightView` | The OpenGL renderer behind Enhanced graphics, with all the shaders |
 | `GlCanvas` | Takes the game's normal drawing calls and sends them to OpenGL |
 
@@ -102,6 +104,7 @@ The whole game is in a few large Java files. That's on purpose: the project is b
 | `dailyRounds` | Special challenge rounds |
 | `walletSync` | Coins, purchases and what you wear |
 | `roundRecorder`, `filmPlayer` | Recording a round and playing it back |
+| `RivalTape` | The other birds of an online match, saved with your replay |
 
 `InviteCard` is the invite that slides in at the top of the game. Settings and Replays use `InviteBanner` in `SettingsActivity.java`, and both read the same list, so an answered invite doesn't show up twice.
 
@@ -140,6 +143,8 @@ new Item("t_bubbles", "Bubbles", 4000, 0xFF8FDBFF, 0, TRAIL_BUBBLES),
 
 **The easy way:** reuse an effect with new colors. `Comet`, `Plasma` and `Rose comet` all use `TRAIL_COMET`. That's one new line and you're done.
 
+**A new banner for a world:** Its effect is `SKY_BANNER` plus the number of the world, like `SKY_BANNER + SkyArt.MY_SKY`.
+
 **A new trail, flap or crash effect**
 
 1. Add a constant next to the others in `Shop`, using the next free number.
@@ -151,7 +156,7 @@ Banners, motions and names work the same way in `RowStyles`.
 
 **A new pipe, ground or score style:** Add a row to the end of `PIPES`, `LANDS` or `DIGITS` in `PipeAndGroundArt`. A row is a pattern followed by its colors. The item's effect is the row's position, counted from 0. A new pattern also needs a `case` in `pipePixel`, `groundPixel` or `digitPixel`.
 
-The V1.6.5 pipes and grounds are in `worldPipePixel`, `placePipePixel`, `worldGroundPixel` and `placeGroundPixel`, with the edge under the grass strip in `worldRimPixel` and `placeRimPixel`. If a pattern should move, add it to `MOVING_PIPES` or `MOVING_GROUNDS`. A ground has to repeat every 168 pixels, or you'll see a seam.
+The V1.6.5 pipes and grounds are in `worldPipePixel`, `placePipePixel`, `worldGroundPixel` and `placeGroundPixel`, with the edge under the grass strip in `worldRimPixel` and `placeRimPixel`. If a pattern should move, add it to `MOVING_PIPES` or `MOVING_GROUNDS`. The shop and the game ask for pictures with `pipeIfReady` and `groundIfReady`, which paint them on another thread so scrolling stays smooth. Don't call `pipeArt` or `groundArt` while drawing the shop. A ground has to repeat every 168 pixels, or you'll see a seam.
 
 **A new crash animation made of pieces:** Draw the piece in `CrashArt`, where it's painted once and kept, and place it with `drawPiece` in `WornEffects`.
 
@@ -192,6 +197,7 @@ New items go on sale after the score checker has run with your new files, becaus
    | `alwaysRaining(storm)`, `alwaysSnowing()` | The sky brings its own weather |
    | `blackAndWhite()` | Everything turns gray in it, also the bird, the pipes and the score |
    | `lampLit(share)` | An indoor world that stays bright at night in Enhanced graphics |
+   | `brightRays(power)` | Strong, sharp sun rays in Enhanced graphics. 1 is normal, 2 is a lot |
    | `softLight(amount)` | Less glow and sunlight in Enhanced graphics, from 0 to 1. Good for flat styles like ink or comic |
    | `throughTheDay()` | The sun really moves, from golden hour to sunset, night and morning. The picture gets painted once for each of 8 times of day, like in `paintMountainSunset`. Start with `if (!paintEveningSky(phase)) return;` |
    | `filledWith(kind, color, secondColor)` | What floats around in it, like `SkyLife.LEAVES` |
@@ -211,7 +217,7 @@ A sky is 144 pixels wide and 256 tall, and the ground starts at 200. The left an
 
 ## Add a match mode
 
-**A special rule for Surprise:** Add a constant and a name in `Challenges`, and its settings to the end of `TWISTS`. Every line there holds a setting, its value in the match, and its normal value. Then add the constant to the end of `MATCH_SPECIALS` in `Leaderboard`.
+**A special rule for Surprise:** Add a constant and a name in `Challenges`, and its settings to the end of `TWISTS`. Every line there holds a setting, its value in the match, and its normal value. Then add the constant to the end of `MATCH_SPECIALS` in `Leaderboard`. Older versions only know the start of that list. `specialsKnownTo` says how much of it each version has, so add your release there.
 
 **A new game mode:** Add a constant, a name and a note in `Leaderboard` (`MATCH_NAMES`, `MATCH_NOTES`, `MATCH_ORDER`), and say which rules it uses in `matchTwist`. If winning works differently, look at how `RACE` and `TEAMS` are handled in `OnlineScreen` and in `verifier/checker.txt`. Both have to agree on who won.
 
@@ -224,10 +230,17 @@ A sky is 144 pixels wide and 256 tall, and the ground starts at 200. The left an
 | `receive` | Another player's power up or laser arrived |
 | `hitsGate`, `absorbsHit` | Extra ways to crash, and ways to survive one |
 | `drawControls` | The action button |
+| `bends` | True for the 12 rules that change the world and use the usual controls |
+| `place` | Moves the gap of a pipe, for rules like Pipe lifts and Staircase |
+| `travelIn` | How far the world moves, for rules that change the speed |
+| `sideAfter`, `driftAfter`, `pullLater`, `liftOf` | Which way is down, wind, gravity and flap strength. Autopilot asks the same methods to look ahead |
+| `drawNews` | The small sign that says what's coming |
 
 - What appears, and where, only depends on the match's seed and the pipe's number. That way everyone sees the same things. Never use `random` in there.
 - `roundRecorder` writes down every press and every hit (`MARK_ACT` and `MARK_HIT`), and the checker plays them back at the same moment.
 - Presses travel inside the flight trail that every player already sends, so a new power up doesn't need new database rules.
+
+- The 12 world rules are also modes of their own. A room that has a player on an older version skips them, see `FEWER_MODES_VERSION`.
 
 **Watching:** `flyWatched` in `OnlineScreen` flies the bird of the player you watch, and `watchOther` switches to another one. A new mode works with it as long as its state is in `Arena`.
 
